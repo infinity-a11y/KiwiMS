@@ -59,6 +59,60 @@ function Write-LaunchLog([string] $Message) {
     }
 }
 
+# Packs this start's logs into one ZIP for the user to send with a report, for
+# a start that never reached the app, where the app's own support package
+# (Help in the navigation bar) cannot be made. Holds this start's session
+# folder (launcher.log, console logs, the session log if R got that far), the
+# shared launch log and the installer's log, whose warm-up timings show how
+# slowly this machine loads R and Python. Returns the ZIP's path, or $null.
+#
+# R may still be running and writing its console logs (a start that timed
+# out), and Compress-Archive refuses a file another process has open for
+# writing. So each file is first copied with read-write sharing, as
+# Get-Content reads console.log in the wait loop, into a staging folder.
+function New-SupportPackage {
+    $staging = Join-Path $env:TEMP ("kiwims_support_" + [guid]::NewGuid().ToString("N"))
+    try {
+        $sources = @()
+        if ($sessionDir -and (Test-Path $sessionDir)) {
+            $sources += @(Get-ChildItem -Path $sessionDir -File -ErrorAction SilentlyContinue |
+                    ForEach-Object { $_.FullName })
+        }
+        $sources += @($logFile, (Join-Path $logDirectory "kiwims_setup.log")) |
+            Where-Object { Test-Path $_ }
+        if ($sources.Count -eq 0) { return $null }
+
+        New-Item -ItemType Directory -Path $staging -Force | Out-Null
+        foreach ($src in $sources) {
+            $in = [System.IO.File]::Open($src, 'Open', 'Read', 'ReadWrite')
+            try {
+                $out = [System.IO.File]::Create((Join-Path $staging (Split-Path $src -Leaf)))
+                try { $in.CopyTo($out) } finally { $out.Dispose() }
+            }
+            finally { $in.Dispose() }
+        }
+
+        $zip = Join-Path $logDirectory ("KiwiMS_support_" + (Get-Date -Format "yyyy-MM-dd_HHmm") + ".zip")
+        Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $zip -Force
+        Write-LaunchLog "INFO: Support package written: $zip"
+        return $zip
+    }
+    catch {
+        Write-LaunchLog "WARN: Support package not written: $($_.Exception.Message)"
+        return $null
+    }
+    finally {
+        Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Show-SupportPackage([string] $zip) {
+    if (-not $zip) { return }
+    Write-Host ""
+    Write-Host "Please send this file along with your report:" -ForegroundColor Yellow
+    Write-Host "  $zip" -ForegroundColor Gray
+}
+
 # Appending forever would grow without bound, so keep the tail.
 if ((Test-Path $logFile) -and ((Get-Item $logFile).Length -gt 1MB)) {
     Get-Content $logFile -Tail 500 | Set-Content $logFile -Encoding utf8
@@ -335,7 +389,12 @@ try {
         }
         else {
             Write-LaunchLog "WARN: App URL not detected within $maxWait s. Check: $appLog"
-            Write-Host "App may still be starting. Check $appLog" -ForegroundColor Yellow
+            Write-Host ""
+            Write-Host "KiwiMS did not start within $([math]::Round($maxWait / 60)) minutes, so no browser was opened." -ForegroundColor Yellow
+            Write-Host "On some computers, security software slows the start down this much." -ForegroundColor Yellow
+            # The app cannot make its own support package without a page, so
+            # pack this start's logs here, as a failed start does below
+            Show-SupportPackage (New-SupportPackage)
         }
     }
 
@@ -354,31 +413,9 @@ catch {
     Write-Host "Error: $($_.Exception.Message)"
     Write-Host "Detailed logs: $logFile"
 
-    # The app's Support Package needs the app; without it the launcher packs
+    # The app's support package needs the app; without it the launcher packs
     # the logs itself, so a failed start can be reported in one file
-    try {
-        $supportZip = Join-Path $logDirectory ("KiwiMS_support_" + (Get-Date -Format "yyyy-MM-dd_HHmm") + ".zip")
-        # This start's session folder (launcher.log, console logs, the session
-        # log if R got that far), or the shared launch log alone when the
-        # start failed before the folder was made
-        $supportFiles = @()
-        if ($sessionDir -and (Test-Path $sessionDir)) {
-            $supportFiles += @(Get-ChildItem -Path $sessionDir -File -ErrorAction SilentlyContinue)
-        }
-        if (Test-Path $logFile) {
-            $supportFiles += @(Get-Item $logFile)
-        }
-        if ($supportFiles.Count -gt 0) {
-            Compress-Archive -Path $supportFiles.FullName -DestinationPath $supportZip -Force
-            Write-LaunchLog "INFO: Support package written: $supportZip"
-            Write-Host ""
-            Write-Host "Please send this file along with your report:" -ForegroundColor Yellow
-            Write-Host "  $supportZip" -ForegroundColor Gray
-        }
-    }
-    catch {
-        Write-LaunchLog "WARN: Support package not written: $($_.Exception.Message)"
-    }
+    Show-SupportPackage (New-SupportPackage)
     if (-not $Headless) { pause }
     exit 1
 }

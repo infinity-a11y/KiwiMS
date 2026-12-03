@@ -169,3 +169,32 @@ test_that("the session picker names start, ID and logged errors", {
     )
   )
 })
+
+test_that("the support package holds the installer's log when there is one", {
+  local_appdata <- withr::local_tempdir()
+  dir.create(file.path(local_appdata, "KiwiMS"))
+  writeLines(
+    "[09:12:40] INFO: R warm-up finished after 71.3 s (exit 0).",
+    file.path(local_appdata, "KiwiMS", "kiwims_setup.log")
+  )
+  withr::local_envvar(LOCALAPPDATA = local_appdata)
+  withr::local_dir(kiwims_app_root())
+  dir <- fake_session_dir(withr::local_tempdir(), "9753")
+
+  zipfile <- file.path(withr::local_tempdir(), "support.zip")
+  write_support_bundle(zipfile, session = dir)
+  expect_true("installer/kiwims_setup.log" %in% zip_files(zipfile))
+})
+
+test_that("a start that timed out before the browser opened marks the session", {
+  root <- withr::local_tempdir()
+  dir <- fake_session_dir(root, "8642")
+  writeLines("[INFO] Session started", file.path(dir, "console.log"))
+  expect_false(session_has_errors(dir))
+  cat(
+    "12/02/2026 09:30:12 - [4711] WARN: App URL not detected within 300 s. Check: console.log\n",
+    file = file.path(dir, "launcher.log"),
+    append = TRUE
+  )
+  expect_true(session_has_errors(dir))
+})

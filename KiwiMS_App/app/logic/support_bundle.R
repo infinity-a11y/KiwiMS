@@ -27,6 +27,13 @@ kiwims_dir <- function() {
   file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS")
 }
 
+# The installer's log (setup_script.iss, KiwiMSLogFile): the install steps and
+# how long the first-start warm-up took (setup/warmup.ps1), which shows how
+# slowly the machine's security software lets R and Python load
+setup_log <- function() {
+  file.path(kiwims_dir(), "kiwims_setup.log")
+}
+
 # Folders holding the date folders of the session logs: the log folder of the
 # settings, and the one this session logs to (the launcher picks it; the two
 # differ for one start after the log folder was changed)
@@ -91,7 +98,10 @@ session_has_errors <- function(path) {
     (dir.exists(path) &&
       (file_has(file.path(path, "console.log"), r_error_pattern) ||
         file_has(file.path(path, "console_stderr.log"), r_error_pattern) ||
-        file_has(file.path(path, "launcher.log"), "CRITICAL ERROR:")))
+        file_has(
+          file.path(path, "launcher.log"),
+          "CRITICAL ERROR:|App URL not detected"
+        )))
 }
 
 # When a session started: the start time logr writes into the head of its
@@ -306,6 +316,8 @@ write_support_bundle <- function(
   if (!any(basename(copied) == "launcher.log")) {
     copy_into(file.path(kiwims_dir(), "launch.log"), file.path(staging, "launcher"))
   }
+  # The installer's log, whatever session was chosen: the install is shared
+  copy_into(setup_log(), file.path(staging, "installer"))
 
   write_text(system_info(session, client), file.path(staging, "system", "info.txt"))
   settings <- tryCatch(read_user_settings(), error = function(e) NULL)
@@ -330,6 +342,8 @@ write_support_bundle <- function(
       "          deconvolution_*.log      output of each deconvolution run",
       "                                   (*_workers.log: of its workers)",
       "system    versions, operating system, browser, KiwiMS settings",
+      "installer kiwims_setup.log: the last installation and how long its",
+      "          first-start warm-up took (when the log exists)",
       "",
       "The logs name files, folders and samples. No analysis or measurement",
       "data is included."
