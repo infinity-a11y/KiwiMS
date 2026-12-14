@@ -16,7 +16,7 @@ startShiny <- function() {
     setwd("KiwiMS_App")
   }
 
-  # Mirror the env vars that launch.ps1 sets in production.
+  # Mirror the env vars that the launcher (dev/launcher/KiwiMS.Launcher.cs) sets in production.
   # KIWIMS_RSCRIPT forces the deconvolution subprocess to use R-Portable, whose
   # R version matches the compiled packages in renv/library — system R does not.
   #

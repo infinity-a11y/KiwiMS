@@ -9,8 +9,8 @@
     and is never touched by this script:
 
         - the Shiny app         app\logic\helper_functions.R  get_kiwims_version()
-        - the launcher banner   dev\launch.ps1
-        - KiwiMS.exe            dev\build-launcher.ps1 (ps2exe -version)
+        - the launcher banner   dev\launcher\KiwiMS.Launcher.cs (at run time)
+        - KiwiMS.exe            dev\build-launcher.ps1 (file version)
         - the installer         setup_script.iss (ISPP FileRead at compile time)
 
     Only static documents have to carry a literal copy, so only those are

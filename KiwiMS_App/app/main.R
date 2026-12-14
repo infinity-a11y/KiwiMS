@@ -91,7 +91,7 @@ connections$logging <- FALSE
 close_grace <- 15
 
 # The count is also written for the launcher (KIWIMS_SESSION_FILE, set by
-# dev/launch.ps1): a second launch opens a browser tab while no page is open
+# dev/launcher/KiwiMS.Launcher.cs): a second launch opens a browser tab while no page is open
 set_open_connections <- function(n) {
   connections$open <- max(0L, n)
   file <- Sys.getenv("KIWIMS_SESSION_FILE")

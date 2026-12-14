@@ -8,7 +8,7 @@ box::use(
 # GPL-3 requires KiwiMS to make its license text available to users of the
 # app, not just to whoever reads the repo - this is what backs the "License"
 # nav entry. The installer copies LICENSE next to the app (setup_script.iss,
-# [Files]) and launch.ps1 runs R with that directory as its working directory,
+# [Files]) and the launcher (dev/launcher/KiwiMS.Launcher.cs) runs R with that directory as its working directory,
 # so an installed session always finds it. A missing file here therefore means
 # either a dev checkout running without KIWIMS_DEV_MODE set (LICENSE lives only
 # at the repo root, one level above KiwiMS_App) or a damaged install - read

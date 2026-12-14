@@ -138,7 +138,7 @@ kiwims_python <- local({
 })
 
 # kiwims_rscript(): Rscript used for the deconvolution subprocess ----
-# Mirrors what launch.ps1 (installed runtime) and dev/dev_mode.R (dev runtime)
+# Mirrors what the launcher, dev/launcher/KiwiMS.Launcher.cs (installed runtime), and dev/dev_mode.R (dev runtime)
 # hand to the app: R-Portable when present, otherwise the running R.
 kiwims_rscript <- function() {
   from_env <- Sys.getenv("KIWIMS_RSCRIPT")

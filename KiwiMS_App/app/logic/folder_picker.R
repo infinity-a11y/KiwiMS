@@ -22,7 +22,7 @@ box::use(
 )
 
 # Resolved against this module's own directory, not the working directory.
-# launch.ps1 and dev/dev_mode.R's runApp() do not have to agree on getwd(), and
+# The launcher (dev/launcher/KiwiMS.Launcher.cs) and dev/dev_mode.R's runApp() do not have to agree on getwd(), and
 # a wd-relative path fails in the worst possible way here: file.exists() is
 # FALSE, no dialog opens, and the button silently does nothing.
 script_path <- function() {

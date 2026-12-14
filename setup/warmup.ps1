@@ -54,7 +54,7 @@ $unidecExe = Join-Path $envRoot "Lib\site-packages\unidec\bin\unidec.exe"
 
 Write-Log "INFO: First-start warm-up started."
 
-# Same isolation the launcher sets up (see launch.ps1), so this loads the same
+# Same isolation the launcher sets up (see KiwiMS_App\dev\launcher\KiwiMS.Launcher.cs), so this loads the same
 # files from the same places a real start does.
 $env:R_HOME = Join-Path $basePath "R-Portable"
 $env:PYTHONHOME = $null

@@ -1,7 +1,7 @@
 <#
     Builds KiwiMS-Windows-x86_64.exe end to end.
 
-        1. dev\build-launcher.ps1   compile KiwiMS.exe (ps2exe)
+        1. dev\build-launcher.ps1   compile KiwiMS.exe (csc.exe, built into Windows)
         2. compileall               refresh env_kiwims bytecode
         3. ISCC setup_script.iss
 
@@ -9,7 +9,7 @@
         - KiwiMS_App\env_kiwims\   conda-pack output of the kiwims environment
         - KiwiMS_App\renv\library\ restored R library
         - KiwiMS_App\R-Portable\   portable R 4.5.2
-        - Inno Setup 6 (ISCC.exe) and the ps2exe module
+        - Inno Setup 6 (ISCC.exe)
 
     Usage:
         .\dev\build-installer.ps1

@@ -10,7 +10,7 @@
 # R's own console output flushed first. An earlier session has ended, so its
 # logs are complete: after a crash, start KiwiMS again and choose the session
 # that crashed. When KiwiMS does not start at all, the launcher
-# (dev/launch.ps1) packs the logs of that start itself.
+# (dev/launcher/KiwiMS.Launcher.cs) packs the logs of that start itself.
 
 box::use(
   app / logic / helper_functions[get_kiwims_version],
