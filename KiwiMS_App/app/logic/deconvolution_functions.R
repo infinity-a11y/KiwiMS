@@ -2772,6 +2772,71 @@ decon_is_complete <- function(db_path) {
   )
 }
 
+# decon_poll_status(): Everything the progress poll reads, in one connection ----
+# The UI polls a running deconvolution every second. Reading the failed
+# samples, the done count, the start-up and the completion sentinels through
+# the four helpers above opened four connections a second to a database in the
+# user's destination folder -- cheap on a local disk, but each open is a file
+# open that security software inspects, and on a network or synced folder a
+# round trip of its own. One short-lived read-only connection per poll gives
+# the same answers.
+#
+# Deliberately not a connection held across polls: the execute script's
+# closing WAL cleanup switches the database out of WAL mode, which needs it to
+# be the only connection, and an idle reader in the UI would make it fail.
+#
+# Returns list(failed, done, engine_ready, complete); on any error the same
+# "nothing yet" values the single helpers return.
+#' @export
+decon_poll_status <- function(db_path, samples = NULL) {
+  none <- list(
+    failed = character(0),
+    done = 0L,
+    engine_ready = FALSE,
+    complete = FALSE
+  )
+  tryCatch(
+    {
+      # synchronous = NULL: see decon_engine_ready()
+      con <- DBI::dbConnect(
+        RSQLite::SQLite(),
+        db_path,
+        flags = RSQLite::SQLITE_RO,
+        synchronous = NULL
+      )
+      on.exit(DBI::dbDisconnect(con), add = TRUE)
+      tables <- DBI::dbListTables(con)
+      out <- none
+      out$engine_ready <- "engine_ready" %in% tables
+      out$complete <- "completed" %in% tables
+      if ("status" %in% tables) {
+        out$failed <- DBI::dbGetQuery(
+          con,
+          "SELECT sample FROM status WHERE state='failed'"
+        )$sample
+        out$done <- if (length(samples) > 0) {
+          ph <- paste(rep("?", length(samples)), collapse = ",")
+          DBI::dbGetQuery(
+            con,
+            sprintf(
+              "SELECT COUNT(*) AS n FROM status WHERE state='done' AND sample IN (%s)",
+              ph
+            ),
+            params = as.list(samples)
+          )$n
+        } else {
+          DBI::dbGetQuery(
+            con,
+            "SELECT COUNT(*) AS n FROM status WHERE state='done'"
+          )$n
+        }
+      }
+      out
+    },
+    error = function(e) none
+  )
+}
+
 # decon_failed_samples(): Return character vector of sample names that failed ----
 #' @export
 decon_failed_samples <- function(db_path) {

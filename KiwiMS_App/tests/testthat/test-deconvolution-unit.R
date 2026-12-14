@@ -10,6 +10,7 @@ box::use(
     decon_is_complete,
     decon_mark_unprocessed,
     decon_omp_threads,
+    decon_poll_status,
     decon_progress_count,
     decon_samples_with_state,
     decon_worker_count,
@@ -159,6 +160,40 @@ test_that("progress helpers report per-run counts and completion", {
   generate_decon_rslt(log = "log line", output = "output line", db_path = db)
   expect_true(decon_is_complete(db))
   expect_equal(kiwims_db_query(db, "SELECT line FROM session")$line, "log line")
+})
+
+test_that("decon_poll_status reads what the single helpers read, in one go", {
+  db <- make_status_db(
+    withr::local_tempfile(fileext = ".db"),
+    rbind(
+      status_row("old_run", "done"),
+      status_row("a", "done"),
+      status_row("b", "failed", "error")
+    )
+  )
+
+  poll <- decon_poll_status(db, c("a", "b"))
+  expect_equal(poll$done, decon_progress_count(db, c("a", "b")))
+  expect_equal(poll$failed, decon_failed_samples(db))
+  expect_false(poll$complete)
+  expect_false(poll$engine_ready)
+  expect_equal(decon_poll_status(db)$done, 2L)
+
+  con <- DBI::dbConnect(RSQLite::SQLite(), db)
+  DBI::dbExecute(con, "CREATE TABLE engine_ready (at TEXT)")
+  DBI::dbDisconnect(con)
+  expect_true(decon_poll_status(db)$engine_ready)
+
+  generate_decon_rslt(log = "log line", output = "output line", db_path = db)
+  expect_true(decon_poll_status(db)$complete)
+})
+
+test_that("decon_poll_status reports nothing yet for a missing database", {
+  poll <- decon_poll_status(file.path(tempdir(), "no_such_run.db"), "a")
+  expect_equal(poll$done, 0L)
+  expect_equal(poll$failed, character(0))
+  expect_false(poll$complete)
+  expect_false(poll$engine_ready)
 })
 
 test_that("decon_samples_with_state scopes to the requested samples and state", {

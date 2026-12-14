@@ -42,10 +42,8 @@ box::use(
       read_decon_peak_counts,
       spectrum_plot,
       summarise_decon_metrics,
-      decon_progress_count,
-      decon_is_complete,
-      decon_engine_ready,
       decon_failed_samples,
+      decon_poll_status,
       decon_failure_detail,
       decon_planned_samples,
       decon_sample_cap_message,
@@ -973,21 +971,6 @@ server <- function(
 
     ### Functions ----
 
-    #### check_progress ----
-    # Counts only the samples in raw_dirs — never inflated by pre-existing
-    # done records from a previous run in the same DB (extend case).
-    check_progress <- function(raw_dirs) {
-      message("Checking progress at: ", Sys.time())
-      db <- file.path(
-        analysis_dest(),
-        paste0(run_name(), ".db")
-      )
-      sample_bases <- ms_sample_base(basename(raw_dirs))
-      count <- decon_progress_count(db, sample_bases)
-      message("Done count from DB: ", count)
-      count
-    }
-
     #### render_result_picker ----
     # Re-rendered only when its choices change: a re-render every poll would
     # close the dropdown under a user who is just picking a sample.
@@ -1305,11 +1288,11 @@ server <- function(
         reactVars$results_observer <- shiny$observe({
           shiny$invalidateLater(10000)
 
-          runjs(paste0(
-            'document.getElementById("blocking-overlay").style.display ',
-            '= "block";'
-          ))
-
+          # No page-wide blocking overlay around this refresh: it only covered
+          # the database reads, during which R handles no input anyway, so on
+          # a slow destination folder it froze the page for nothing every 10 s
+          # -- and lifting it cut short the spectrum's own block
+          # (static/js/deconvolution.js), which shares the overlay.
           if (
             difftime(
               Sys.time(),
@@ -1322,11 +1305,6 @@ server <- function(
 
             reactVars$results_last_check <- Sys.time()
           }
-
-          runjs(paste0(
-            'document.getElementById("blocking-overlay").style.display ',
-            '= "none";'
-          ))
         })
       }
 
@@ -1342,7 +1320,12 @@ server <- function(
             analysis_dest(),
             paste0(run_name(), ".db")
           )
-          failed_in_db <- decon_failed_samples(db_pth)
+          # One read-only connection for the whole poll (see
+          # decon_poll_status())
+          message("Checking progress at: ", Sys.time())
+          poll <- decon_poll_status(db_pth, current_base_names)
+          message("Done count from DB: ", poll$done)
+          failed_in_db <- poll$failed
           newly_failed <- setdiff(
             intersect(current_base_names, failed_in_db),
             reactVars$failed_samples
@@ -1355,7 +1338,7 @@ server <- function(
             )
           }
 
-          reactVars$current_total_files <- check_progress(raw_dirs)
+          reactVars$current_total_files <- poll$done
           reactVars$completed_files <-
             (reactVars$current_total_files - reactVars$initial_file_count) +
             length(reactVars$failed_samples)
@@ -1390,12 +1373,7 @@ server <- function(
           )
 
           # Poll completion sentinel on every cycle
-          all_processed <- decon_is_complete(
-            file.path(
-              analysis_dest(),
-              paste0(run_name(), ".db")
-            )
-          )
+          all_processed <- isTRUE(poll$complete)
 
           # The hint is about start-up only, so it waits for the subprocess
           # to report its engine ready rather than for the first sample: how
@@ -1403,7 +1381,7 @@ server <- function(
           # within seconds, so 20 s still starting means a cold one.
           if (!isTRUE(reactVars$engine_ready)) {
             reactVars$engine_ready <- reactVars$completed_files > 0 ||
-              decon_engine_ready(db_pth)
+              isTRUE(poll$engine_ready)
           }
           if (isTRUE(reactVars$engine_ready)) {
             if (isTRUE(reactVars$init_hint_shown)) {
@@ -2666,7 +2644,7 @@ server <- function(
       reactVars$engine_ready <- FALSE
       reactVars$catch_error <- FALSE
       reactVars$expected_files <- length(raw_dirs)
-      reactVars$initial_file_count <- 0L # check_progress already scopes to raw_dirs
+      reactVars$initial_file_count <- 0L # the progress poll already scopes to raw_dirs
 
       #### Start computation ----
 
