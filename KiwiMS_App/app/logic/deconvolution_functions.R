@@ -212,9 +212,15 @@ process_single_dir <- function(
   # Returns list(ok, reason, detail); it writes the "done" status itself but
   # leaves failure reporting to the caller so a retry is not recorded as a
   # failure.
+  # Seconds the last attempt spent in Python (reading the file and UniDec)
+  # and writing the database, for the timing line in the log
+  timing <- new.env(parent = emptyenv())
   attempt <- function() {
+    timing$engine <- NA_real_
+    timing$db <- NA_real_
     tryCatch(
       {
+        t_engine <- proc.time()[["elapsed"]]
         # Run unidec with python
         reticulate::py_run_string(sprintf(
           '
@@ -341,6 +347,7 @@ engine.pick_peaks()
           raw_stub,
           if (isTRUE(keep_raw_output)) "True" else "False"
         ))
+        timing$engine <- proc.time()[["elapsed"]] - t_engine
 
         # Write per-sample data to DB, or report failure if output is
         # missing/incomplete
@@ -399,6 +406,7 @@ engine.pick_peaks()
         }
         mass_df <- read_file_safe(mass_file, c("mass", "intensity"))
 
+        t_db <- proc.time()[["elapsed"]]
         con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
         on.exit(DBI::dbDisconnect(con), add = TRUE)
         DBI::dbExecute(con, "PRAGMA busy_timeout=300000")
@@ -455,6 +463,7 @@ engine.pick_peaks()
             )
           )
         })
+        timing$db <- proc.time()[["elapsed"]] - t_db
 
         list(ok = TRUE, reason = NA_character_, detail = NA_character_)
       },
@@ -499,7 +508,19 @@ engine.pick_peaks()
       unlink(result, recursive = TRUE)
       unlink(file.path(work_dir, paste0(raw_name, ".txt")))
     }
+    t_attempt <- proc.time()[["elapsed"]]
     outcome <- attempt()
+    # Where a slow machine loses its time: in UniDec (CPU, power throttling,
+    # scanning of the files it writes) or in the database (destination folder)
+    message(sprintf(
+      "Sample %s %s after %.1f s (read + UniDec %s s, database %s s, attempt %d)",
+      sample_basename,
+      if (isTRUE(outcome$ok)) "done" else "failed",
+      proc.time()[["elapsed"]] - t_attempt,
+      if (is.na(timing$engine)) "-" else sprintf("%.1f", timing$engine),
+      if (is.na(timing$db)) "-" else sprintf("%.1f", timing$db),
+      i
+    ))
     if (isTRUE(outcome$ok)) {
       return(invisible(TRUE))
     }
@@ -577,11 +598,158 @@ decon_keep_awake_py <- paste(
   sep = "\n"
 )
 
+# Run once in every process that deconvolutes (each worker, or the sequential
+# run), after Python is up. Defines kiwims_process_setup(paths), which
+#
+#   1. asks Windows not to power-throttle this process (EcoQoS, "Efficiency
+#      mode"). Windows 11 may slow down processes without a window of their
+#      own, which every KiwiMS worker is, on battery or a power-saving plan.
+#      SetProcessInformation(ProcessPowerThrottling) on the current process,
+#      the documented opt-out for compute work; a request Windows can still
+#      override (battery saver), and it covers only this process - not the
+#      UniDec.exe it starts, which would need a handle to another process.
+#   2. returns one line for the log on how the machine runs: mains or
+#      battery, battery saver, the Windows power mode and plan, and what kind
+#      of drive each of `paths` (a named list of folders) is on - local,
+#      network, removable, or synced by OneDrive. Folder kinds only, never
+#      the paths, so the line names no user, folder or sample.
+#
+# Only calls on the process itself and read-only status queries (kernel32,
+# powrprof) through ctypes, as the keep-awake call above: no processes
+# started, no registry or system settings changed, no other process opened.
+# Never raises; a step Windows does not offer is left out of the line.
+decon_process_setup_py <- r"(
+def kiwims_process_setup(paths=None):
+    import os, sys
+    if sys.platform != 'win32':
+        return 'not Windows'
+    import ctypes
+    from ctypes import wintypes
+    notes = []
+    try:
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    except Exception:
+        return 'kernel32 not available'
+
+    class _Throttle(ctypes.Structure):
+        _fields_ = [('Version', wintypes.ULONG),
+                    ('ControlMask', wintypes.ULONG),
+                    ('StateMask', wintypes.ULONG)]
+    try:
+        # Version 1, control EXECUTION_SPEED, state 0 = never throttle it
+        st = _Throttle(1, 1, 0)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.SetProcessInformation.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k32.SetProcessInformation.restype = wintypes.BOOL
+        ok = k32.SetProcessInformation(
+            k32.GetCurrentProcess(), 4, ctypes.byref(st), ctypes.sizeof(st))
+        notes.append('power throttling opt-out ' + (
+            'set' if ok else 'refused (error %d)' % ctypes.get_last_error()))
+    except Exception:
+        notes.append('power throttling opt-out not available')
+
+    class _Power(ctypes.Structure):
+        _fields_ = [('ACLineStatus', ctypes.c_ubyte),
+                    ('BatteryFlag', ctypes.c_ubyte),
+                    ('BatteryLifePercent', ctypes.c_ubyte),
+                    ('SystemStatusFlag', ctypes.c_ubyte),
+                    ('BatteryLifeTime', wintypes.DWORD),
+                    ('BatteryFullLifeTime', wintypes.DWORD)]
+    try:
+        ps = _Power()
+        if k32.GetSystemPowerStatus(ctypes.byref(ps)):
+            notes.append({0: 'on battery', 1: 'on mains power'}.get(
+                ps.ACLineStatus, 'power source unknown'))
+            notes.append('battery saver ' + (
+                'on' if ps.SystemStatusFlag == 1 else 'off'))
+    except Exception:
+        pass
+
+    try:
+        import uuid
+        pp = ctypes.WinDLL('powrprof')
+        guid = (ctypes.c_ubyte * 16)()
+        if pp.PowerGetEffectiveOverlayScheme(ctypes.byref(guid)) == 0:
+            mode = str(uuid.UUID(bytes_le=bytes(bytearray(guid))))
+            notes.append('power mode ' + {
+                '961cc777-2547-4f9d-8174-7d86181b8a7a': 'best power efficiency',
+                '00000000-0000-0000-0000-000000000000': 'balanced',
+                '3af9b8d9-7c97-431d-ad78-34a8bfea439f': 'better performance',
+                'ded574b5-45a0-4f42-8737-46345c09c238': 'best performance',
+            }.get(mode, 'other'))
+        scheme = ctypes.c_void_p()
+        if pp.PowerGetActiveScheme(None, ctypes.byref(scheme)) == 0:
+            plan = str(uuid.UUID(bytes_le=ctypes.string_at(scheme, 16)))
+            k32.LocalFree(scheme)
+            notes.append('power plan ' + {
+                '381b4222-f694-41f0-9685-ff5bb260df2e': 'balanced',
+                '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c': 'high performance',
+                'a1841308-3541-4fab-bc81-f71556f20b4a': 'power saver',
+                'e9a42b02-d5df-448d-aa00-03f14749eb61': 'ultimate performance',
+            }.get(plan, 'custom'))
+    except Exception:
+        pass
+
+    def kind(path):
+        try:
+            p = os.path.normcase(os.path.abspath(path))
+            for var in ('OneDrive', 'OneDriveCommercial', 'OneDriveConsumer'):
+                root = os.environ.get(var)
+                if root:
+                    root = os.path.normcase(os.path.abspath(root)).rstrip('\\')
+                    if p == root or p.startswith(root + '\\'):
+                        return 'OneDrive-synced folder'
+            drive = os.path.splitdrive(p)[0]
+            if drive.startswith('\\\\'):
+                return 'network share'
+            k32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+            return {2: 'removable drive', 3: 'local drive', 4: 'network drive',
+                    5: 'optical drive', 6: 'RAM disk'}.get(
+                        k32.GetDriveTypeW(drive + '\\'), 'unknown drive')
+        except Exception:
+            return 'unknown'
+
+    for label, path in (paths or {}).items():
+        if path:
+            notes.append(label + ' on ' + kind(path))
+    return '; '.join(notes)
+)"
+
+# decon_process_setup(): kiwims_process_setup() in this process, for the log ----
+# `paths` a named list of folders (see decon_process_setup_py). Returns its
+# line, or why there is none; never signals.
+decon_process_setup <- function(paths, setup_py = decon_process_setup_py) {
+  tryCatch(
+    {
+      reticulate::py_run_string(setup_py)
+      fn <- reticulate::py_eval("kiwims_process_setup")
+      as.character(fn(paths))
+    },
+    error = function(e) paste("not determined:", conditionMessage(e))
+  )
+}
+
+# The folders whose drive kind the run's log reports (decon_process_setup())
+decon_run_paths <- function(raw_dirs, result_dir, db_path) {
+  list(
+    `input` = if (length(raw_dirs)) dirname(raw_dirs[[1]]) else "",
+    `results` = result_dir %||% "",
+    `database` = if (length(db_path)) dirname(db_path) else ""
+  )
+}
+
 # decon_worker_init(): One-shot bring-up of a parallel worker ----
 # Runs INSIDE a worker.  Returns "ok" or an "error: ..." string and never
 # signals a condition, so a single bad worker cannot abort the whole run.
 #' @export
-decon_worker_init <- function(python_exe, lib_paths, omp_threads = NULL) {
+decon_worker_init <- function(
+  python_exe,
+  lib_paths,
+  omp_threads = NULL,
+  setup_py = NULL,
+  run_paths = NULL
+) {
   tryCatch(
     {
       .libPaths(lib_paths)
@@ -632,6 +800,20 @@ decon_worker_init <- function(python_exe, lib_paths, omp_threads = NULL) {
         )),
         silent = TRUE
       )
+      # Power-throttling opt-out and the machine's power and drive state, to
+      # the worker log (see decon_process_setup_py; handed over as an
+      # argument, as the worker gets this function without its globals)
+      if (!is.null(setup_py)) {
+        report <- tryCatch(
+          {
+            reticulate::py_run_string(setup_py)
+            fn <- reticulate::py_eval("kiwims_process_setup")
+            as.character(fn(run_paths))
+          },
+          error = function(e) paste("not determined:", conditionMessage(e))
+        )
+        message("Worker ", Sys.getpid(), " environment: ", report)
+      }
 
       canon <- function(p) {
         tolower(normalizePath(p, winslash = "/", mustWork = FALSE))
@@ -754,7 +936,8 @@ decon_start_cluster <- function(
   python_exe,
   lib_paths,
   outfile,
-  omp_threads = NULL
+  omp_threads = NULL,
+  run_paths = NULL
 ) {
   make_pool <- function() {
     # --vanilla: workers skip the project .Rprofile (renv activation) and the
@@ -777,7 +960,9 @@ decon_start_cluster <- function(
         decon_worker_init,
         python_exe,
         lib_paths,
-        omp_threads
+        omp_threads,
+        decon_process_setup_py,
+        run_paths
       ),
       error = function(e) e
     )
@@ -790,7 +975,9 @@ decon_start_cluster <- function(
         decon_worker_init,
         python_exe,
         lib_paths,
-        omp_threads
+        omp_threads,
+        decon_process_setup_py,
+        run_paths
       )[[1]],
       error = function(e) paste0("error: ", conditionMessage(e))
     )
@@ -1012,6 +1199,7 @@ deconvolute <- function(
   python_exe <- decon_python_exe()
 
   sample_bases <- ms_sample_base(raw_dirs)
+  run_paths <- decon_run_paths(raw_dirs, result_dir, db_path)
 
   # Parameters shared by every sample, identical in both processing modes.
   params_list <- list(
@@ -1048,6 +1236,7 @@ deconvolute <- function(
     t0 <- proc.time()[["elapsed"]]
     try(reticulate::py_run_string("import unidec"), silent = TRUE)
     try(reticulate::py_run_string(decon_keep_awake_py), silent = TRUE)
+    message("Environment: ", decon_process_setup(run_paths))
     message(sprintf(
       "%s: Python started after %.1f s.",
       DECON_ENGINE_READY,
@@ -1074,7 +1263,12 @@ deconvolute <- function(
     return(invisible(NULL))
   }
 
-  message("Initiating ", n_workers, " cores for parallel processing ...")
+  message(
+    "Initiating ", n_workers, " cores for parallel processing (",
+    decon_omp_threads(n_workers), " UniDec threads each; ",
+    parallel::detectCores(logical = FALSE), " physical / ",
+    parallel::detectCores(), " logical cores) ..."
+  )
 
   # Create the per-user Python caches before the pool exists, so the workers do
   # not race each other for them.  Deliberately ahead of the bring-up timer
@@ -1106,7 +1300,8 @@ deconvolute <- function(
     python_exe,
     .libPaths(),
     outfile,
-    omp_threads = decon_omp_threads(n_workers)
+    omp_threads = decon_omp_threads(n_workers),
+    run_paths = run_paths
   )
   cl <- pool$cl
   on.exit(try(parallel::stopCluster(cl), silent = TRUE), add = TRUE)

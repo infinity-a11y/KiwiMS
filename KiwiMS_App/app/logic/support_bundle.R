@@ -345,8 +345,11 @@ write_support_bundle <- function(
       "installer kiwims_setup.log: the last installation and how long its",
       "          first-start warm-up took (when the log exists)",
       "",
-      "The logs name files, folders and samples. No analysis or measurement",
-      "data is included."
+      "The logs name files, folders and samples. A deconvolution's logs also",
+      "note how long each sample took and how the computer ran it: on mains",
+      "or battery, its power settings, and whether the input and result",
+      "folders are local, on a network or synced by OneDrive - the kind of",
+      "folder only, not its path. No analysis or measurement data is included."
     ),
     file.path(staging, "README.txt")
   )
