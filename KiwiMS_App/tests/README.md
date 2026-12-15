@@ -62,8 +62,8 @@ git-ignored; the automated tests write their own copy to a temporary folder.
 | `KIWIMS_MSCONVERT` | `PATH`, then the ProteoWizard install folders | msconvert.exe that converts Waters .raw to mzML |
 | `KIWIMS_RSCRIPT` | `R-Portable`, then the running R | Rscript the deconvolution subprocess runs on |
 
-`KIWIMS_DECON_THREADS` is the app's own setting for the number of threads
-unidecr deconvolutes with (default: physical cores minus one).
+`KIWIMS_DECON_CORES` is the app's own setting for the number of cores
+unidecr may use (default: physical cores minus one).
 
 ## Writing tests
 

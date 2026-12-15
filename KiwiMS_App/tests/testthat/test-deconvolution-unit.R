@@ -12,7 +12,7 @@ box::use(
     decon_poll_status,
     decon_progress_count,
     decon_samples_with_state,
-    decon_threads,
+    decon_cores,
     deconvolute,
     add_side_tables,
     bin_spectrum,
@@ -67,19 +67,19 @@ status_row <- function(
   )
 }
 
-test_that("unidecr gets every physical core but one, or the override", {
-  withr::local_envvar(KIWIMS_DECON_THREADS = NA)
+test_that("unidecr may use every physical core but one, or the override", {
+  withr::local_envvar(KIWIMS_DECON_CORES = NA)
   physical <- parallel::detectCores(logical = FALSE)
-  expect_equal(decon_threads(), max(1L, as.integer(physical) - 1L))
+  expect_equal(decon_cores(), max(1L, as.integer(physical) - 1L))
 
-  withr::local_envvar(KIWIMS_DECON_THREADS = "3")
-  expect_equal(decon_threads(), 3L)
+  withr::local_envvar(KIWIMS_DECON_CORES = "3")
+  expect_equal(decon_cores(), 3L)
 
   # Junk in the override must not take the run down.
-  withr::local_envvar(KIWIMS_DECON_THREADS = "not-a-number")
-  expect_equal(decon_threads(), max(1L, as.integer(physical) - 1L))
-  withr::local_envvar(KIWIMS_DECON_THREADS = "0")
-  expect_gte(decon_threads(), 1L)
+  withr::local_envvar(KIWIMS_DECON_CORES = "not-a-number")
+  expect_equal(decon_cores(), max(1L, as.integer(physical) - 1L))
+  withr::local_envvar(KIWIMS_DECON_CORES = "0")
+  expect_gte(decon_cores(), 1L)
 })
 
 test_that("unprocessed samples are marked failed without touching known rows", {
