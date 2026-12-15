@@ -1143,6 +1143,7 @@ server <- function(
       reactVars$pending_finish <- NULL
       spectrum_busy(FALSE)
       progress_drawing(FALSE)
+      reactVars$phase_animated <- FALSE
       reactVars$heatmap_ready <- 0L
       reactVars$completed_files <- 0
       reactVars$current_total_files <- 0
@@ -1392,7 +1393,38 @@ server <- function(
             init_hint(TRUE)
           }
 
-          if (reactVars$completed_files == 0) {
+          # What the run is doing (decon_set_phase()): it reads every sample
+          # first, then deconvolutes them all in one unidecr call that reports
+          # nothing until it returns. Reading fills the bar; during the call it
+          # is full and animated, with the time the call has taken so far.
+          phase <- poll$phase
+          dots <- paste0(rep(".", reactVars$count), collapse = "")
+          deconvoluting <- !all_processed && identical(phase$phase, "deconvoluting")
+          if (!identical(reactVars$phase_animated, deconvoluting)) {
+            progress_drawing(deconvoluting)
+            reactVars$phase_animated <- deconvoluting
+          }
+
+          if (!all_processed && identical(phase$phase, "reading")) {
+            title <- paste0(
+              sprintf("Reading Files (%d/%d) ", phase$done, phase$total),
+              dots
+            )
+            progress_pct <- min(100, round(100 * phase$done / max(1, phase$total)))
+          } else if (deconvoluting) {
+            took <- max(0, round(as.numeric(Sys.time()) - phase$since))
+            title <- paste0(
+              sprintf(
+                "Deconvoluting %d File%s (%d:%02d) ",
+                phase$total,
+                if (identical(as.integer(phase$total), 1L)) "" else "s",
+                took %/% 60,
+                took %% 60
+              ),
+              dots
+            )
+            progress_pct <- 100
+          } else if (reactVars$completed_files == 0) {
             title <- paste0(
               "Initializing ",
               paste0(rep(".", reactVars$count), collapse = "")
@@ -2958,6 +2990,7 @@ server <- function(
       reactVars$pending_finish <- NULL
 
       progress_drawing(FALSE)
+      reactVars$phase_animated <- FALSE
       hide(selector = "#app-deconvolution_main-processing")
       show(selector = finish$icon)
       updateProgressBar(

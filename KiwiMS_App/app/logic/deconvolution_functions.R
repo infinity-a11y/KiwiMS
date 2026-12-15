@@ -604,6 +604,7 @@ deconvolute <- function(
   work_dir <- file.path(tempdir(), "read")
   dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
   spectra <- vector("list", length(raw_dirs))
+  decon_set_phase(db_path, "reading", 0L, length(raw_dirs))
   t_read <- elapsed()
   for (i in seq_along(raw_dirs)) {
     t_i <- elapsed()
@@ -620,6 +621,7 @@ deconvolute <- function(
         sample_bases[i], elapsed() - t_i, nrow(spectra[[i]])
       ))
     }
+    decon_set_phase(db_path, "reading", i, length(raw_dirs))
   }
   unlink(work_dir, recursive = TRUE)
   ok <- which(!vapply(spectra, is.null, logical(1)))
@@ -654,6 +656,7 @@ deconvolute <- function(
     sd$mz <- lapply(spectra[ok], function(s) unname(s[, 1]))
     sd$intensity <- lapply(spectra[ok], function(s) unname(s[, 2]))
     decon_worker_env()
+    decon_set_phase(db_path, "deconvoluting", 0L, length(ok))
     t_core <- elapsed()
     res <- tryCatch(
       unidecr::deconvolute(
@@ -676,6 +679,7 @@ deconvolute <- function(
       # Seconds per sample for the "time" of _error.txt: the call's time
       # shared out over the samples each worker handled
       per_sample <- core_s * max(1, as.numeric(workers), na.rm = TRUE) / length(ok)
+      decon_set_phase(db_path, "saving", 0L, length(ok))
       for (k in seq_along(ok)) store(ok[k], res[k], per_sample)
     } else {
       message(
@@ -2214,6 +2218,39 @@ decon_mark_engine_ready <- function(db_path) {
   invisible(NULL)
 }
 
+# decon_set_phase(): Record what the run is doing, for the UI ----
+# One row in the table 'run_phase': the step ("reading", "deconvoluting",
+# "saving"), how many of `total` samples it has done and when the row was
+# written (seconds since 1970). The UI shows it while no sample is finished
+# yet: the samples are read one by one, then deconvoluted in one call of
+# unidecr that reports nothing until it returns. Dropped with the other
+# sentinels. Never fails the run.
+decon_set_phase <- function(db_path, phase, done = NA_integer_, total = NA_integer_) {
+  tryCatch(
+    {
+      con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
+      on.exit(DBI::dbDisconnect(con), add = TRUE)
+      DBI::dbExecute(con, "PRAGMA busy_timeout=5000")
+      db_with_retry(con, {
+        DBI::dbExecute(
+          con,
+          "CREATE TABLE IF NOT EXISTS run_phase (phase TEXT, done INTEGER, total INTEGER, since REAL)"
+        )
+        DBI::dbExecute(con, "DELETE FROM run_phase")
+        DBI::dbExecute(
+          con,
+          "INSERT INTO run_phase VALUES (?, ?, ?, ?)",
+          params = list(phase, as.integer(done), as.integer(total), as.numeric(Sys.time()))
+        )
+      })
+    },
+    error = function(e) {
+      message("Could not record the run's phase: ", conditionMessage(e))
+    }
+  )
+  invisible(NULL)
+}
+
 # decon_is_complete(): TRUE when the 'completed' sentinel table exists ----
 #' @export
 decon_is_complete <- function(db_path) {
@@ -2244,7 +2281,8 @@ decon_is_complete <- function(db_path) {
 # closing WAL cleanup switches the database out of WAL mode, which needs it to
 # be the only connection, and an idle reader in the UI would make it fail.
 #
-# Returns list(failed, done, engine_ready, complete); on any error the same
+# Returns list(failed, done, engine_ready, complete, phase); phase is the
+# row decon_set_phase() wrote, as a list, or NULL. On any error the same
 # "nothing yet" values the single helpers return.
 #' @export
 decon_poll_status <- function(db_path, samples = NULL) {
@@ -2252,7 +2290,8 @@ decon_poll_status <- function(db_path, samples = NULL) {
     failed = character(0),
     done = 0L,
     engine_ready = FALSE,
-    complete = FALSE
+    complete = FALSE,
+    phase = NULL
   )
   tryCatch(
     {
@@ -2268,6 +2307,10 @@ decon_poll_status <- function(db_path, samples = NULL) {
       out <- none
       out$engine_ready <- "engine_ready" %in% tables
       out$complete <- "completed" %in% tables
+      if ("run_phase" %in% tables) {
+        ph <- DBI::dbGetQuery(con, "SELECT phase, done, total, since FROM run_phase LIMIT 1")
+        if (nrow(ph) == 1) out$phase <- as.list(ph)
+      }
       if ("status" %in% tables) {
         out$failed <- DBI::dbGetQuery(
           con,
@@ -2920,6 +2963,7 @@ generate_decon_rslt <- function(
 
   # The start-up sentinel (decon_engine_ready()) has served its purpose
   DBI::dbExecute(con, "DROP TABLE IF EXISTS engine_ready")
+  DBI::dbExecute(con, "DROP TABLE IF EXISTS run_phase")
 
   # Completion marker — Shiny observer polls for this table
   DBI::dbWriteTable(
