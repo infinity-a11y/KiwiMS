@@ -8,8 +8,8 @@
 //
 // It replaces the PowerShell launcher (dev\launch.ps1) that ps2exe compiled
 // into KiwiMS.exe. An exe that unpacks a PowerShell script and runs it in
-// memory is a pattern security software treats as suspicious, and every R,
-// Python and UniDec process of KiwiMS is its child. This is a plain program
+// memory is a pattern security software treats as suspicious, and every R
+// process of KiwiMS is its child. This is a plain program
 // doing the same steps: the same log lines, files, environment and messages,
 // so the app, the support package and the installer notice no difference.
 //
@@ -203,7 +203,6 @@ namespace KiwiMS
             {
                 rscript = Path.Combine(appRoot, @"R-Portable\bin\Rscript.exe");
             }
-            string localPython = Path.Combine(appRoot, @"env_kiwims\python.exe");
 
             if (!File.Exists(rscript))
             {
@@ -231,8 +230,6 @@ namespace KiwiMS
                 // Set by this process for R and everything R starts, as the
                 // PowerShell launcher set them for itself
                 Environment.SetEnvironmentVariable("R_HOME", Path.Combine(appRoot, "R-Portable"));
-                Environment.SetEnvironmentVariable("PYTHONHOME", null);
-                Environment.SetEnvironmentVariable("RETICULATE_PYTHON", localPython);
                 // Prevent renv from auto-snapshotting on startup
                 Environment.SetEnvironmentVariable("RENV_CONFIG_AUTO_SNAPSHOT", "FALSE");
                 // An installed KiwiMS has a frozen library, so renv's
@@ -284,7 +281,7 @@ namespace KiwiMS
 
                 // Timed so launch.log records where a slow start went. The
                 // first launch after an install is the slowest: Windows
-                // Defender scans every R and Python binary the first time it
+                // Defender scans every R binary and package the first time it
                 // is opened.
                 Stopwatch startupTimer = Stopwatch.StartNew();
 
@@ -380,8 +377,6 @@ namespace KiwiMS
 
                         Host("Opening browser: " + appUrl, ConsoleColor.Green);
                         OpenUrl(appUrl);
-
-                        PrewarmPython(localPython);
                     }
                     else
                     {
@@ -425,35 +420,6 @@ namespace KiwiMS
             {
                 if (outWriter != null) outWriter.Dispose();
                 if (errWriter != null) errWriter.Dispose();
-            }
-        }
-
-        // Warm the Python side while the user is still choosing files: the
-        // first deconvolution worker otherwise pays for Defender's first scan
-        // of the environment and the one-off user caches all at once. Started
-        // after the browser opens, and detached, so it does not compete with
-        // R's own start. python.exe needs the conda DLL directories on PATH to
-        // import the compiled extensions (else 0xC06D007E); set for this
-        // child only.
-        static void PrewarmPython(string localPython)
-        {
-            if (!File.Exists(localPython)) return;
-            try
-            {
-                string envRoot = Path.GetDirectoryName(localPython);
-                ProcessStartInfo psi = new ProcessStartInfo(localPython, "-W ignore -c \"import unidec\"");
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.WorkingDirectory = appRoot;
-                psi.EnvironmentVariables["PATH"] = envRoot + ";" + Path.Combine(envRoot, @"Library\bin") +
-                    ";" + (Environment.GetEnvironmentVariable("PATH") ?? "");
-                psi.EnvironmentVariables["PYTHONNOUSERSITE"] = "1";
-                Process.Start(psi).Dispose();
-                LaunchLog("INFO: Python pre-warm started.");
-            }
-            catch (Exception ex)
-            {
-                LaunchLog("WARN: Python pre-warm not started: " + ex.Message);
             }
         }
 

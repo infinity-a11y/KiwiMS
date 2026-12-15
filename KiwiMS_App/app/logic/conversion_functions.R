@@ -682,6 +682,23 @@ read_decon_result <- function(db_path, samples = NULL) {
 }
 
 # Helper function to read uploaded files
+# read_xlsx_plain(): the first sheet of an .xlsx as a header-less table ----
+# Columns V1, V2, ... as read.csv(header = FALSE) names them, so every table
+# reader here hands on the same shape. Empty rows and columns are kept, so a
+# table keeps its layout, and `skip` rows are dropped from the top.
+#' @export
+read_xlsx_plain <- function(path, skip = 0) {
+  df <- openxlsx::read.xlsx(
+    path,
+    colNames = FALSE,
+    startRow = skip + 1,
+    skipEmptyRows = FALSE,
+    skipEmptyCols = FALSE
+  )
+  names(df) <- paste0("V", seq_along(df))
+  df
+}
+
 #' @export
 read_uploaded_file <- function(file_path, ext) {
   # Files saved without a trailing newline (common for hand-edited tables)
@@ -713,10 +730,10 @@ read_uploaded_file <- function(file_path, ext) {
       ))
     }
   } else if (ext == "tsv") {
-    df <- suppressMessages(readr::read_tsv(
+    df <- muffle_final_line(utils::read.delim(
       file_path,
-      show_col_types = FALSE,
-      col_names = FALSE
+      stringsAsFactors = FALSE,
+      header = FALSE
     ))
   } else if (ext == "txt") {
     df <- muffle_final_line(utils::read.delim(
@@ -724,8 +741,10 @@ read_uploaded_file <- function(file_path, ext) {
       stringsAsFactors = FALSE,
       header = FALSE
     ))
-  } else if (ext %in% c("xlsx", "xls")) {
-    df <- suppressMessages(readxl::read_excel(file_path, col_names = FALSE))
+  } else if (ext == "xlsx") {
+    df <- read_xlsx_plain(file_path)
+  } else if (ext == "xls") {
+    stop("Excel 97-2003 (.xls) files are not supported. Save the file as .xlsx or .csv.")
   } else {
     stop("Unsupported file format")
   }
@@ -2225,25 +2244,25 @@ get_compound_matrix <- function(compound_file, header = TRUE) {
   tryCatch(
     {
       if (file_ext == "csv") {
-        compounds <- readr::read_csv(
+        compounds <- utils::read.csv(
           compound_file,
-          col_names = FALSE,
+          header = FALSE,
           skip = skip,
-          show_col_types = FALSE
+          stringsAsFactors = FALSE,
+          strip.white = TRUE,
+          na.strings = c("", "NA")
         )
       } else if (file_ext == "tsv" || file_ext == "txt") {
-        compounds <- readr::read_tsv(
+        compounds <- utils::read.delim(
           compound_file,
-          col_names = FALSE,
+          header = FALSE,
           skip = skip,
-          show_col_types = FALSE
+          stringsAsFactors = FALSE,
+          strip.white = TRUE,
+          na.strings = c("", "NA")
         )
-      } else if (file_ext %in% c("xls", "xlsx")) {
-        compounds <- readxl::read_excel(
-          compound_file,
-          col_names = FALSE,
-          skip = skip
-        )
+      } else if (file_ext == "xlsx") {
+        compounds <- read_xlsx_plain(compound_file, skip = skip)
       } else {
         warning("Unsupported file format: ", file_ext)
         return(NULL)

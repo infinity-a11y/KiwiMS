@@ -34,20 +34,25 @@ deconvolute <- function(dataset, inputs, label) {
   res
 }
 
-# expect_reference_peaks(): Peaks of a run equal the committed list ----
+# expect_reference_peaks(): Peaks of a run match the committed list ----
+# The list was made with Python UniDec 7.0.3. unidecr runs the UniDec 9 core,
+# which converges differently: on MLKL BI-8925 the same peaks come out, with
+# heights up to 1.1 % of the largest peak apart (68.40 vs 69.19). So: the same
+# masses, and heights within 3 % of the largest.
 expect_reference_peaks <- function(dataset, db_path, samples) {
   expected <- ref_peaks(dataset)
   got <- kiwims_db_query(db_path, "SELECT sample, mass, intensity FROM peaks")
-  version <- kiwims_db_query(db_path, "SELECT value FROM config WHERE key = 'version' LIMIT 1")$value
   expect_setequal(unique(got$sample), samples)
   for (s in samples) {
     a <- got[got$sample == s, ]
     b <- expected[expected$sample == s, ]
     a <- a[order(a$mass), ]
     b <- b[order(b$mass), ]
-    info <- sprintf("%s (UniDec %s; the reference was made with 7.0.3)", s, version)
+    info <- sprintf("%s (unidecr; the reference was made with UniDec 7.0.3)", s)
     expect_equal(a$mass, b$mass, info = info)
-    expect_equal(a$intensity, b$intensity, tolerance = 1e-9, info = info)
+    if (length(a$mass) == length(b$mass) && nrow(b)) {
+      expect_lte(max(abs(a$intensity - b$intensity)) / max(b$intensity), 0.03, label = info)
+    }
   }
 }
 
@@ -120,7 +125,7 @@ test_that("thermo_intact matches its manifest", {
 key_run <- local({
   run <- NULL
   function() {
-    path <- skip_unless_deconvolution("kinact_MLKL_3")
+    path <- waters_dataset()
     if (is.null(run)) {
       run <<- deconvolute(
         "kinact_MLKL_3",
@@ -170,7 +175,7 @@ test_that("deconvolution of the Thermo files reproduces their reference peaks", 
 })
 
 test_that("deconvolution of the whole MLKL series reproduces its reference peaks", {
-  path <- skip_unless_deconvolution("kinact_MLKL_3")
+  path <- waters_dataset()
   if (!nzchar(Sys.getenv("KIWIMS_TEST_REFERENCE_FULL"))) {
     skip("Set KIWIMS_TEST_REFERENCE_FULL=1 to deconvolve all 122 samples (about 4 min)")
   }

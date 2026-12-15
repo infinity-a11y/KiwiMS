@@ -9,7 +9,7 @@
 # (tests/reference_data/kinact_MLKL_3/params.tsv), e.g. one made in the app.
 # Without it the two spectrum samples are deconvolved from the reference
 # dataset, which must be present and match its manifest (about 30 s; needs
-# the kiwims Python environment).
+# ProteoWizard msconvert).
 
 here <- dirname(normalizePath(sub(
   "^--file=",
@@ -39,8 +39,9 @@ if (!length(from)) {
   owd <- setwd(file.path(app_root, "tests", "testthat"))
   source("helper-kiwims.R")
   setwd(owd)
-  if (!nzchar(kiwims_python())) {
-    stop("No Python interpreter that can import UniDec; pass --from=<result_db>.")
+  why <- c(kiwims_engine_missing(), kiwims_reader_missing("waters"))
+  if (any(nzchar(why))) {
+    stop(paste(why[nzchar(why)], collapse = "; "), "; pass --from=<result_db>.")
   }
   work <- tempfile("kiwims-fixture")
   dir.create(work)

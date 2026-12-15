@@ -894,7 +894,7 @@ proteins_declaration_page <- function() {
       "The proteins screened for: one row per protein with its name in the ",
       "first column and its mass in Da in the next. Fill the table by typing, ",
       "by pasting from a spreadsheet, or by uploading a table (.csv, .tsv, ",
-      ".txt, .xlsx, .xls); headers are optional."
+      ".txt, .xlsx); headers are optional."
     ),
     shiny::p(
       "A protein can carry up to nine masses (Mass 1 – Mass 9), one per ",
@@ -926,7 +926,7 @@ compounds_declaration_page <- function() {
       "The compounds screened for: one row per compound with its name in the ",
       "first column and up to nine mass shifts in Da (Mass 1 – Mass 9). Fill ",
       "the table by typing, by pasting from a spreadsheet, or by uploading a ",
-      "table (.csv, .tsv, .txt, .xlsx, .xls); headers are optional."
+      "table (.csv, .tsv, .txt, .xlsx); headers are optional."
     ),
     shiny::p(
       "A mass shift is the mass the protein gains when one molecule binds: ",

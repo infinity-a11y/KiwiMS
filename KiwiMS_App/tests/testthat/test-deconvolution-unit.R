@@ -1,5 +1,5 @@
-# Unit tests for the deconvolution run scaffolding.  These never start Python
-# or a worker pool, so they run everywhere in a few seconds.
+# Unit tests for the deconvolution run scaffolding.  These never start a
+# deconvolution or a worker pool, so they run everywhere in a few seconds.
 
 box::use(
   app/logic/deconvolution_functions[
@@ -267,30 +267,6 @@ test_that("a long failure detail is capped rather than laid out in full", {
   info <- decon_failure_detail(db, "a")
   expect_lt(nchar(info$detail), 5000)
   expect_match(info$detail, "truncated")
-})
-
-test_that("a missing Python interpreter fails fast with a clear message", {
-  withr::local_envvar(RETICULATE_PYTHON = "")
-  expect_error(
-    deconvolute(
-      raw_dirs = "nowhere.raw",
-      result_dir = tempdir(),
-      db_path = tempfile(fileext = ".db")
-    ),
-    "RETICULATE_PYTHON"
-  )
-
-  withr::local_envvar(
-    RETICULATE_PYTHON = file.path(tempdir(), "definitely-not-here.exe")
-  )
-  expect_error(
-    deconvolute(
-      raw_dirs = "nowhere.raw",
-      result_dir = tempdir(),
-      db_path = tempfile(fileext = ".db")
-    ),
-    "RETICULATE_PYTHON"
-  )
 })
 
 test_that("a retried transaction re-runs its body instead of committing nothing", {

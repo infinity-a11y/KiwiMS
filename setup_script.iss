@@ -1,5 +1,8 @@
 #define KiwiMSLogFile "{localappdata}\KiwiMS\kiwims_setup.log"
 
+; Package folders of the renv library that are not shipped (see [Files])
+#define DevOnlyPackages "x86_64-w64-mingw32\BH,x86_64-w64-mingw32\cpp11,x86_64-w64-mingw32\Rhdf5lib,x86_64-w64-mingw32\testthat"
+
 ; The app version is read at compile time
 #define VersionFilePath AddBackslash(SourcePath) + "KiwiMS_App\resources\version.txt"
 #define VersionHandle FileOpen(VersionFilePath)
@@ -49,21 +52,22 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Files]
 Source: "KiwiMS_App\KiwiMS.exe"; DestDir: "{app}";
-Source: "KiwiMS_App\env_kiwims\*"; DestDir: "{app}\env_kiwims"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "KiwiMS_App\.Renviron"; DestDir: "{app}";
 Source: "KiwiMS_App\.Rprofile"; DestDir: "{app}";
 Source: "KiwiMS_App\.renvignore"; DestDir: "{app}";
 Source: "KiwiMS_App\app.R"; DestDir: "{app}";
-Source: "KiwiMS_App\config.yml"; DestDir: "{app}";
 Source: "KiwiMS_App\renv.lock"; DestDir: "{app}";
-Source: "KiwiMS_App\renv\*"; DestDir: "{app}\renv"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "KiwiMS_App\rhino.yml"; DestDir: "{app}";
-Source: "KiwiMS_App\R-Portable\*"; DestDir: "{app}\R-Portable"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Excludes: "report"; Flags: ignoreversion recursesubdirs createallsubdirs;
-Source: "KiwiMS_App\app\report\*"; DestDir: "{code:GetReportDir}"; Flags: ignoreversion recursesubdirs createallsubdirs uninsremovereadonly
+; Packages needed only to build packages (headers: BH, cpp11, Rhdf5lib) or to
+; develop KiwiMS (tests, linting, coverage) stay out of the install. renv's
+; activate script still finds every package the app loads.
+Source: "KiwiMS_App\renv\*"; DestDir: "{app}\renv"; Excludes: "{#DevOnlyPackages}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; R-Portable without what KiwiMS never uses: the manuals, R's own tests, Tcl/Tk
+; and its tcltk package (no Tk windows; the folder picker is the shell dialog)
+; and the message translations (the app is English). ~57 MB, ~3,500 files.
+Source: "KiwiMS_App\R-Portable\*"; DestDir: "{app}\R-Portable"; Excludes: "\doc,\tests,\Tcl,\library\tcltk,\library\translations"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "KiwiMS_App\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "setup\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "setup\VC_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "setup\config.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 ; Into {app} rather than {tmp}: it runs as the original user, who cannot read an
 ; elevated Setup's {tmp} when elevation used a different administrator account.
@@ -145,14 +149,6 @@ begin
   // an already-elevated shell silently register itself under HKLM instead of
   // HKCU, with nothing here able to tell.
   if IsAdminInstallMode then Result := 'allusers' else Result := 'currentuser';
-end;
-
-function GetReportDir(Param: string): string;
-begin
-  if GetInstallScope('') = 'allusers' then
-    Result := ExpandConstant('{commondocs}\KiwiMS\report')
-  else
-    Result := ExpandConstant('{userdocs}\KiwiMS\report');
 end;
 
 function GetLegacyUninstaller(): string;
@@ -338,7 +334,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
-  LogFile, PsArgs, UnpackCmd, CompileCmd: string;
+  LogFile, PsArgs: string;
 begin
   LogFile := ExpandConstant('{#KiwiMSLogFile}');
 
@@ -355,130 +351,16 @@ begin
             + ' -installScope "' + GetInstallScope('') + '"';
     Exec('powershell.exe', PsArgs, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-    // Step 1.5: Install VC++ 2015-2022 Redistributable — required by Python and
-    // conda-unpack.exe (VCRUNTIME140.dll). Exit code 1638 means already installed.
-    UpdateStatus('Installing Visual C++ runtime...');
-    UpdateProgress(82);
-    Exec(ExpandConstant('{tmp}\VC_redist.x64.exe'),
-         '/quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    if ResultCode = 1638 then
-      SaveStringToFile(LogFile,
-        '[INFO] VC++ redistributable exit code: 1638 (a same or newer version is already installed).' + #13#10, True)
-    else
-      SaveStringToFile(LogFile,
-        '[INFO] VC++ redistributable exit code: ' + IntToStr(ResultCode) + #13#10, True);
-
-    // Step 2: Run conda-unpack.exe via PowerShell so output is captured in the log
-    UpdateStatus('Finalizing portable environment ...');
-    UpdateProgress(90);
-    UnpackCmd := '& ' + Chr(39) + ExpandConstant('{app}\env_kiwims\Scripts\conda-unpack.exe') + Chr(39)
-               + ' *>&1 | Add-Content -Path ' + Chr(39) + LogFile + Chr(39)
-               + '; exit $LASTEXITCODE';
-    PsArgs := '-NonInteractive -ExecutionPolicy Bypass -Command ' + Chr(34) + UnpackCmd + Chr(34);
-
-    if not Exec('powershell.exe', PsArgs, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode)
-       or (ResultCode <> 0) then
-    begin
-      SaveStringToFile(LogFile,
-        '[ERROR] conda-unpack.exe failed with exit code: ' + IntToStr(ResultCode) + #13#10, True);
-      MsgBox('Failed to finalize the environment. Please check write permissions.', mbError, MB_OK);
-      InstallationFailed := True;
-    end else
-    begin
-      SaveStringToFile(LogFile, '[OK] conda-unpack.exe completed successfully.' + #13#10, True);
-    end;
-
-    // Step 2.5: Pre-compile the Python environment to bytecode.
-    //
-    // Python validates a cached .pyc against the mtime of its .py, and that check
-    // does not survive being installed. The installer writes destination timestamps
-    // at a coarser resolution than the source tree carries, so roughly 4,500 of the
-    // ~9,800 shipped .pyc files land one second off their source and are discarded
-    // on first import; a further ~3,700 are already stale in the packed environment,
-    // where conda stamped the .py files with the env-creation date while the .pyc
-    // came from the upstream package build. About 90% of the environment therefore
-    // recompiles from source, in every process that imports it. Measured on the
-    // UniDec import chain (1,589 modules): 6.2 s recompiling versus 1.8 s cached,
-    // paid by every worker in the pool, concurrently, on every run.
-    //
-    // --invalidation-mode unchecked-hash writes bytecode stamped with the source
-    // hash rather than its mtime, and never revalidated. That makes it immune to
-    // however a copy treats timestamps, and it matters most for an all-users
-    // install: %ProgramFiles% is read-only for a normal user, so Python cannot
-    // silently repair the cache on first run the way it can under %LOCALAPPDATA%,
-    // and without this the full compile cost is paid on every run forever.
-    //
-    // Ordering is load-bearing. This must run AFTER conda-unpack: hash-based
-    // bytecode is never rechecked, so a source file conda-unpack rewrites has to be
-    // compiled afterwards or the rewritten prefix is silently ignored. Stale
-    // bytecode cannot survive an upgrade either, because [InstallDelete] clears
-    // env_kiwims before the new payload is written.
-    //
-    // -W ignore drops some sixty upstream SyntaxWarnings for invalid escape
-    // sequences in UniDec, multiplierz and pyteomics; the modules they come from
-    // compile correctly, and the warnings would otherwise fill the install log.
-    // -x skips the three files no Python 3 can compile - contrib\netpubsub.py,
-    // contrib\wx_monitor.py (both Python 2 relics inside pubsub) and
-    // multiplierz\mzTools\chargeTransform.py - none of which is reachable from
-    // `import unidec` or could ever be imported. With those excluded a clean run
-    // exits 0, so a non-zero code in the log is a real signal rather than noise.
-    // Either way the install continues: worst case the environment starts slower.
-    //
-    // Two passes, because the parallel workers are Python processes themselves.
-    // Each one imports part of the standard library (concurrent.futures.process,
-    // _compression, ...) and, through the .pth files, a few site-packages modules.
-    // Compiling those same files in parallel meant one worker replacing a .pyc
-    // another had open, which Windows refuses ("[WinError 5] Access denied" on a
-    // reinstall). So the standard library (~730 files, ~8 s) is compiled first,
-    // in one process, and only then site-packages in parallel. -S keeps site and
-    // the .pth files out of the workers, so all they load is standard library
-    // bytecode that is already final.
-    UpdateStatus('Pre-compiling the Python environment ...');
-    UpdateProgress(94);
-    CompileCmd := '& ' + Chr(39) + ExpandConstant('{app}\env_kiwims\python.exe') + Chr(39)
-                + ' -W ignore -m compileall -q -f --invalidation-mode unchecked-hash'
-                + ' -x ' + Chr(39) + '\\site-packages\\' + Chr(39)
-                + ' ' + Chr(39) + ExpandConstant('{app}\env_kiwims\Lib') + Chr(39)
-                + ' *>&1 | Add-Content -Path ' + Chr(39) + LogFile + Chr(39)
-                + '; $stdlibExit = $LASTEXITCODE; '
-                + '& ' + Chr(39) + ExpandConstant('{app}\env_kiwims\python.exe') + Chr(39)
-                + ' -S -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash'
-                + ' -x ' + Chr(39) + '(netpubsub|wx_monitor|chargeTransform)\.py$' + Chr(39)
-                + ' ' + Chr(39) + ExpandConstant('{app}\env_kiwims\Lib\site-packages') + Chr(39)
-                + ' *>&1 | Add-Content -Path ' + Chr(39) + LogFile + Chr(39)
-                + '; exit [math]::Max($stdlibExit, $LASTEXITCODE)';
-    PsArgs := '-NonInteractive -ExecutionPolicy Bypass -Command ' + Chr(34) + CompileCmd + Chr(34);
-
-    if not Exec('powershell.exe', PsArgs, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      SaveStringToFile(LogFile,
-        '[WARN] compileall could not be started; the first deconvolution will be slow.' + #13#10, True)
-    else if ResultCode = 0 then
-      SaveStringToFile(LogFile,
-        '[OK] compileall regenerated the environment bytecode.' + #13#10, True)
-    else
-      SaveStringToFile(LogFile,
-        '[WARN] compileall exited ' + IntToStr(ResultCode) +
-        '; a module failed to compile and will be recompiled on every run.' + #13#10, True);
-
-    // Remove conda-meta/ so reticulate does not detect env_kiwims as a conda environment
-    UpdateStatus('Cleaning up environment metadata ...');
-    DelTree(ExpandConstant('{app}\env_kiwims\conda-meta'), True, True, True);
-    SaveStringToFile(LogFile, '[OK] conda-meta removed.' + #13#10, True);
-
-    // Step 3: Warm up the first start (see setup\warmup.ps1). Windows Defender
-    // scans every R and Python binary the first time it is loaded, which made
-    // the first launch after an install take ~80 s instead of ~10 s and the
-    // first deconvolution sit on "Initializing" for ~170 s instead of ~16 s.
+    // Step 2: Warm up the first start (see setup\warmup.ps1). Windows Defender
+    // scans every R binary and package file the first time it is loaded, which
+    // made the first launch after an install take ~80 s instead of ~10 s.
     // Loading the same files once here moves that wait into the progress bar.
-    //
-    // As the original user, because the matplotlib and multiplierz caches it
-    // creates are per-user. After compileall, so it loads the final bytecode,
-    // and after the conda-meta cleanup, so reticulate sees what a real start
-    // sees. Never fatal; the script logs and always exits 0.
+    // As the original user, so it sees what a real start sees. Never fatal; the
+    // script logs and always exits 0.
     if not InstallationFailed then
     begin
       UpdateStatus('Preparing KiwiMS for its first start (this can take a few minutes) ...');
-      UpdateProgress(97);
+      UpdateProgress(90);
       PsArgs := '-NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\warmup.ps1') + '"'
               + ' -basePath "' + ExpandConstant('{app}') + '"'
               + ' -logFile "' + LogFile + '"';

@@ -888,7 +888,7 @@ deconvolution_status_controls <- function(ns, state = NULL) {
           width = 12,
           shiny$fluidRow(
             shiny$column(
-              width = 4,
+              width = 6,
               if (isTRUE(state$reset)) {
                 shiny$actionButton(
                   ns("deconvolute_end"),
@@ -906,25 +906,7 @@ deconvolution_status_controls <- function(ns, state = NULL) {
               }
             ),
             shiny$column(
-              width = 4,
-              bslib::tooltip(
-                shiny::div(
-                  class = "decon-btn",
-                  shinyjs::disabled(
-                    shiny::actionButton(
-                      ns("deconvolution_report"),
-                      "Report",
-                      icon = shiny::icon("square-poll-vertical"),
-                      width = "100%"
-                    )
-                  )
-                ),
-                "Report generation is temporarily unavailable",
-                placement = "top"
-              )
-            ),
-            shiny$column(
-              width = 4,
+              width = 6,
               shiny$div(
                 class = "decon-btn",
                 (if (isTRUE(state$forward)) identity else disabled)(

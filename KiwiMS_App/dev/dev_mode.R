@@ -19,19 +19,6 @@ startShiny <- function() {
   # Mirror the env vars that the launcher (dev/launcher/KiwiMS.Launcher.cs) sets in production.
   # KIWIMS_RSCRIPT forces the deconvolution subprocess to use R-Portable, whose
   # R version matches the compiled packages in renv/library — system R does not.
-  #
-  # NOTE: In dev we use the live conda env directly, NOT env_kiwims/.
-  # env_kiwims/ is a conda-pack artifact (paths still have placeholders until
-  # conda-unpack.exe runs post-install). Using it unpacked here would break
-  # reticulate's config probe and leave env_kiwims/ unusable for installer builds.
-  dev_python <- "C:/Users/marian/AppData/Local/miniconda3/envs/kiwims/python.exe"
-  if (!file.exists(dev_python)) {
-    stop(
-      "Dev Python not found at: ",
-      dev_python,
-      "\nUpdate dev_python in dev/dev_mode.R to point at your kiwims conda env."
-    )
-  }
   # Determine which Rscript to use for the deconvolution subprocess.
   # R-Portable has no registry entry so it needs R_HOME set explicitly to find
   # itself. Run a quick pre-flight to confirm it works; fall back to system R
@@ -76,19 +63,26 @@ startShiny <- function() {
     dev_rscript <- file.path(R.home("bin"), "Rscript.exe")
   }
 
-  # PYTHONHOME must NOT be set for conda env Python — conda envs are self-contained
-  # and Python finds its own stdlib from the executable location. Any wrong value
-  # (even one level too high) causes "No module named 'encodings'" in every child
-  # process. Explicitly unset it to clear any stale OS/session value.
-  Sys.unsetenv("PYTHONHOME")
+  Sys.setenv(KIWIMS_RSCRIPT = dev_rscript)
 
-  Sys.setenv(
-    RETICULATE_PYTHON = dev_python,
-    PYTHONNOUSERSITE = "1", # prevent roaming user site-packages leaking in
-    KIWIMS_RSCRIPT = dev_rscript
-  )
-
-  rhino::build_sass()
+  # The stylesheet: app/styles/main.scss compiled to app/static/css/app.min.css,
+  # which is committed, so the app runs without this. It needs Dart Sass
+  # (Node.js's npx fetches it); the R sass package (libsass) cannot compile
+  # main.scss.
+  if (nzchar(Sys.which("npx"))) {
+    status <- system2(
+      "npx",
+      c(
+        "--yes", "sass", "--style=compressed", "--no-source-map",
+        "app/styles/main.scss", "app/static/css/app.min.css"
+      )
+    )
+    if (!identical(as.integer(status), 0L)) {
+      message("[dev_mode] Stylesheet not rebuilt (sass exited ", status, ").")
+    }
+  } else {
+    message("[dev_mode] No Node.js: app/static/css/app.min.css is used as committed.")
+  }
 
   shiny::runApp("app.R", launch.browser = T)
 }

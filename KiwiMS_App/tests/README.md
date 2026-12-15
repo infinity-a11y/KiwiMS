@@ -15,10 +15,10 @@ From `KiwiMS_App`:
 
 ```
 # Everything
-Rscript -e "rhino::test_r()"
+Rscript -e "testthat::test_dir('tests/testthat')"
 
 # Without the deconvolution runs (unit, edge-case and digest tests only)
-KIWIMS_SKIP_DECON_RUN=1 Rscript -e "rhino::test_r()"
+KIWIMS_SKIP_DECON_RUN=1 Rscript -e "testthat::test_dir('tests/testthat')"
 
 # One file
 Rscript -e "testthat::test_file('tests/testthat/test-edge-replicates.R')"
@@ -32,10 +32,10 @@ In PowerShell, set the variable first: `$env:KIWIMS_SKIP_DECON_RUN = "1"`.
 |---|---|---|---|
 | Unit | `test-conversion-unit.R`, `test-deconvolution-unit.R`, `test-ms-formats.R`, `test-palette.R`, `test-sample-inclusion.R`, `test-user-settings.R` | nothing | < 1 min |
 | Edge cases | `test-edge-*.R` ([edge_cases](edge_cases/README.md)) | nothing: they run on the committed MLKL peak list | < 1 min |
-| Reference datasets | `test-reference-data.R` ([reference_data](reference_data/README.md)) | the datasets, Python with UniDec | ~1 min |
-| Deconvolution pipeline | `test-deconvolution-run.R`, `test-ms-vendor-formats.R` | kinact_MLKL_3, Python with UniDec | ~3.5 min |
+| Reference datasets | `test-reference-data.R` ([reference_data](reference_data/README.md)) | the datasets; ProteoWizard msconvert for Waters, the accepted Thermo reader (rawrr) for Thermo | ~1 min |
+| Deconvolution pipeline | `test-deconvolution-run.R`, `test-ms-vendor-formats.R` | kinact_MLKL_3, ProteoWizard msconvert | ~3.5 min |
 
-Without the reference datasets or without Python the last two layers skip, so
+Without the reference datasets or the vendor readers the last two layers skip, so
 the suite passes on any machine and tests what it can. A dataset that is
 present but differs from its manifest fails the tests that need it.
 
@@ -59,7 +59,7 @@ git-ignored; the automated tests write their own copy to a temporary folder.
 | `KIWIMS_REFERENCE_REHASH` | unset | `1`: hash every dataset file again instead of trusting a remembered check |
 | `KIWIMS_SKIP_DECON_RUN` | unset | `1`: skip every test that deconvolves |
 | `KIWIMS_TEST_REFERENCE_FULL` | unset | `1`: also deconvolve all 122 MLKL samples (~4 min) |
-| `KIWIMS_TEST_PYTHON` | conda env `kiwims`, then `env_kiwims/` | Python interpreter with UniDec for the deconvolution |
+| `KIWIMS_MSCONVERT` | `PATH`, then the ProteoWizard install folders | msconvert.exe that converts Waters .raw to mzML |
 | `KIWIMS_RSCRIPT` | `R-Portable`, then the running R | Rscript the deconvolution subprocess runs on |
 
 `KIWIMS_DECON_WORKERS` is the app's own setting for the number of

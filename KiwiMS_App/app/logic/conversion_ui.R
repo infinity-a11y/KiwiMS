@@ -2456,7 +2456,7 @@ conversion_declaration_ui <- function(
       ns(id),
       "",
       multiple = FALSE,
-      accept = c(".csv", ".tsv", ".xlsx", ".xls", ".txt")
+      accept = c(".csv", ".tsv", ".xlsx", ".txt")
     )
     if (status != "confirmed") {
       return(file_input)

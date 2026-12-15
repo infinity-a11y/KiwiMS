@@ -1,7 +1,7 @@
 # Shared setup and helpers for the KiwiMS test suite.
 #
 # testthat runs with the working directory set to tests/testthat, while the box
-# modules under app/ resolve against the application root.  rhino::test_r()
+# modules under app/ resolve against the application root.  testthat::test_dir()
 # configures neither, so both are done here.
 
 kiwims_app_root <- local({
@@ -74,68 +74,28 @@ kiwims_thermo_files <- function(dir, n = Inf) {
   head(files, n)
 }
 
-# kiwims_python(): Locate a Python interpreter that can import UniDec ----
-# Checked once per session and cached; returns "" when nothing usable is found
-# so callers can skip instead of failing.
-kiwims_python <- local({
-  cached <- NULL
-  function() {
-    if (!is.null(cached)) {
-      return(cached)
-    }
-    candidates <- c(
-      Sys.getenv("KIWIMS_TEST_PYTHON"),
-      Sys.getenv("RETICULATE_PYTHON"),
-      file.path(
-        Sys.getenv("LOCALAPPDATA"),
-        "miniconda3/envs/kiwims/python.exe"
-      ),
-      "C:/ProgramData/miniconda3/envs/kiwims/python.exe",
-      file.path(kiwims_app_root(), "env_kiwims/python.exe")
-    )
-    candidates <- unique(candidates[nzchar(candidates)])
+# kiwims_engine_missing(): Why the deconvolution cannot run here ----
+# "" when it can: unidecr deconvolutes and mzR reads, both from the R library
+# the subprocess uses (the same one as this session).
+kiwims_engine_missing <- function() {
+  pkgs <- c("unidecr", "mzR")
+  missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+  if (length(missing)) paste("R package not installed:", paste(missing, collapse = ", ")) else ""
+}
 
-    for (py in candidates) {
-      if (!file.exists(py)) {
-        next
-      }
-      # Importing UniDec is the actual requirement, and a conda-pack artifact
-      # whose paths have not been rewritten by conda-unpack fails here.
-      #
-      # Launched bare, the interpreter cannot find the env's native DLLs, so
-      # the probe puts them on PATH.  reticulate does the equivalent itself,
-      # which is why the app never needs this.
-      env <- c(
-        "current",
-        PATH = paste(
-          dirname(py),
-          file.path(dirname(py), "Library", "bin"),
-          Sys.getenv("PATH"),
-          sep = ";"
-        )
-      )
-      ok <- tryCatch(
-        {
-          res <- processx::run(
-            py,
-            c("-c", "import unidec"),
-            env = env,
-            error_on_status = FALSE,
-            timeout = 300
-          )
-          res$status == 0
-        },
-        error = function(e) FALSE
-      )
-      if (ok) {
-        cached <<- normalizePath(py, winslash = "/")
-        return(cached)
-      }
-    }
-    cached <<- ""
-    cached
+# kiwims_reader_missing(): Why a vendor format cannot be read here ----
+# Waters .raw goes through the user's own ProteoWizard msconvert; Thermo .raw
+# through rawrr.exe, which needs Thermo's licence accepted on this machine. The
+# tests never accept it on the user's behalf.
+kiwims_reader_missing <- function(vendor = c("waters", "thermo")) {
+  vendor <- match.arg(vendor)
+  box::use(app/logic/ms_readers[msconvert_path, thermo_reader_status])
+  if (vendor == "waters") {
+    if (nzchar(msconvert_path())) "" else "ProteoWizard msconvert not found (set KIWIMS_MSCONVERT)"
+  } else {
+    if (isTRUE(thermo_reader_status()$ready)) "" else "Thermo reader not installed or its licence not accepted"
   }
-})
+}
 
 # kiwims_rscript(): Rscript used for the deconvolution subprocess ----
 # Mirrors what the launcher, dev/launcher/KiwiMS.Launcher.cs (installed runtime), and dev/dev_mode.R (dev runtime)
@@ -198,8 +158,7 @@ kiwims_run_deconvolution <- function(
   env = character(0)
 ) {
   app_root <- kiwims_app_root()
-  python <- kiwims_python()
-  stopifnot(nzchar(python), length(raw_dirs) > 0)
+  stopifnot(!nzchar(kiwims_engine_missing()), length(raw_dirs) > 0)
 
   temp_dir <- file.path(work_dir, "temp")
   result_dir <- file.path(work_dir, "results")
@@ -219,8 +178,6 @@ kiwims_run_deconvolution <- function(
   rscript <- kiwims_rscript()
   child_env <- c(
     "current",
-    RETICULATE_PYTHON = python,
-    PYTHONNOUSERSITE = "1",
     env
   )
   if (startsWith(rscript, normalizePath(app_root, winslash = "/"))) {

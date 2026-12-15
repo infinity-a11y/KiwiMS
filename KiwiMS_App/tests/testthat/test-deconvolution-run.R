@@ -2,8 +2,8 @@
 # way app/view/deconvolution_main.R does, against real Waters .raw samples of
 # the reference dataset kinact_MLKL_3 (tests/reference_data).
 #
-# They skip unless the dataset is at $KIWIMS_REFERENCE_DATA and a
-# UniDec-capable Python interpreter is present, and fail when the dataset
+# They skip unless the dataset is at $KIWIMS_REFERENCE_DATA, unidecr and mzR
+# are installed and ProteoWizard msconvert is found, and fail when the dataset
 # differs from its manifest. Skip them entirely with KIWIMS_SKIP_DECON_RUN=1.
 # What the deconvolution finds is compared in test-reference-data.R; these
 # tests are about the pipeline around it.
@@ -39,7 +39,8 @@ test_that("a parallel run deconvolutes every sample and finalises the database",
   expect_run_succeeded(res, raw_dirs)
 
   # Worker bring-up is the step this suite guards against regressing: it used
-  # to serialise Python initialisation across the pool and take minutes.
+  # to serialise Python initialisation across the pool and take minutes; with
+  # unidecr a worker only loads R packages.
   ready <- grep(
     "worker\\(s\\) ready after",
     strsplit(res$stdout, "\r?\n")[[1]],
@@ -80,7 +81,7 @@ test_that("a long sample name does not hit Windows' path length limit", {
   # (<tmp>/<name>/<name>_rawdata_unidecfiles/<name>_rawdata_conf.dat, etc.),
   # and this ~65-character name was enough to cross Windows' 260-character
   # MAX_PATH there.  UniDec enforces that limit itself and, having nothing to
-  # report on, fails with no R or Python exception: the pipeline just found no
+  # report on, failed with no R or Python exception: the pipeline just found no
   # output, with no clue in the DB as to why.  The name is what matters, so a
   # reference sample is copied to it.
   source_dir <- waters_samples(1)

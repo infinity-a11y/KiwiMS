@@ -1,6 +1,5 @@
 # Entrypoint for `R CMD check`-style runs.  Day to day the tests are run with
-# `rhino::test_r()` from the application root, which calls
-# `testthat::test_dir("tests/testthat")` directly.
+# `testthat::test_dir("tests/testthat")` from the application root.
 library(testthat)
 
 test_dir("testthat")

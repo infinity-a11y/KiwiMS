@@ -4,7 +4,7 @@
 # test-reference-data.R.
 #
 # They launch the real deconvolution subprocess, so they skip unless the
-# dataset and a UniDec-capable interpreter are present.  Skip them entirely
+# dataset, unidecr and ProteoWizard msconvert are present.  Skip them entirely
 # with KIWIMS_SKIP_DECON_RUN=1.
 
 # ---- the reader ------------------------------------------------------------
@@ -35,7 +35,7 @@ test_that("the elution window reaches the reader", {
 })
 
 test_that("a blank elution bound is open, not an error", {
-  # The UI hands a blank numeric input over as NA. It must reach Python as an
+  # The UI hands a blank numeric input over as NA. It must reach the reader as an
   # open bound (here: to the last scan), so a start past the end of the
   # acquisition still selects nothing -- rather than crashing on a bare NA or
   # falling back to the whole run.

@@ -21,7 +21,6 @@ box::use(
     stopCluster
   ],
   plotly[config, event_register, layout],
-  reticulate[py_config, py_last_error, py_run_string],
   RSQLite[SQLite, SQLITE_RO],
   scales[percent_format],
   utils[read.delim, read.table],
@@ -30,6 +29,7 @@ box::use(
 box::use(
   app / logic / conversion_constants[run_limits],
   app / logic / ms_formats[ms_sample_base],
+  app / logic / ms_readers[read_ms_spectrum],
   app / logic / palette[ramp_colorscale, status_colors],
 )
 
@@ -114,14 +114,15 @@ write_sample_status <- function(
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 
-# process_single_dir(): Processing a single waters dir ----
-# Deconvolutes one sample and writes its rows plus a status record into the
-# shared DB.  Never signals: every outcome is recorded as "done" or "failed".
+# process_single_dir(): Deconvolute one sample ----
+# Reads one input (ms_readers.R), deconvolutes it with unidecr in this process
+# and writes its rows plus a status record into the shared DB. Never signals:
+# every outcome is recorded as "done" or "failed".
 #
-# max_attempts: UniDec runs as an external .exe and occasionally dies with an
-# access violation when many copies run at once.  Those crashes are transient --
-# the same sample succeeds on a second run -- so one retry is worth far more
-# than a spurious failed sample in the results.
+# max_attempts: one by default. Python UniDec ran an external .exe that now and
+# then crashed when many copies ran at once, which a second attempt fixed;
+# unidecr runs in-process, and a failure (an unreadable file, an empty elution
+# window) fails the same way again.
 #' @export
 process_single_dir <- function(
   waters_dir,
@@ -140,7 +141,7 @@ process_single_dir <- function(
   time_end,
   db_path,
   keep_raw_output = FALSE,
-  max_attempts = 2L
+  max_attempts = 1L
 ) {
   input_path <- gsub("\\\\", "/", waters_dir)
   result_dir <- gsub("\\\\", "/", result_dir)
@@ -148,72 +149,25 @@ process_single_dir <- function(
   # Derive sample base name up front so it is available in every error path
   sample_basename <- ms_sample_base(input_path)
 
-  # When discarding raw output, route UniDec intermediates to a per-sample
-  # temp dir so the target directory stays clean throughout the run.
-  # The temp dir is deleted after the DB write regardless of success/failure.
-  #
-  # raw_stub names the scratch files UniDec writes.  When output is kept it
-  # must be sample_basename, because deconvolution_main.R's result picker
-  # matches result folders back to samples by that name.  When output is
-  # discarded it is a short synthetic id instead: UniDec derives every
-  # intermediate filename from it, nested three levels deep under a temp dir
-  # (<tmp>/<stub>/<stub>_rawdata_unidecfiles/<stub>_rawdata_conf.dat, etc.),
-  # and a long sample name easily pushes that past Windows' legacy 260-
-  # character MAX_PATH. UniDec enforces that limit itself and, having no
-  # output to report on, fails silently -- no R or Python exception, just a
-  # generic "no output produced" a few lines down. A short id sidesteps the
-  # limit regardless of how the operator names their samples.
-  if (!isTRUE(keep_raw_output)) {
-    raw_stub <- paste0("s", Sys.getpid())
-    work_dir <- file.path(tempdir(), raw_stub)
-    dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
-    on.exit(unlink(work_dir, recursive = TRUE), add = TRUE)
-  } else {
-    raw_stub <- sample_basename
-    work_dir <- result_dir
-  }
+  # Scratch space for this sample: msconvert's mzML of a Waters folder. Per
+  # process, so parallel workers never share it; removed when the sample ends.
+  work_dir <- file.path(tempdir(), paste0("s", Sys.getpid()))
+  dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
+  on.exit(unlink(work_dir, recursive = TRUE), add = TRUE)
 
-  raw_name <- paste0(raw_stub, "_rawdata")
-  result <- file.path(work_dir, paste0(raw_name, "_unidecfiles"))
+  # With "keep raw output" the UniDec-style files of earlier releases are
+  # written into the result folder: <sample>_rawdata.txt and the
+  # <sample>_rawdata_unidecfiles folder, whose name deconvolution_main.R's
+  # result picker matches back to the sample.
+  raw_name <- paste0(sample_basename, "_rawdata")
+  result <- file.path(result_dir, paste0(raw_name, "_unidecfiles"))
 
-  # Function to properly format parameters for Python
-  # A blank numeric input arrives as NA (or NULL); Python must see "" for it,
-  # not the bare token NA.
-  format_param <- function(x) {
-    if (length(x) == 0 || is.na(x) || (is.character(x) && x == "")) {
-      return("''")
-    } else {
-      return(as.character(x))
-    }
-  }
-
-  # Create parameters string for Python
-  params_string <- sprintf(
-    paste0(
-      '"startz": %s, "endz": %s, "minmz": %s, "maxmz": %s, "masslb": %s',
-      ', "massub": %s, "massbins": %s, "peakthresh": %s, "peakwindow": ',
-      '%s, "peaknorm": %s, "time_start": %s, "time_end": %s'
-    ),
-    format_param(startz),
-    format_param(endz),
-    format_param(minmz),
-    format_param(maxmz),
-    format_param(masslb),
-    format_param(massub),
-    format_param(massbins),
-    format_param(peakthresh),
-    format_param(peakwindow),
-    format_param(peaknorm),
-    format_param(time_start),
-    format_param(time_end)
-  )
-
-  # attempt(): One full UniDec run plus DB write for this sample ----
+  # attempt(): One full deconvolution plus DB write for this sample ----
   # Returns list(ok, reason, detail); it writes the "done" status itself but
   # leaves failure reporting to the caller so a retry is not recorded as a
   # failure.
-  # Seconds the last attempt spent in Python (reading the file and UniDec)
-  # and writing the database, for the timing line in the log
+  # Seconds the last attempt spent reading the file and deconvolving, and
+  # writing the database, for the timing line in the log
   timing <- new.env(parent = emptyenv())
   attempt <- function() {
     timing$engine <- NA_real_
@@ -221,190 +175,33 @@ process_single_dir <- function(
     tryCatch(
       {
         t_engine <- proc.time()[["elapsed"]]
-        # Run unidec with python
-        reticulate::py_run_string(sprintf(
-          '
-import os
-import numpy as np
-import unidec
-from unidec import tools as ud
-
-# Parameters passed from R
-params = {%s}
-input_file = r"%s"
-result_dir = r"%s"
-out_stub = r"%s"
-keep_raw = %s
-
-# Vendor-agnostic read. get_importer() resolves a .raw *directory* to the Waters
-# reader and a .raw *file* to the Thermo reader -- the extension is identical,
-# so the file/folder distinction is what separates the two vendors -- and takes
-# .mzML/.mzML.gz/.mzXML to the open-format readers.
-#
-# Except a plain .mzML: get_importer() opens it with auto-gzip on, and for a
-# file over 100 MB that writes an indexed <name>.mzML.gz next to the source --
-# into the operator data folder, needing write access there, and leaving a
-# second input with the same sample name for the next folder scan. Read once,
-# the gzip pass costs more than it saves, so open it without.
-if input_file.lower().endswith(".mzml"):
-    from unidec.modules.mzMLimporter import mzMLimporter
-    importer = mzMLimporter(input_file, nogz=True)
-else:
-    importer = ud.get_importer(input_file)
-if importer is None:
-    raise IOError("Unsupported or unreadable input: " + input_file)
-
-# Elution window. A blank bound is open: blank start reads from the first scan,
-# blank end to the last, and both blank (the default) is the whole acquisition.
-# Open bounds are resolved against the scan times of this file rather than a
-# fixed number, because acquisition lengths differ by method and vendor.
-#
-# This is applied here, at read time, because it is the only place it has any
-# effect. engine.config.time_start/time_end are set further down for the record
-# they leave in _conf.dat, but the plain UniDec engine never reads them back --
-# only ChromEng (which drives UniChrom) does.
-ts, te = params["time_start"], params["time_end"]
-time_range = None
-empty = False
-if ts != "" or te != "":
-    times = np.asarray(importer.times, dtype=float)
-    lo = float(ts) if ts != "" else float(times.min())
-    hi = float(te) if te != "" else float(times.max())
-    # An inverted range (a start past the last scan, say) selects nothing; it
-    # must fail the sample, never fall back to the whole acquisition.
-    if hi > lo:
-        time_range = (lo, hi)
-    else:
-        empty = True
-
-data = None if empty else importer.get_data(time_range=time_range)
-if data is None or len(data) == 0:
-    span = ""
-    try:
-        span = (" The acquisition covers "
-                + str(round(float(importer.times.min()), 3)) + " to "
-                + str(round(float(importer.times.max()), 3)) + " min.")
-    except Exception:
-        pass
-    raise IOError("The elution window selected no scans." + span)
-
-# Hand the spectrum to the engine in memory. engine.open_file() would take it
-# from a text file instead: written here, parsed back, and written once more
-# into _unidecfiles -- about 1.3 s of text I/O per sample, more than a third of
-# its single-sample time. What follows is open_file() minus that round trip;
-# %%.18e text holds a double exactly, so the engine sees the same numbers.
-# Nothing is written outside result_dir.
-from unidec.modules import peakstructure, unidecstructure
-
-engine = unidec.UniDec()
-engine.pks = peakstructure.Peaks()
-engine.data = unidecstructure.DataContainer()
-cfg = engine.config
-cfg.dirname = result_dir
-cfg.filename = os.path.join(result_dir, out_stub + "_rawdata.txt")
-cfg.udir = os.path.join(result_dir, out_stub + "_rawdata_unidecfiles")
-os.makedirs(cfg.udir, exist_ok=True)
-cfg.outfname = os.path.join(cfg.udir, out_stub + "_rawdata")
-cfg.extension = ".txt"
-cfg.default_file_names()
-cfg.imflag = 0
-cfg.procflag = 0
-engine.data.rawdata = np.asarray(data, dtype=np.float64)
-engine.data.data2 = engine.data.rawdata
-engine.export_config()
-# Polarity stays at the engine default, as it did when open_file() got a .txt:
-# its auto_polarity() finds no importer for a text file and changes nothing.
-
-# The two text copies open_file() left behind are what "keep raw output"
-# promises -- the result viewer reads the one inside _unidecfiles -- so write
-# them only then.
-if keep_raw:
-    np.savetxt(cfg.filename, engine.data.rawdata)
-    np.savetxt(cfg.outfname + "_rawdata.txt", engine.data.rawdata)
-
-# Set configuration parameters
-engine.config.startz = params["startz"]
-engine.config.endz = params["endz"]
-engine.config.minmz = params["minmz"]
-engine.config.maxmz = params["maxmz"]
-engine.config.masslb = params["masslb"]
-engine.config.massub = params["massub"]
-engine.config.massbins = params["massbins"]
-engine.config.peakthresh = params["peakthresh"]
-engine.config.peakwindow = params["peakwindow"]
-engine.config.peaknorm = params["peaknorm"]
-engine.config.time_start = params["time_start"]
-engine.config.time_end = params["time_end"]
-
-# Process and deconvolve the data
-engine.process_data()
-engine.run_unidec()
-engine.pick_peaks()
-',
-          params_string,
-          input_path,
-          work_dir,
-          raw_stub,
-          if (isTRUE(keep_raw_output)) "True" else "False"
-        ))
+        spectrum <- read_ms_spectrum(input_path, time_start, time_end, work_dir)
+        if (nrow(spectrum) < 3) {
+          stop("The input holds no usable spectrum.", call. = FALSE)
+        }
+        param <- decon_param(
+          startz, endz, minmz, maxmz, masslb, massub, massbins,
+          peakthresh, peakwindow, peaknorm
+        )
+        t_core <- proc.time()[["elapsed"]]
+        res <- unidecr::deconvolute(
+          spectrum,
+          param,
+          keepGrids = FALSE,
+          cores = decon_threads()
+        )
+        core_s <- proc.time()[["elapsed"]] - t_core
         timing$engine <- proc.time()[["elapsed"]] - t_engine
 
-        # Write per-sample data to DB, or report failure if output is
-        # missing/incomplete
-        mass_file <- file.path(result, paste0(raw_name, "_mass.txt"))
-        peaks_file <- file.path(result, paste0(raw_name, "_peaks.dat"))
+        out <- decon_tables(res, param, core_s)
+        peaks_df <- out$peaks
+        mass_df <- out$mass
+        error_df <- out$error
+        conf_df <- out$config
 
-        if (
-          !dir.exists(result) ||
-            !file.exists(mass_file) ||
-            !file.exists(peaks_file)
-        ) {
-          # With output kept (raw_stub = sample_basename), a long sample name
-          # can still push this path over Windows' legacy 260-character
-          # MAX_PATH -- the scratch case above sidesteps it with a short id,
-          # but a kept result still has to live under a sample-named file.
-          # Flag that specific, actionable cause when it applies.
-          longest <- max(nchar(mass_file), nchar(peaks_file))
-          if (longest > 259) {
-            return(list(
-              ok = FALSE,
-              reason = "path_too_long",
-              detail = sprintf(
-                "Working path is %d characters, over Windows' 260-character limit: %s",
-                longest,
-                mass_file
-              )
-            ))
-          }
-          return(list(
-            ok = FALSE,
-            reason = "no_output_dir",
-            detail = NA_character_
-          ))
+        if (isTRUE(keep_raw_output)) {
+          write_unidec_files(result_dir, raw_name, spectrum, out, param)
         }
-
-        conf_df <- read_file_safe(file.path(
-          result,
-          paste0(raw_name, "_conf.dat")
-        ))
-        if (nrow(conf_df) > 0) {
-          conf_df <- conf_df[, 1:2]
-          conf_df <- data.table::as.data.table(t(conf_df))
-          data.table::setnames(conf_df, as.character(conf_df[1, ]))
-          conf_df <- conf_df[-1, , drop = FALSE]
-        }
-        peaks_df <- read_file_safe(peaks_file, c("mass", "intensity"))
-        error_df <- read_file_safe(file.path(
-          result,
-          paste0(raw_name, "_error.txt")
-        ))
-        if (nrow(error_df) > 0) {
-          error_df <- data.table::data.table(
-            Key = as.character(error_df$V1),
-            Value = as.numeric(error_df$V3)
-          )
-        }
-        mass_df <- read_file_safe(mass_file, c("mass", "intensity"))
 
         t_db <- proc.time()[["elapsed"]]
         con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
@@ -440,11 +237,11 @@ engine.pick_peaks()
             DBI::dbWriteTable(con, "error", err_df, append = TRUE)
           }
 
-          if (!is.null(conf_df) && nrow(conf_df) > 0 && ncol(conf_df) > 0) {
+          if (!is.null(conf_df) && nrow(conf_df) > 0) {
             config_long <- data.frame(
               sample = sample_basename,
-              key = names(conf_df),
-              value = as.character(unlist(conf_df[1, ])),
+              key = conf_df$key,
+              value = conf_df$value,
               stringsAsFactors = FALSE
             )
             DBI::dbWriteTable(con, "config", config_long, append = TRUE)
@@ -468,12 +265,7 @@ engine.pick_peaks()
         list(ok = TRUE, reason = NA_character_, detail = NA_character_)
       },
       error = function(e) {
-        py_err <- reticulate::py_last_error()
-        err_detail <- if (!is.null(py_err)) {
-          paste(c(e$message, as.character(py_err)), collapse = "\n")
-        } else {
-          e$message
-        }
+        err_detail <- conditionMessage(e)
 
         message("Error in single deconvolution processing: ", err_detail)
         cat(
@@ -502,18 +294,17 @@ engine.pick_peaks()
         ") after: ",
         outcome$reason
       )
-      # Drop only this sample's leftovers.  With keep_raw_output = TRUE the
-      # work directory is the shared result directory, so a blanket wipe would
-      # destroy other samples' output.
+      # Drop only this sample's leftovers: the result folder is shared by
+      # every sample, so a blanket wipe would destroy other samples' output.
       unlink(result, recursive = TRUE)
-      unlink(file.path(work_dir, paste0(raw_name, ".txt")))
+      unlink(file.path(result_dir, paste0(raw_name, ".txt")))
     }
     t_attempt <- proc.time()[["elapsed"]]
     outcome <- attempt()
-    # Where a slow machine loses its time: in UniDec (CPU, power throttling,
-    # scanning of the files it writes) or in the database (destination folder)
+    # Where a slow machine loses its time: reading the input and deconvolving
+    # (CPU, power throttling) or in the database (destination folder)
     message(sprintf(
-      "Sample %s %s after %.1f s (read + UniDec %s s, database %s s, attempt %d)",
+      "Sample %s %s after %.1f s (read + deconvolution %s s, database %s s, attempt %d)",
       sample_basename,
       if (isTRUE(outcome$ok)) "done" else "failed",
       proc.time()[["elapsed"]] - t_attempt,
@@ -571,10 +362,9 @@ decon_worker_count <- function(n_samples, num_cores = NULL) {
   max(1L, min(as.integer(num_cores), as.integer(n_samples)))
 }
 
-# decon_omp_threads(): OpenMP threads for each worker's UniDec.exe ----
-# UniDec.exe is an OpenMP program and by default starts one thread per logical
-# core. Every worker doing that oversubscribes the machine n_workers-fold, so
-# each gets an even share instead.
+# decon_omp_threads(): OpenMP threads for each worker's deconvolution ----
+# unidecr's core is an OpenMP program. Every worker using every core would
+# oversubscribe the machine n_workers-fold, so each gets an even share.
 #' @export
 decon_omp_threads <- function(n_workers) {
   logical <- parallel::detectCores()
@@ -584,153 +374,163 @@ decon_omp_threads <- function(n_workers) {
   max(1L, as.integer(logical %/% max(1L, n_workers)))
 }
 
-# Keeps Windows out of standby while a deconvolution runs, so a long run is not
-# cut off: ES_CONTINUOUS | ES_SYSTEM_REQUIRED for the thread Python runs on,
-# held until that process ends - the worker, or the sequential run - and never
-# longer, also when the run is cancelled. The display may still turn off, and
-# closing the lid still sleeps. A user-level call, no rights needed; best
-# effort.
-decon_keep_awake_py <- paste(
-  "import sys",
-  "if sys.platform == 'win32':",
-  "    import ctypes",
-  "    ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000001))",
-  sep = "\n"
-)
+# decon_threads(): the threads this process deconvolutes with ----
+# Set by decon_worker_init() in a worker and by run_sequential() otherwise.
+decon_threads <- function() {
+  n <- suppressWarnings(as.integer(Sys.getenv("KIWIMS_DECON_THREADS")))
+  if (is.na(n) || n < 1L) 1L else n
+}
 
-# Run once in every process that deconvolutes (each worker, or the sequential
-# run), after Python is up. Defines kiwims_process_setup(paths), which
-#
-#   1. asks Windows not to power-throttle this process (EcoQoS, "Efficiency
-#      mode"). Windows 11 may slow down processes without a window of their
-#      own, which every KiwiMS worker is, on battery or a power-saving plan.
-#      SetProcessInformation(ProcessPowerThrottling) on the current process,
-#      the documented opt-out for compute work; a request Windows can still
-#      override (battery saver), and it covers only this process - not the
-#      UniDec.exe it starts, which would need a handle to another process.
-#   2. returns one line for the log on how the machine runs: mains or
-#      battery, battery saver, the Windows power mode and plan, and what kind
-#      of drive each of `paths` (a named list of folders) is on - local,
-#      network, removable, or synced by OneDrive. Folder kinds only, never
-#      the paths, so the line names no user, folder or sample.
-#
-# Only calls on the process itself and read-only status queries (kernel32,
-# powrprof) through ctypes, as the keep-awake call above: no processes
-# started, no registry or system settings changed, no other process opened.
-# Never raises; a step Windows does not offer is left out of the line.
-decon_process_setup_py <- r"(
-def kiwims_process_setup(paths=None):
-    import os, sys
-    if sys.platform != 'win32':
-        return 'not Windows'
-    import ctypes
-    from ctypes import wintypes
-    notes = []
-    try:
-        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-    except Exception:
-        return 'kernel32 not available'
-
-    class _Throttle(ctypes.Structure):
-        _fields_ = [('Version', wintypes.ULONG),
-                    ('ControlMask', wintypes.ULONG),
-                    ('StateMask', wintypes.ULONG)]
-    try:
-        # Version 1, control EXECUTION_SPEED, state 0 = never throttle it
-        st = _Throttle(1, 1, 0)
-        k32.GetCurrentProcess.restype = wintypes.HANDLE
-        k32.SetProcessInformation.argtypes = [
-            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        k32.SetProcessInformation.restype = wintypes.BOOL
-        ok = k32.SetProcessInformation(
-            k32.GetCurrentProcess(), 4, ctypes.byref(st), ctypes.sizeof(st))
-        notes.append('power throttling opt-out ' + (
-            'set' if ok else 'refused (error %d)' % ctypes.get_last_error()))
-    except Exception:
-        notes.append('power throttling opt-out not available')
-
-    class _Power(ctypes.Structure):
-        _fields_ = [('ACLineStatus', ctypes.c_ubyte),
-                    ('BatteryFlag', ctypes.c_ubyte),
-                    ('BatteryLifePercent', ctypes.c_ubyte),
-                    ('SystemStatusFlag', ctypes.c_ubyte),
-                    ('BatteryLifeTime', wintypes.DWORD),
-                    ('BatteryFullLifeTime', wintypes.DWORD)]
-    try:
-        ps = _Power()
-        if k32.GetSystemPowerStatus(ctypes.byref(ps)):
-            notes.append({0: 'on battery', 1: 'on mains power'}.get(
-                ps.ACLineStatus, 'power source unknown'))
-            notes.append('battery saver ' + (
-                'on' if ps.SystemStatusFlag == 1 else 'off'))
-    except Exception:
-        pass
-
-    try:
-        import uuid
-        pp = ctypes.WinDLL('powrprof')
-        guid = (ctypes.c_ubyte * 16)()
-        if pp.PowerGetEffectiveOverlayScheme(ctypes.byref(guid)) == 0:
-            mode = str(uuid.UUID(bytes_le=bytes(bytearray(guid))))
-            notes.append('power mode ' + {
-                '961cc777-2547-4f9d-8174-7d86181b8a7a': 'best power efficiency',
-                '00000000-0000-0000-0000-000000000000': 'balanced',
-                '3af9b8d9-7c97-431d-ad78-34a8bfea439f': 'better performance',
-                'ded574b5-45a0-4f42-8737-46345c09c238': 'best performance',
-            }.get(mode, 'other'))
-        scheme = ctypes.c_void_p()
-        if pp.PowerGetActiveScheme(None, ctypes.byref(scheme)) == 0:
-            plan = str(uuid.UUID(bytes_le=ctypes.string_at(scheme, 16)))
-            k32.LocalFree(scheme)
-            notes.append('power plan ' + {
-                '381b4222-f694-41f0-9685-ff5bb260df2e': 'balanced',
-                '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c': 'high performance',
-                'a1841308-3541-4fab-bc81-f71556f20b4a': 'power saver',
-                'e9a42b02-d5df-448d-aa00-03f14749eb61': 'ultimate performance',
-            }.get(plan, 'custom'))
-    except Exception:
-        pass
-
-    def kind(path):
-        try:
-            p = os.path.normcase(os.path.abspath(path))
-            for var in ('OneDrive', 'OneDriveCommercial', 'OneDriveConsumer'):
-                root = os.environ.get(var)
-                if root:
-                    root = os.path.normcase(os.path.abspath(root)).rstrip('\\')
-                    if p == root or p.startswith(root + '\\'):
-                        return 'OneDrive-synced folder'
-            drive = os.path.splitdrive(p)[0]
-            if drive.startswith('\\\\'):
-                return 'network share'
-            k32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
-            return {2: 'removable drive', 3: 'local drive', 4: 'network drive',
-                    5: 'optical drive', 6: 'RAM disk'}.get(
-                        k32.GetDriveTypeW(drive + '\\'), 'unknown drive')
-        except Exception:
-            return 'unknown'
-
-    for label, path in (paths or {}).items():
-        if path:
-            notes.append(label + ' on ' + kind(path))
-    return '; '.join(notes)
-)"
-
-# decon_process_setup(): kiwims_process_setup() in this process, for the log ----
-# `paths` a named list of folders (see decon_process_setup_py). Returns its
-# line, or why there is none; never signals.
-decon_process_setup <- function(paths, setup_py = decon_process_setup_py) {
-  tryCatch(
-    {
-      reticulate::py_run_string(setup_py)
-      fn <- reticulate::py_eval("kiwims_process_setup")
-      as.character(fn(paths))
-    },
-    error = function(e) paste("not determined:", conditionMessage(e))
+# decon_param(): the start form's settings as a unidecr::UniDecParam ----
+# The settings the start form offers; every other one keeps UniDec's default,
+# as it did when KiwiMS handed the same values to Python UniDec. A blank m/z
+# bound (NA, NULL or "") is open.
+#' @export
+decon_param <- function(
+  startz,
+  endz,
+  minmz,
+  maxmz,
+  masslb,
+  massub,
+  massbins,
+  peakthresh,
+  peakwindow,
+  peaknorm
+) {
+  num <- function(x) {
+    if (length(x) == 0 || is.na(x) || (is.character(x) && !nzchar(trimws(x)))) {
+      NA_real_
+    } else {
+      as.numeric(x)
+    }
+  }
+  unidecr::UniDecParam(
+    chargeRange = c(num(startz), num(endz)),
+    mzRange = c(num(minmz), num(maxmz)),
+    massRange = c(num(masslb), num(massub)),
+    massBinSize = num(massbins),
+    peakThreshold = num(peakthresh),
+    peakWindow = num(peakwindow),
+    peakNorm = num(peaknorm)
   )
 }
 
-# The folders whose drive kind the run's log reports (decon_process_setup())
+# decon_tables(): one sample's result as the rows of the run database ----
+# The same tables Python UniDec's output files filled:
+#   mass   data.frame(mass, intensity)  the mass distribution (_mass.txt)
+#   peaks  data.frame(mass, intensity)  the picked peaks, height normalised as
+#                                       peaknorm says (_peaks.dat)
+#   error  data.frame(Key, Value)       the fit statistics, in the order of
+#                                       UniDec's _error.txt, which
+#                                       read_decon_metrics() reads by position
+#   config data.frame(key, value)       every UniDec keyword of the run
+#                                       (_conf.dat)
+# `core_s` the seconds the deconvolution took, the "time" of _error.txt.
+decon_tables <- function(res, param, core_s) {
+  mass <- Spectra::peaksData(unidecr::massSpectra(res))[[1]]
+  pk <- unidecr::massPeaks(res)
+  r <- res@results[[1]]
+  error <- data.frame(
+    Key = c("error", "time", "iterations", "uniscore", "mzsig", "zzsig", "beta", "psig"),
+    Value = as.numeric(c(
+      r$error %||% NA_real_,
+      core_s,
+      r$iterations %||% NA_real_,
+      unidecr::uniScore(res)[1],
+      # UniDec's core logs a Gaussian's width as sigma (FWHM / 2.35482), so
+      # earlier databases hold that; the other peak shapes as given
+      if (identical(param@peakShape, "gaussian")) param@peakWidth / 2.35482 else param@peakWidth,
+      param@zzSig,
+      param@beta,
+      param@pSig
+    )),
+    stringsAsFactors = FALSE
+  )
+  conf_file <- tempfile(fileext = "_conf.dat")
+  on.exit(unlink(conf_file), add = TRUE)
+  unidecr::writeUniDecConfig(param, conf_file)
+  conf <- utils::read.table(
+    conf_file,
+    header = FALSE,
+    fill = TRUE,
+    colClasses = "character",
+    comment.char = ""
+  )
+  list(
+    mass = data.frame(mass = mass[, 1], intensity = mass[, 2]),
+    peaks = data.frame(mass = pk$mass, intensity = pk$height),
+    error = error,
+    config = data.frame(key = conf[[1]], value = conf[[2]], stringsAsFactors = FALSE)
+  )
+}
+
+# write_unidec_files(): the "keep raw output" files of one sample ----
+# The files Python UniDec left in the result folder and the result picker
+# reads (process_plot_data()): <raw_name>.txt, the summed input spectrum, and
+# the <raw_name>_unidecfiles folder with that spectrum again, the mass
+# distribution, the peaks, the fit statistics and the configuration.
+write_unidec_files <- function(result_dir, raw_name, spectrum, out, param) {
+  udir <- file.path(result_dir, paste0(raw_name, "_unidecfiles"))
+  dir.create(udir, recursive = TRUE, showWarnings = FALSE)
+  put <- function(df, file) {
+    utils::write.table(
+      format(as.matrix(df), digits = 15, scientific = TRUE),
+      file,
+      quote = FALSE,
+      row.names = FALSE,
+      col.names = FALSE
+    )
+  }
+  put(spectrum, file.path(result_dir, paste0(raw_name, ".txt")))
+  put(spectrum, file.path(udir, paste0(raw_name, "_rawdata.txt")))
+  put(out$mass, file.path(udir, paste0(raw_name, "_mass.txt")))
+  put(out$peaks, file.path(udir, paste0(raw_name, "_peaks.dat")))
+  writeLines(
+    sprintf("%s = %f", out$error$Key, out$error$Value),
+    file.path(udir, paste0(raw_name, "_error.txt"))
+  )
+  suppressWarnings(
+    unidecr::writeUniDecConfig(param, file.path(udir, paste0(raw_name, "_conf.dat")))
+  )
+  invisible(udir)
+}
+
+# decon_folder_kinds(): what kind of folder each of a run's folders is in ----
+# One line for the log: OneDrive-synced, network share or local, for each of
+# `paths` (a named list, see decon_run_paths()). Folder kinds only, never the
+# paths, so the line names no user, folder or sample. Never signals.
+decon_folder_kinds <- function(paths) {
+  kind <- function(path) {
+    tryCatch(
+      {
+        p <- tolower(normalizePath(path, winslash = "/", mustWork = FALSE))
+        for (var in c("OneDrive", "OneDriveCommercial", "OneDriveConsumer")) {
+          root <- Sys.getenv(var)
+          if (nzchar(root)) {
+            root <- sub("/+$", "", tolower(normalizePath(root, winslash = "/", mustWork = FALSE)))
+            if (p == root || startsWith(p, paste0(root, "/"))) {
+              return("OneDrive-synced folder")
+            }
+          }
+        }
+        if (startsWith(p, "//")) "network share" else "local or mapped drive"
+      },
+      error = function(e) "unknown"
+    )
+  }
+  notes <- vapply(
+    names(paths),
+    function(label) {
+      if (nzchar(paths[[label]])) paste(label, "on", kind(paths[[label]])) else NA_character_
+    },
+    character(1)
+  )
+  notes <- notes[!is.na(notes)]
+  if (length(notes)) paste(notes, collapse = "; ") else "not determined"
+}
+
+# The folders whose kind the run's log reports (decon_folder_kinds())
 decon_run_paths <- function(raw_dirs, result_dir, db_path) {
   list(
     `input` = if (length(raw_dirs)) dirname(raw_dirs[[1]]) else "",
@@ -743,183 +543,28 @@ decon_run_paths <- function(raw_dirs, result_dir, db_path) {
 # Runs INSIDE a worker.  Returns "ok" or an "error: ..." string and never
 # signals a condition, so a single bad worker cannot abort the whole run.
 #' @export
-decon_worker_init <- function(
-  python_exe,
-  lib_paths,
-  omp_threads = NULL,
-  setup_py = NULL,
-  run_paths = NULL
-) {
+decon_worker_init <- function(lib_paths, omp_threads = NULL) {
   tryCatch(
     {
       .libPaths(lib_paths)
-
-      # Inherited by every UniDec.exe this worker starts (see
-      # decon_omp_threads()). Set before Python starts, which snapshots the
-      # environment that subprocess.run() passes on.
       if (!is.null(omp_threads)) {
-        Sys.setenv(OMP_NUM_THREADS = omp_threads)
+        Sys.setenv(
+          KIWIMS_DECON_THREADS = omp_threads,
+          OMP_NUM_THREADS = omp_threads
+        )
       }
-
-      # Give every worker its own Windows TEMP before Python is touched.
-      # Conda DLL activation hooks call GetTempFileName() during
-      # PyInitialize(); on a shared TEMP, simultaneous initialisation across
-      # workers can collide (seen as "Error 127").  tempdir() is already unique
-      # per R process, so a subdirectory of it is collision-free by design and
-      # is cleaned up automatically when the worker exits.
-      py_tmp <- file.path(tempdir(), "pytmp")
-      dir.create(py_tmp, showWarnings = FALSE, recursive = TRUE)
-      Sys.setenv(TMP = py_tmp, TEMP = py_tmp, TMPDIR = py_tmp)
-
-      # Bind reticulate through RETICULATE_PYTHON instead of use_python().
-      # use_python(required = TRUE) probes the interpreter in a subprocess and
-      # reticulate probes it again on first use; the env var skips that
-      # duplicate probe (~4 s per worker).  The binding is verified below.
-      Sys.setenv(RETICULATE_PYTHON = python_exe, PYTHONNOUSERSITE = "1")
-      Sys.unsetenv("PYTHONHOME")
-
-      suppressMessages({
-        library(reticulate)
+      suppressPackageStartupMessages({
         library(DBI)
         library(RSQLite)
-        library(data.table)
+        # Loaded here so the first sample this worker handles pays no load
+        # time; the readers (mzR, rawrr) load with the first file that needs
+        # them.
+        loadNamespace("unidecr")
       })
-
-      # Forces PyInitialize() and warms the UniDec import so the first sample
-      # this worker handles pays no interpreter or import cost.
-      reticulate::py_run_string("import unidec")
-      # No standby while the worker lives (see decon_keep_awake_py; written
-      # out here, as the worker gets this function without its globals)
-      try(
-        reticulate::py_run_string(paste(
-          "import sys",
-          "if sys.platform == 'win32':",
-          "    import ctypes",
-          "    ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000001))",
-          sep = "\n"
-        )),
-        silent = TRUE
-      )
-      # Power-throttling opt-out and the machine's power and drive state, to
-      # the worker log (see decon_process_setup_py; handed over as an
-      # argument, as the worker gets this function without its globals)
-      if (!is.null(setup_py)) {
-        report <- tryCatch(
-          {
-            reticulate::py_run_string(setup_py)
-            fn <- reticulate::py_eval("kiwims_process_setup")
-            as.character(fn(run_paths))
-          },
-          error = function(e) paste("not determined:", conditionMessage(e))
-        )
-        message("Worker ", Sys.getpid(), " environment: ", report)
-      }
-
-      canon <- function(p) {
-        tolower(normalizePath(p, winslash = "/", mustWork = FALSE))
-      }
-      bound <- tryCatch(
-        canon(reticulate::py_config()$python),
-        error = function(e) ""
-      )
-      if (nzchar(bound) && !identical(bound, canon(python_exe))) {
-        message(
-          "Worker bound to Python '",
-          bound,
-          "' rather than the requested '",
-          python_exe,
-          "'."
-        )
-      }
-
       "ok"
     },
     error = function(e) paste0("error: ", conditionMessage(e))
   )
-}
-
-# decon_prepare_python_home(): Serialise the one-off per-user Python set-up ----
-# The UniDec import chain writes two caches into the user profile the first time
-# it ever runs on a machine: matplotlib's font list (.matplotlib) and
-# multiplierz's data directory (.multiplierz).  Neither is written under a lock,
-# and multiplierz does the unguarded
-#
-#     if not os.path.exists(myData): os.mkdir(myData)
-#
-# at import time.  Starting the whole pool at once therefore loses that race for
-# every worker but the first: the losers raise FileExistsError out of
-# `import multiplierz`, which unidec/tools.py swallows in a bare `except:` and
-# surfaces only as "Could not import data reader: unidectools", leaving those
-# workers without multiplierz for the rest of the run.
-#
-# One import here, before any worker exists, creates both caches single-threaded.
-# It runs only while a cache is still missing, so it costs nothing from the
-# second run onwards and never delays the concurrent pool bring-up.
-#
-# The home directory comes from USERPROFILE rather than path.expand("~"): on
-# Windows R expands "~" to the user's Documents folder, while both libraries use
-# Python's os.path.expanduser(), which returns USERPROFILE.  Testing "~" would
-# check a directory that is never the one being written.
-#
-# python.exe also needs the conda DLL directories on PATH to import compiled
-# extensions -- without them the import dies with 0xC06D007E, "the specified
-# module could not be found".  The workers need no such thing, because reticulate
-# loads Python in-process and manages the DLL search itself.
-#' @export
-decon_prepare_python_home <- function(python_exe) {
-  home <- Sys.getenv("USERPROFILE")
-  if (!nzchar(home)) {
-    return(invisible(FALSE))
-  }
-  if (
-    dir.exists(file.path(home, ".multiplierz")) &&
-      dir.exists(file.path(home, ".matplotlib"))
-  ) {
-    return(invisible(FALSE))
-  }
-
-  message("Creating the one-off Python user caches ...")
-  env_root <- dirname(python_exe)
-  old_path <- Sys.getenv("PATH")
-  on.exit(Sys.setenv(PATH = old_path), add = TRUE)
-  Sys.setenv(
-    PATH = paste(
-      env_root,
-      file.path(env_root, "Library", "bin"),
-      old_path,
-      sep = ";"
-    )
-  )
-
-  t0 <- proc.time()[["elapsed"]]
-  # Only the two cache-writing imports, not the whole UniDec chain: the workers
-  # already warm that themselves, and this runs on the critical path.
-  status <- tryCatch(
-    system2(
-      python_exe,
-      c("-W", "ignore", "-c", shQuote("import multiplierz, matplotlib.pyplot")),
-      stdout = FALSE,
-      stderr = FALSE
-    ),
-    error = function(e) -1L
-  )
-
-  if (identical(as.integer(status), 0L)) {
-    message(sprintf(
-      "Python user caches ready after %.1f s.",
-      proc.time()[["elapsed"]] - t0
-    ))
-    return(invisible(TRUE))
-  }
-
-  # Not fatal.  The workers still create the caches themselves; they just race
-  # for them, and a worker that loses only forfeits multiplierz.
-  message(
-    "Could not pre-create the Python user caches (exit ",
-    status,
-    "); workers will create them on first import."
-  )
-  invisible(FALSE)
 }
 
 # decon_start_cluster(): Build and initialise the worker pool ----
@@ -933,11 +578,9 @@ decon_prepare_python_home <- function(python_exe) {
 #' @export
 decon_start_cluster <- function(
   n_workers,
-  python_exe,
   lib_paths,
   outfile,
-  omp_threads = NULL,
-  run_paths = NULL
+  omp_threads = NULL
 ) {
   make_pool <- function() {
     # --vanilla: workers skip the project .Rprofile (renv activation) and the
@@ -955,30 +598,14 @@ decon_start_cluster <- function(
 
   init_all <- function(cl) {
     tryCatch(
-      parallel::clusterCall(
-        cl,
-        decon_worker_init,
-        python_exe,
-        lib_paths,
-        omp_threads,
-        decon_process_setup_py,
-        run_paths
-      ),
+      parallel::clusterCall(cl, decon_worker_init, lib_paths, omp_threads),
       error = function(e) e
     )
   }
 
   init_one <- function(cl, i) {
     tryCatch(
-      parallel::clusterCall(
-        cl[i],
-        decon_worker_init,
-        python_exe,
-        lib_paths,
-        omp_threads,
-        decon_process_setup_py,
-        run_paths
-      )[[1]],
+      parallel::clusterCall(cl[i], decon_worker_init, lib_paths, omp_threads)[[1]],
       error = function(e) paste0("error: ", conditionMessage(e))
     )
   }
@@ -1156,24 +783,12 @@ decon_sample_cap_message <- function(planned, max_samples = run_limits$max_sampl
   )
 }
 
-# decon_python_exe(): Resolve and validate the portable interpreter ----
-decon_python_exe <- function() {
-  python_exe <- Sys.getenv("RETICULATE_PYTHON")
-  if (!nzchar(python_exe) || !file.exists(python_exe)) {
-    stop(
-      "Python interpreter not found. RETICULATE_PYTHON is not set or points to a missing file."
-    )
-  }
-  message("Python found: ", python_exe)
-  python_exe
-}
-
 # deconvolute(): Deconvolution ----
-# Runs every sample through UniDec, writing results into the shared SQLite DB.
+# Runs every sample through unidecr, writing results into the shared SQLite DB.
 #
 # num_cores    NULL uses the machine size (see decon_worker_count()).
 # min_parallel Sample count from which the worker pool is worth starting.  One
-#              sample costs tens of seconds of UniDec time while the pool costs
+#              sample costs seconds of deconvolution time while the pool costs
 #              a few seconds to bring up, so two samples already pay for it.
 #' @export
 deconvolute <- function(
@@ -1196,8 +811,6 @@ deconvolute <- function(
   time_start = "",
   time_end = ""
 ) {
-  python_exe <- decon_python_exe()
-
   sample_bases <- ms_sample_base(raw_dirs)
   run_paths <- decon_run_paths(raw_dirs, result_dir, db_path)
 
@@ -1225,20 +838,16 @@ deconvolute <- function(
       return(invisible(NULL))
     }
     message("Sequential processing started ...")
-    # Same interpreter hygiene the workers apply: reticulate binds through
-    # RETICULATE_PYTHON, and a stale PYTHONHOME breaks a conda-style env with
-    # "No module named 'encodings'".
-    Sys.setenv(RETICULATE_PYTHON = python_exe, PYTHONNOUSERSITE = "1")
-    Sys.unsetenv("PYTHONHOME")
-    # Start Python ahead of the first sample, as decon_worker_init() does, so
-    # the log marks where start-up ends (see decon_engine_ready()). A failure
-    # here is left for the first sample to report as before.
+    # One process: the deconvolution core gets every logical core
+    Sys.setenv(KIWIMS_DECON_THREADS = decon_omp_threads(1L))
+    # Load the engine ahead of the first sample, as decon_worker_init() does,
+    # so the log marks where start-up ends (see decon_engine_ready()). A
+    # failure here is left for the first sample to report.
     t0 <- proc.time()[["elapsed"]]
-    try(reticulate::py_run_string("import unidec"), silent = TRUE)
-    try(reticulate::py_run_string(decon_keep_awake_py), silent = TRUE)
-    message("Environment: ", decon_process_setup(run_paths))
+    try(suppressPackageStartupMessages(loadNamespace("unidecr")), silent = TRUE)
+    message("Environment: ", decon_folder_kinds(run_paths))
     message(sprintf(
-      "%s: Python started after %.1f s.",
+      "%s: unidecr loaded after %.1f s.",
       DECON_ENGINE_READY,
       proc.time()[["elapsed"]] - t0
     ))
@@ -1265,15 +874,10 @@ deconvolute <- function(
 
   message(
     "Initiating ", n_workers, " cores for parallel processing (",
-    decon_omp_threads(n_workers), " UniDec threads each; ",
+    decon_omp_threads(n_workers), " deconvolution threads each; ",
     parallel::detectCores(logical = FALSE), " physical / ",
     parallel::detectCores(), " logical cores) ..."
   )
-
-  # Create the per-user Python caches before the pool exists, so the workers do
-  # not race each other for them.  Deliberately ahead of the bring-up timer
-  # below, so a one-off first-run cost is not reported as pool start-up time.
-  decon_prepare_python_home(python_exe)
 
   # The workers' output: in the session's log folder when the app started the
   # run (KIWIMS_DECON_WORKER_LOG), the fixed file of earlier releases otherwise
@@ -1295,13 +899,12 @@ deconvolute <- function(
 
   t_start <- proc.time()[["elapsed"]]
   message("Starting worker pool ...")
+  message("Environment: ", decon_folder_kinds(run_paths))
   pool <- decon_start_cluster(
     n_workers,
-    python_exe,
     .libPaths(),
     outfile,
-    omp_threads = decon_omp_threads(n_workers),
-    run_paths = run_paths
+    omp_threads = decon_omp_threads(n_workers)
   )
   cl <- pool$cl
   on.exit(try(parallel::stopCluster(cl), silent = TRUE), add = TRUE)
@@ -1330,7 +933,11 @@ deconvolute <- function(
       "process_single_dir",
       "write_sample_status",
       "db_with_retry",
-      "read_file_safe",
+      "read_ms_spectrum",
+      "decon_param",
+      "decon_threads",
+      "decon_tables",
+      "write_unidec_files",
       "ms_sample_base",
       "%||%",
       "params_list"
@@ -1395,23 +1002,6 @@ deconvolute <- function(
         " sample(s): ",
         paste(basename(raw_dirs[failed_idx]), collapse = ", ")
       )
-    }
-
-    # A sample can still be marked failed here purely from contention: UniDec
-    # runs as an external .exe, and process_single_dir's own in-worker retry
-    # can land while every other worker is still saturating the machine, so a
-    # second attempt fails for the same reason as the first.  The pool is idle
-    # the moment this run finishes, so give those samples one more attempt
-    # with the machine to themselves before accepting the result.
-    still_failed <- decon_samples_with_state(db_path, sample_bases, "failed")
-    if (length(still_failed) > 0) {
-      message(
-        length(still_failed),
-        " sample(s) still failed after the parallel pass; ",
-        "retrying sequentially now that the pool is free ..."
-      )
-      try(parallel::stopCluster(cl), silent = TRUE)
-      run_sequential(raw_dirs[sample_bases %in% still_failed])
     }
   }
 
@@ -2843,24 +2433,6 @@ spectrum_plot <- function(
   slim_spectrum(plot)
 }
 
-# read_file_safe(): Optimized file reader function ----
-read_file_safe <- function(filename, col_names = NULL) {
-  if (!file.exists(filename)) {
-    return(data.frame())
-  }
-  df <- data.table::fread(
-    filename,
-    header = FALSE,
-    sep = " ",
-    fill = TRUE,
-    showProgress = FALSE
-  )
-  if (!is.null(col_names)) {
-    data.table::setnames(df, col_names)
-  }
-  return(df)
-}
-
 # decon_progress_count(): Count done samples, optionally restricted to a set ----
 # Pass `samples` (character vector of sample base names) to count only the
 # samples being processed in the current run — avoids inflated counts from
@@ -2899,9 +2471,9 @@ decon_progress_count <- function(db_path, samples = NULL) {
   )
 }
 
-# decon_engine_ready(): Has the run finished starting its Python engine? ----
+# decon_engine_ready(): Has the run finished starting its engine? ----
 # deconvolute() creates the 'engine_ready' table (decon_mark_engine_ready())
-# once UniDec is imported, by the worker pool or, for a sequential run,
+# once unidecr is loaded, by the worker pool or, for a sequential run,
 # in-process. Until then "Initializing" is pure start-up, which is slow only on
 # a cold machine (first run after an install); after it the run is processing
 # samples, and a long wait there is the data's, not the start-up's.

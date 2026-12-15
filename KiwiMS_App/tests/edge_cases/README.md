@@ -66,8 +66,8 @@ Rscript tests/edge_cases/fixture/make_fixture.R [--from=<result_db>]
 ```
 
 Without `--from` it deconvolves those two samples from the reference dataset,
-which must be present and match its manifest (0.5–1.5 min, needs the
-kiwims Python environment). With `--from` it takes them from an existing
+which must be present and match its manifest (0.5–1.5 min, needs ProteoWizard
+msconvert). With `--from` it takes them from an existing
 deconvolution of kinact_MLKL_3 made with the reference parameters, e.g.
 `E:\KF_Testing\Results\KiwiMS_2026-09-28_id6556.db` or a run made in the app.
 Either way their peaks are checked against the committed list, so a result of
@@ -117,7 +117,7 @@ From `KiwiMS_App`:
 
 ```
 # The automated tests (all of them, or one category)
-Rscript -e "rhino::test_r()"
+Rscript -e "testthat::test_dir('tests/testthat')"
 Rscript -e "testthat::test_file('tests/testthat/test-edge-replicates.R')"
 
 # Write the files of every category, or one, and print what the app shows

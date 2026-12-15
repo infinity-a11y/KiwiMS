@@ -1,8 +1,79 @@
 # app/logic/logging.R
 
-box::use(
-  logr[log_open, log_print, log_close, log_warning, log_error]
-)
+# The session log keeps the layout of the logr package it was written with
+# before: a header with "Log Start Time:" (support_bundle.R reads it), then
+# one entry per message with its time, and a footer when the session ends.
+log_state <- new.env()
+log_state$path <- NULL
+log_state$start <- NULL
+log_state$last <- NULL
+
+log_rule <- strrep("=", 73)
+
+log_append <- function(lines) {
+  if (!is.null(log_state$path)) {
+    try(cat(lines, sep = "\n", file = log_state$path, append = TRUE), silent = TRUE)
+  }
+}
+
+log_open <- function(path) {
+  log_state$path <- path
+  log_state$start <- log_state$last <- Sys.time()
+  si <- utils::sessionInfo()
+  try(
+    writeLines(
+      c(
+        log_rule,
+        "Log Path:",
+        path,
+        paste("Working Directory:", getwd()),
+        paste("User Name:", Sys.info()[["user"]]),
+        paste("R Version:", sub("^R version ", "", R.version.string)),
+        paste("Machine:", Sys.info()[["nodename"]], Sys.info()[["machine"]]),
+        paste("Operating System:", utils::osVersion),
+        paste("Base Packages:", paste(si$basePkgs, collapse = " ")),
+        paste("Log Start Time:", format(log_state$start, "%Y-%m-%d %H:%M:%OS6")),
+        log_rule,
+        ""
+      ),
+      path
+    ),
+    silent = TRUE
+  )
+  invisible(path)
+}
+
+# One entry, on the console and in the file: the text as it is (not rewrapped),
+# then when it was written and the time since the entry before
+log_print <- function(text) {
+  now <- Sys.time()
+  entry <- c(
+    text,
+    "",
+    paste("NOTE: Log Print Time: ", format(now, "%Y-%m-%d %H:%M:%OS6")),
+    paste("NOTE: Elapsed Time:", as.numeric(difftime(now, log_state$last, units = "secs")), "secs"),
+    ""
+  )
+  log_state$last <- now
+  cat(entry, sep = "\n")
+  log_append(entry)
+  invisible(text)
+}
+
+log_close <- function() {
+  if (is.null(log_state$path)) {
+    return(invisible(NULL))
+  }
+  now <- Sys.time()
+  log_append(c(
+    log_rule,
+    paste("Log End Time:", format(now, "%Y-%m-%d %H:%M:%OS6")),
+    paste("Log Elapsed Time:", format(round(difftime(now, log_state$start), 1))),
+    log_rule
+  ))
+  log_state$path <- NULL
+  invisible(NULL)
+}
 
 # The log folder, %LOCALAPPDATA%\KiwiMS\logs: in the user's profile, where
 # KiwiMS can always write. It used to be a setting; a folder that was not
@@ -89,7 +160,7 @@ start_logging <- function() {
   # The pointer the launcher read while the log folder was a setting
   unlink(file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings", "log_dir.txt"))
 
-  log_open(session$log_path, logdir = FALSE)
+  log_open(session$log_path)
   if (!is.null(session$moved_from)) {
     write_log(
       paste0(
@@ -116,36 +187,13 @@ get_session_prefix <- function() {
   gsub("\\.log$", "", basename(session$log_path))
 }
 
-# Log messages; level "INFO", "WARN" or "ERROR". logr rewraps a message into
-# 80 columns and so runs its lines together, which turns a stack trace or a
-# table into one block of text: a message of several lines is written to the
-# file as it is, its lines after the first indented, with logr's time note.
+# Log messages; level "INFO", "WARN" or "ERROR". A message of several lines
+# (a stack trace, a table) keeps its lines, those after the first indented.
 #' @export
 write_log <- function(msg, level = "INFO") {
   text <- paste0("[", level, "] ", msg)
-  if (!grepl("\n", text, fixed = TRUE)) {
-    log_print(text)
-    return(invisible(text))
-  }
   lines <- strsplit(text, "\n", fixed = TRUE)[[1]]
-  entry <- c(
-    lines[1],
-    paste0("    ", lines[-1]),
-    "",
-    paste("NOTE: Log Print Time: ", format(Sys.time())),
-    ""
-  )
-  cat(entry, sep = "\n")
-  ok <- tryCatch(
-    {
-      cat(entry, sep = "\n", file = session$log_path, append = TRUE)
-      TRUE
-    },
-    error = function(e) FALSE
-  )
-  if (!ok) {
-    log_print(text)
-  }
+  log_print(c(lines[1], paste0("    ", lines[-1])))
   invisible(text)
 }
 
@@ -171,7 +219,7 @@ app_errors$seen <- -Inf
 
 # Errors of the app's outputs and observers to the session log, with where
 # they happened and their stack trace. Without, the log has only the one line
-# logr makes of Shiny's warning ("Warning: Error in f: ..."); the trace is
+# made of Shiny's warning ("Warning: Error in f: ..."); the trace is
 # printed to the console alone (console.log, kept for the ten newest
 # sessions). Called once per process.
 #' @export
