@@ -95,7 +95,9 @@ if (-not $Iscc) {
     $candidates = @(
         'ISCC.exe',
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        # Per-user install (winget install JRSoftware.InnoSetup without admin)
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
     )
     foreach ($candidate in $candidates) {
         $found = Get-Command $candidate -ErrorAction SilentlyContinue

@@ -1,0 +1,76 @@
+# The Python environment KiwiMS 0.8.1 shipped (env_kiwims), version for
+# version, read back from an installed 0.8.1. environment.yml lists only what
+# KiwiMS needs (minimum versions); this file rebuilds exactly what was tested.
+#
+# Rebuild (Miniforge prompt, from KiwiMS_App):
+#   conda env create -p .\env_build -f resources\environment.lock.yml
+#   conda install -n base -c conda-forge conda-pack
+#   conda pack -p .\env_build -o env_kiwims.zip --format zip
+#   Expand-Archive env_kiwims.zip -DestinationPath env_kiwims
+#
+# Every Python package is pinned, conda and pip alike; conda resolves only
+# the low-level libraries (DLLs) underneath for these versions.
+name: kiwiflow
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13.13
+  - pip=26.0.1
+  - numpy=2.4.3
+  - scipy=1.17.1
+  - matplotlib=3.10.8
+  - pandas=3.0.2
+  - plotly=6.6.0
+  - pythonnet=3.0.5
+  - clr_loader=0.2.10
+  - wxpython=4.2.5
+  - numba=0.65.0
+  - llvmlite=0.47.0
+  - zlib
+  - mpld3=0.5.12
+  # Their dependencies as shipped; unpinned they resolve to newer releases
+  - cffi=2.0.0
+  - contourpy=1.3.3
+  - fonttools=4.61.1
+  - kiwisolver=1.4.9
+  - markupsafe=3.0.3
+  - narwhals=2.17.0
+  - packaging=26.0
+  - pillow=12.1.1
+  - pycparser=2.22
+  - pyparsing=3.3.2
+  - pyside6=6.10.2
+  - python-dateutil=2.9.0.post0
+  - setuptools=82.0.0
+  - sip=6.15.0
+  - tomli=2.4.0
+  - tornado=6.5.4
+  - python-tzdata=2025.3
+  - pip:
+      - UniDec==7.0.3
+      - beautifulsoup4==4.14.3
+      - certifi==2026.1.4
+      - charset-normalizer==3.4.4
+      - comtypes==1.4.15
+      - et-xmlfile==2.0.0
+      - h5py==3.15.1
+      - idna==3.11
+      - lxml==6.0.2
+      - lxml-html-clean==0.4.3
+      - multiplierz==2.2.2
+      - natsort==8.4.0
+      - networkx==3.6.1
+      - openpyxl==3.1.5
+      - pyimzML==1.5.5
+      - pymzml==2.6.0
+      - pypubsub==4.0.7
+      - pyteomics==4.7.5
+      - pywin32==311
+      - regex==2026.2.19
+      - requests==2.32.5
+      - soupsieve==2.8.3
+      - typing-extensions==4.15.0
+      - urllib3==2.6.3
+      - wheezy.template==3.2.5
+      - xlrd==2.0.2
+      - xlwt==1.3.0
