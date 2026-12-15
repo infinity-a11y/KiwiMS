@@ -145,7 +145,7 @@ kiwims_default_params <- function(...) {
 
 # kiwims_run_deconvolution(): Drive the real deconvolution subprocess ----
 # Reproduces exactly what app/view/deconvolution_main.R launches, so the test
-# exercises the whole path: config.rds, DB initialisation, the worker pool, the
+# exercises the whole path: config.rds, DB initialisation, the readers, the
 # per-sample writes and the WAL cleanup.  Returns the DB path, the process
 # result and the wall-clock duration.
 kiwims_run_deconvolution <- function(
@@ -220,13 +220,6 @@ kiwims_run_deconvolution <- function(
     stdout_path = out_path,
     elapsed = as.numeric(difftime(Sys.time(), started, units = "secs"))
   )
-}
-
-# kiwims_cluster_log(): Where worker-side messages land ----
-# Worker output cannot reach the parent's stdout, so deconvolute() points the
-# pool at this file.  Each run truncates it.
-kiwims_cluster_log <- function() {
-  file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "last_cluster_log.txt")
 }
 
 # kiwims_db_query(): Read-only query against a run's SQLite database ----

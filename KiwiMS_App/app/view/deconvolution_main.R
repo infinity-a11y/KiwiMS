@@ -2757,16 +2757,12 @@ server <- function(
       config_path <- file.path(temp, "config.rds")
       saveRDS(config, config_path)
 
-      # Output of the run and of its workers, in the session's log folder: one
-      # pair of files per run, so a later run keeps an earlier one's
+      # Output of the run, in the session's log folder: one file per run, so a
+      # later run keeps an earlier one's
       run_stamp <- format(Sys.time(), "%H%M%S")
       output_path <- file.path(
         get_session_dir(),
         paste0("deconvolution_", run_stamp, ".log")
-      )
-      reactVars$decon_worker_out <- file.path(
-        get_session_dir(),
-        paste0("deconvolution_", run_stamp, "_workers.log")
       )
       dir.create(dirname(output_path), showWarnings = FALSE, recursive = TRUE)
       file.create(output_path)
@@ -2870,12 +2866,11 @@ server <- function(
             # scrambled.
             stdout = reactVars$decon_process_out,
             stderr = "2>&1",
-            # Where the process reads its own output back from and its workers
-            # write theirs (deconvolution_execute.R, deconvolution_functions.R)
+            # Where the process reads its own output back from
+            # (deconvolution_execute.R)
             env = c(
               "current",
-              KIWIMS_DECON_OUTPUT = reactVars$decon_process_out,
-              KIWIMS_DECON_WORKER_LOG = reactVars$decon_worker_out
+              KIWIMS_DECON_OUTPUT = reactVars$decon_process_out
             )
           )
         },

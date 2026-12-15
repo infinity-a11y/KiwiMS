@@ -123,10 +123,10 @@ The tests run the same check through `skip_unless_reference()`:
 | deconvolution of the Thermo files reproduces their reference peaks | Thermo + accepted Thermo reader | 0.5 min |
 | deconvolution of the whole MLKL series reproduces its reference peaks | MLKL + msconvert, `KIWIMS_TEST_REFERENCE_FULL=1` | ~4 min |
 
-The key samples are the two the edge-case fixture needs; most of their time
-is worker start-up, not UniDec. A failing comparison names the UniDec
-version of the run: a different version can move peaks without any KiwiMS
-change, so regenerate `peaks.tsv` only once that is understood.
+The key samples are the two the edge-case fixture needs. The reference peaks
+were made with Python UniDec 7.0.3; unidecr runs the UniDec 9 core, so heights
+are compared within 3 % of the largest peak. A different core can move peaks
+without any KiwiMS change, so regenerate `peaks.tsv` only once that is understood.
 
 The pipeline tests take their samples from the same datasets, through
 `waters_samples(n)` and `thermo_samples(n)` (the first n in name order):

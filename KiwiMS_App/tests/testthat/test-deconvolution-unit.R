@@ -1,5 +1,5 @@
 # Unit tests for the deconvolution run scaffolding.  These never start a
-# deconvolution or a worker pool, so they run everywhere in a few seconds.
+# deconvolution, so they run everywhere in a few seconds.
 
 box::use(
   app/logic/deconvolution_functions[
@@ -9,11 +9,10 @@ box::use(
     decon_failure_detail,
     decon_is_complete,
     decon_mark_unprocessed,
-    decon_omp_threads,
     decon_poll_status,
     decon_progress_count,
     decon_samples_with_state,
-    decon_worker_count,
+    decon_threads,
     deconvolute,
     add_side_tables,
     bin_spectrum,
@@ -68,45 +67,19 @@ status_row <- function(
   )
 }
 
-test_that("worker count never exceeds the number of samples", {
-  withr::local_envvar(KIWIMS_DECON_WORKERS = NA)
+test_that("unidecr gets every physical core but one, or the override", {
+  withr::local_envvar(KIWIMS_DECON_THREADS = NA)
+  physical <- parallel::detectCores(logical = FALSE)
+  expect_equal(decon_threads(), max(1L, as.integer(physical) - 1L))
 
-  expect_equal(decon_worker_count(3, 8), 3L)
-  expect_equal(decon_worker_count(100, 4), 4L)
-  expect_equal(decon_worker_count(1, 16), 1L)
-})
-
-test_that("worker count stays at least one for degenerate inputs", {
-  withr::local_envvar(KIWIMS_DECON_WORKERS = NA)
-
-  expect_equal(decon_worker_count(0, 8), 1L)
-  expect_equal(decon_worker_count(5, 0), 1L)
-  expect_equal(decon_worker_count(5, -4), 1L)
-  expect_equal(decon_worker_count(5, NA), 1L)
-})
-
-test_that("worker count falls back to the machine size and honours the override", {
-  withr::local_envvar(KIWIMS_DECON_WORKERS = NA)
-  # Half the physical cores, at most four: UniDec is memory-bound beyond that.
-  expected <- max(1L, min(4L, parallel::detectCores(logical = FALSE) %/% 2L))
-  expect_equal(decon_worker_count(1000, NULL), as.integer(expected))
-  expect_lte(decon_worker_count(1000, NULL), 4L)
-
-  withr::local_envvar(KIWIMS_DECON_WORKERS = "2")
-  expect_equal(decon_worker_count(1000, NULL), 2L)
-  expect_equal(decon_worker_count(1000, 16), 2L)
+  withr::local_envvar(KIWIMS_DECON_THREADS = "3")
+  expect_equal(decon_threads(), 3L)
 
   # Junk in the override must not take the run down.
-  withr::local_envvar(KIWIMS_DECON_WORKERS = "not-a-number")
-  expect_equal(decon_worker_count(6, 4), 4L)
-})
-
-test_that("each worker's UniDec gets an even share of the threads", {
-  logical <- parallel::detectCores()
-  expect_equal(decon_omp_threads(1), as.integer(logical))
-  expect_equal(decon_omp_threads(4), max(1L, as.integer(logical %/% 4L)))
-  # More workers than threads still leaves every UniDec one thread.
-  expect_equal(decon_omp_threads(logical * 2L), 1L)
+  withr::local_envvar(KIWIMS_DECON_THREADS = "not-a-number")
+  expect_equal(decon_threads(), max(1L, as.integer(physical) - 1L))
+  withr::local_envvar(KIWIMS_DECON_THREADS = "0")
+  expect_gte(decon_threads(), 1L)
 })
 
 test_that("unprocessed samples are marked failed without touching known rows", {
@@ -248,7 +221,7 @@ test_that("decon_failure_detail turns a failure code into a readable cause", {
   expect_equal(with_detail$detail, "boom: something broke\nsecond line")
 
   not_processed <- decon_failure_detail(db, "d")
-  expect_match(not_processed$cause, "never picked up")
+  expect_match(not_processed$cause, "ended before it reached")
 
   # A NULL/NA reason must still produce something rather than erroring.
   unknown <- decon_failure_detail(db, "e")

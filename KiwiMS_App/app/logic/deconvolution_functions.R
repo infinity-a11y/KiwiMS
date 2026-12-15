@@ -12,14 +12,6 @@ box::use(
   ],
   dplyr[left_join, mutate, n_distinct],
   ggplot2,
-  parallel[
-    clusterApplyLB,
-    clusterCall,
-    clusterExport,
-    detectCores,
-    makePSOCKcluster,
-    stopCluster
-  ],
   plotly[config, event_register, layout],
   RSQLite[SQLite, SQLITE_RO],
   scales[percent_format],
@@ -149,8 +141,8 @@ process_single_dir <- function(
   # Derive sample base name up front so it is available in every error path
   sample_basename <- ms_sample_base(input_path)
 
-  # Scratch space for this sample: msconvert's mzML of a Waters folder. Per
-  # process, so parallel workers never share it; removed when the sample ends.
+  # Scratch space for this sample: msconvert's mzML of a Waters folder;
+  # removed when the sample ends.
   work_dir <- file.path(tempdir(), paste0("s", Sys.getpid()))
   dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
   on.exit(unlink(work_dir, recursive = TRUE), add = TRUE)
@@ -327,58 +319,21 @@ process_single_dir <- function(
   invisible(FALSE)
 }
 
-# decon_worker_count(): Worker count for a run ----
-# Never spawn more workers than there are samples, and allow an override for
-# testing/support.
-#
-# The default is small on purpose. UniDec.exe is bound by memory bandwidth,
-# not by cores: every iteration streams its peak-shape table (data points x
-# kernel width floats, ~200 MB for a typical intact-protein spectrum) three
-# times. Measured on an 8-core/16-thread desktop, 56 MLKL reference samples:
-#
-#   workers x threads   s/sample
-#        1 x 16           1.88    (the Python side of each sample is not hidden)
-#        4 x 4            1.16
-#       14 x 1            1.34    (each exe 2.3x slower than alone)
-#
-# Throughput is flat from about four workers up, while each extra worker
-# costs start-up time and a few hundred MB of RAM. Half the physical cores,
-# at most four, sits on that plateau.
+# decon_threads(): OpenMP threads unidecr deconvolutes each sample with ----
+# One per physical core but one, which stays free for the app's UI and the
+# system (on a 20-core desktop leaving cores free was not slower: 1.9 s per
+# MLKL sample with 18 threads, 2.0 s with 20). KIWIMS_DECON_THREADS overrides.
 #' @export
-decon_worker_count <- function(n_samples, num_cores = NULL) {
-  override <- suppressWarnings(as.integer(Sys.getenv("KIWIMS_DECON_WORKERS")))
-  if (!is.na(override) && override > 0) {
-    num_cores <- override
-  } else if (is.null(num_cores)) {
-    physical <- parallel::detectCores(logical = FALSE)
-    if (is.na(physical)) {
-      physical <- parallel::detectCores() %/% 2L
-    }
-    num_cores <- min(4L, physical %/% 2L)
-  }
-  if (is.na(num_cores)) {
-    num_cores <- 1L
-  }
-  max(1L, min(as.integer(num_cores), as.integer(n_samples)))
-}
-
-# decon_omp_threads(): OpenMP threads for each worker's deconvolution ----
-# unidecr's core is an OpenMP program. Every worker using every core would
-# oversubscribe the machine n_workers-fold, so each gets an even share.
-#' @export
-decon_omp_threads <- function(n_workers) {
-  logical <- parallel::detectCores()
-  if (is.na(logical)) {
-    return(1L)
-  }
-  max(1L, as.integer(logical %/% max(1L, n_workers)))
-}
-
-# decon_threads(): the threads this process deconvolutes with ----
-# Set by decon_worker_init() in a worker and by run_sequential() otherwise.
 decon_threads <- function() {
   n <- suppressWarnings(as.integer(Sys.getenv("KIWIMS_DECON_THREADS")))
-  if (is.na(n) || n < 1L) 1L else n
+  if (!is.na(n) && n >= 1L) {
+    return(n)
+  }
+  physical <- suppressWarnings(as.integer(parallel::detectCores(logical = FALSE)))
+  if (is.na(physical) || physical < 1L) {
+    physical <- suppressWarnings(as.integer(parallel::detectCores()))
+  }
+  if (is.na(physical) || physical < 1L) 1L else max(1L, physical - 1L)
 }
 
 # decon_param(): the start form's settings as a unidecr::UniDecParam ----
@@ -539,118 +494,8 @@ decon_run_paths <- function(raw_dirs, result_dir, db_path) {
   )
 }
 
-# decon_worker_init(): One-shot bring-up of a parallel worker ----
-# Runs INSIDE a worker.  Returns "ok" or an "error: ..." string and never
-# signals a condition, so a single bad worker cannot abort the whole run.
-#' @export
-decon_worker_init <- function(lib_paths, omp_threads = NULL) {
-  tryCatch(
-    {
-      .libPaths(lib_paths)
-      if (!is.null(omp_threads)) {
-        Sys.setenv(
-          KIWIMS_DECON_THREADS = omp_threads,
-          OMP_NUM_THREADS = omp_threads
-        )
-      }
-      suppressPackageStartupMessages({
-        library(DBI)
-        library(RSQLite)
-        # Loaded here so the first sample this worker handles pays no load
-        # time; the readers (mzR, rawrr) load with the first file that needs
-        # them.
-        loadNamespace("unidecr")
-      })
-      "ok"
-    },
-    error = function(e) paste0("error: ", conditionMessage(e))
-  )
-}
-
-# decon_start_cluster(): Build and initialise the worker pool ----
-# Returns list(cl = <full cluster>, healthy = <indices ready for work>).
-# The caller must stop `cl` (the full pool) even when only a subset is used.
-#
-# Bring-up is concurrent by default.  It falls back to one-worker-at-a-time
-# initialisation if the concurrent pass fails outright, retries individual
-# workers that reported an error, and finally reports which workers are usable
-# so the run can continue on a reduced pool instead of failing.
-#' @export
-decon_start_cluster <- function(
-  n_workers,
-  lib_paths,
-  outfile,
-  omp_threads = NULL
-) {
-  make_pool <- function() {
-    # --vanilla: workers skip the project .Rprofile (renv activation) and the
-    # site profile.  Both are pure overhead here -- .libPaths() is set
-    # explicitly during init -- and renv activation alone costs several seconds
-    # across a full pool.
-    # useXDR = FALSE: no byte-order conversion needed for a local pool.
-    parallel::makePSOCKcluster(
-      n_workers,
-      outfile = outfile,
-      rscript_args = "--vanilla",
-      useXDR = FALSE
-    )
-  }
-
-  init_all <- function(cl) {
-    tryCatch(
-      parallel::clusterCall(cl, decon_worker_init, lib_paths, omp_threads),
-      error = function(e) e
-    )
-  }
-
-  init_one <- function(cl, i) {
-    tryCatch(
-      parallel::clusterCall(cl[i], decon_worker_init, lib_paths, omp_threads)[[1]],
-      error = function(e) paste0("error: ", conditionMessage(e))
-    )
-  }
-
-  cl <- make_pool()
-  report <- init_all(cl)
-
-  if (inherits(report, "error")) {
-    # A worker connection dropped mid-bring-up.  Rebuild the pool and
-    # initialise sequentially, which is immune to whatever raced.
-    message(
-      "Concurrent worker start-up failed (",
-      conditionMessage(report),
-      "); retrying one worker at a time ..."
-    )
-    try(parallel::stopCluster(cl), silent = TRUE)
-    cl <- make_pool()
-    report <- lapply(seq_along(cl), function(i) init_one(cl, i))
-  }
-
-  status <- vapply(
-    report,
-    function(x) {
-      if (is.character(x) && length(x) == 1L) x else "error: bad init result"
-    },
-    character(1)
-  )
-
-  # Give any worker that reported an error one serialised second chance.
-  for (i in which(status != "ok")) {
-    status[i] <- init_one(cl, i)
-  }
-
-  healthy <- which(status == "ok")
-  if (length(healthy) < length(cl)) {
-    for (i in setdiff(seq_along(cl), healthy)) {
-      message("Worker ", i, " unavailable: ", status[i])
-    }
-  }
-
-  list(cl = cl, healthy = healthy, status = status)
-}
-
 # decon_mark_unprocessed(): Record samples the run never reached ----
-# A worker that dies outright leaves its sample without a status row.  Marking
+# A sample the run never reached (it was stopped, or crashed) has no status row.  Marking
 # those explicitly keeps the DB a complete record of the run, so the UI reports
 # a definite outcome for every requested sample instead of stalling.
 #' @export
@@ -784,20 +629,16 @@ decon_sample_cap_message <- function(planned, max_samples = run_limits$max_sampl
 }
 
 # deconvolute(): Deconvolution ----
-# Runs every sample through unidecr, writing results into the shared SQLite DB.
-#
-# num_cores    NULL uses the machine size (see decon_worker_count()).
-# min_parallel Sample count from which the worker pool is worth starting.  One
-#              sample costs seconds of deconvolution time while the pool costs
-#              a few seconds to bring up, so two samples already pay for it.
+# Runs every sample through unidecr, one after another, writing results into
+# the shared SQLite DB. This process starts no other process: unidecr gets one
+# spectrum per call, so it runs its OpenMP threads (decon_threads()) here
+# instead of starting BiocParallel workers.
 #' @export
 deconvolute <- function(
   raw_dirs,
   result_dir,
   db_path,
   keep_raw_output = FALSE,
-  num_cores = NULL,
-  min_parallel = 2,
   startz = 1,
   endz = 50,
   minmz = "",
@@ -814,7 +655,6 @@ deconvolute <- function(
   sample_bases <- ms_sample_base(raw_dirs)
   run_paths <- decon_run_paths(raw_dirs, result_dir, db_path)
 
-  # Parameters shared by every sample, identical in both processing modes.
   params_list <- list(
     result_dir = result_dir,
     db_path = db_path,
@@ -833,177 +673,35 @@ deconvolute <- function(
     time_end = time_end
   )
 
-  run_sequential <- function(dirs) {
-    if (length(dirs) == 0) {
-      return(invisible(NULL))
-    }
-    message("Sequential processing started ...")
-    # One process: the deconvolution core gets every logical core
-    Sys.setenv(KIWIMS_DECON_THREADS = decon_omp_threads(1L))
-    # Load the engine ahead of the first sample, as decon_worker_init() does,
-    # so the log marks where start-up ends (see decon_engine_ready()). A
-    # failure here is left for the first sample to report.
-    t0 <- proc.time()[["elapsed"]]
-    try(suppressPackageStartupMessages(loadNamespace("unidecr")), silent = TRUE)
-    message("Environment: ", decon_folder_kinds(run_paths))
-    message(sprintf(
-      "%s: unidecr loaded after %.1f s.",
-      DECON_ENGINE_READY,
-      proc.time()[["elapsed"]] - t0
-    ))
-    decon_mark_engine_ready(db_path)
-    for (dir in dirs) {
-      tryCatch(
-        do.call(process_single_dir, c(list(waters_dir = dir), params_list)),
-        error = function(e) {
-          message("Error processing ", dir, ": ", e$message)
-        }
-      )
-    }
-    message("Sequential processing finalized.")
-  }
-
-  n_workers <- decon_worker_count(length(raw_dirs), num_cores)
-  use_parallel <- length(raw_dirs) >= min_parallel && n_workers > 1
-
-  if (!use_parallel) {
-    run_sequential(raw_dirs)
-    decon_mark_unprocessed(db_path, sample_bases)
-    return(invisible(NULL))
-  }
-
-  message(
-    "Initiating ", n_workers, " cores for parallel processing (",
-    decon_omp_threads(n_workers), " deconvolution threads each; ",
-    parallel::detectCores(logical = FALSE), " physical / ",
-    parallel::detectCores(), " logical cores) ..."
-  )
-
-  # The workers' output: in the session's log folder when the app started the
-  # run (KIWIMS_DECON_WORKER_LOG), the fixed file of earlier releases otherwise
-  outfile <- Sys.getenv(
-    "KIWIMS_DECON_WORKER_LOG",
-    unset = file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "last_cluster_log.txt")
-  )
-  outfile <- tryCatch(
-    {
-      dir.create(dirname(outfile), showWarnings = FALSE, recursive = TRUE)
-      writeLines(paste("Deconvolution Cluster Output", Sys.time()), outfile)
-      outfile
-    },
-    error = function(e) {
-      message("Could not prepare cluster log: ", e$message)
-      ""
-    }
-  )
-
-  t_start <- proc.time()[["elapsed"]]
-  message("Starting worker pool ...")
-  message("Environment: ", decon_folder_kinds(run_paths))
-  pool <- decon_start_cluster(
-    n_workers,
-    .libPaths(),
-    outfile,
-    omp_threads = decon_omp_threads(n_workers)
-  )
-  cl <- pool$cl
-  on.exit(try(parallel::stopCluster(cl), silent = TRUE), add = TRUE)
-
-  if (length(pool$healthy) == 0) {
-    message("No worker could be initialised; falling back to sequential run.")
-    try(parallel::stopCluster(cl), silent = TRUE)
-    run_sequential(raw_dirs)
-    decon_mark_unprocessed(db_path, sample_bases)
-    return(invisible(NULL))
-  }
-
-  cl_use <- cl[pool$healthy]
   message(sprintf(
-    "%s: %d of %d worker(s) ready after %.1f s.",
+    "Deconvolution of %d sample(s) with %d thread(s) (%s physical / %s logical cores) ...",
+    length(raw_dirs),
+    decon_threads(),
+    parallel::detectCores(logical = FALSE),
+    parallel::detectCores()
+  ))
+  message("Environment: ", decon_folder_kinds(run_paths))
+  # Load the engine ahead of the first sample, so the log marks where start-up
+  # ends (see decon_engine_ready()). A failure here is left for the first
+  # sample to report.
+  t0 <- proc.time()[["elapsed"]]
+  try(suppressPackageStartupMessages(loadNamespace("unidecr")), silent = TRUE)
+  message(sprintf(
+    "%s: unidecr loaded after %.1f s.",
     DECON_ENGINE_READY,
-    length(pool$healthy),
-    n_workers,
-    proc.time()[["elapsed"]] - t_start
+    proc.time()[["elapsed"]] - t0
   ))
   decon_mark_engine_ready(db_path)
 
-  parallel::clusterExport(
-    cl_use,
-    c(
-      "process_single_dir",
-      "write_sample_status",
-      "db_with_retry",
-      "read_ms_spectrum",
-      "decon_param",
-      "decon_threads",
-      "decon_tables",
-      "write_unidec_files",
-      "ms_sample_base",
-      "%||%",
-      "params_list"
-    ),
-    envir = environment()
-  )
-
-  # clusterApplyLB hands out one sample at a time, so a slow sample cannot stall
-  # a whole pre-assigned chunk the way parLapply's static split does.
-  # capture.output suppresses worker stdout; par_results holds the return values
-  # (NULL when the worker-side tryCatch caught an error).
-  message("Running parallel deconvolution ...")
-  par_results <- NULL
-  dispatch_error <- NULL
-  invisible(capture.output(
-    {
-      dispatch_error <- tryCatch(
-        {
-          par_results <- parallel::clusterApplyLB(cl_use, raw_dirs, function(d) {
-            tryCatch(
-              {
-                do.call(
-                  process_single_dir,
-                  c(list(waters_dir = d), params_list)
-                )
-                TRUE
-              },
-              error = function(e) {
-                message("Error processing ", d, ": ", e$message)
-                NULL
-              }
-            )
-          })
-          NULL
-        },
-        error = function(e) e
-      )
-    },
-    type = "output"
-  ))
-
-  if (!is.null(dispatch_error)) {
-    # The pool broke down mid-run.  Every sample already marked "done" is
-    # kept; everything else -- including samples a worker had already given
-    # up on -- is retried sequentially so the run still completes instead of
-    # aborting with a half-filled database.
-    message(
-      "Parallel dispatch failed (",
-      conditionMessage(dispatch_error),
-      "); completing the remaining samples sequentially ..."
+  for (dir in raw_dirs) {
+    tryCatch(
+      do.call(process_single_dir, c(list(waters_dir = dir), params_list)),
+      error = function(e) {
+        message("Error processing ", dir, ": ", conditionMessage(e))
+      }
     )
-    try(parallel::stopCluster(cl), silent = TRUE)
-    done <- decon_samples_with_state(db_path, sample_bases, "done")
-    run_sequential(raw_dirs[!sample_bases %in% done])
-  } else {
-    message("Parallel processing finalized.")
-    failed_idx <- vapply(par_results, is.null, logical(1))
-    if (any(failed_idx)) {
-      warning(
-        "Errors occurred for ",
-        sum(failed_idx),
-        " sample(s): ",
-        paste(basename(raw_dirs[failed_idx]), collapse = ", ")
-      )
-    }
   }
+  message("Deconvolution finished.")
 
   decon_mark_unprocessed(db_path, sample_bases)
   invisible(NULL)
@@ -2473,8 +2171,7 @@ decon_progress_count <- function(db_path, samples = NULL) {
 
 # decon_engine_ready(): Has the run finished starting its engine? ----
 # deconvolute() creates the 'engine_ready' table (decon_mark_engine_ready())
-# once unidecr is loaded, by the worker pool or, for a sequential run,
-# in-process. Until then "Initializing" is pure start-up, which is slow only on
+# once unidecr is loaded. Until then "Initializing" is pure start-up, which is slow only on
 # a cold machine (first run after an install); after it the run is processing
 # samples, and a long wait there is the data's, not the start-up's.
 #
@@ -2677,8 +2374,7 @@ decon_failure_detail <- function(db_path, sample) {
           "root, then rerun this sample."
         ),
         not_processed = paste(
-          "This sample was never picked up by a worker",
-          "(the worker pool broke down before reaching it)."
+          "The run ended before it reached this sample."
         ),
         error = "UniDec raised an error while processing this sample.",
         if (nzchar(reason)) reason else "Deconvolution failed for this sample."
@@ -3177,8 +2873,8 @@ add_side_tables <- function(plot, blocks, theme = "light") {
   built
 }
 
-# generate_decon_rslt(): Finalise the SQLite DB after all workers complete ----
-# Per-sample tables are already written by workers in process_single_dir().
+# generate_decon_rslt(): Finalise the SQLite DB after every sample ----
+# Per-sample tables are already written by process_single_dir().
 # This function appends session/output_log and marks the run as completed.
 #' @export
 generate_decon_rslt <- function(

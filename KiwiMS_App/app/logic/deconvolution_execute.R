@@ -293,9 +293,8 @@ if (commandArgs(trailingOnly = TRUE)[5] != "testing") {
 }
 
 # Force a full WAL checkpoint and explicitly remove WAL/SHM files.
-# stopCluster() returns as soon as the worker sockets close, so a worker R
-# process can still hold a shared lock for a moment afterwards.  Retry for a few
-# seconds instead of leaving -wal/-shm sidecars next to the result database.
+# Another connection (the app polling the progress) can still hold a shared
+# lock for a moment. Retry for a few seconds instead of leaving -wal/-shm sidecars next to the result database.
 wal_deadline <- Sys.time() + 15
 repeat {
   wal_done <- tryCatch(

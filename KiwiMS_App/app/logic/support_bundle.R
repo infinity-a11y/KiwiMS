@@ -339,7 +339,6 @@ write_support_bundle <- function(
       "                                   code, a hard crash); mostly empty",
       "          launcher.log             the launcher's lines for this start",
       "          deconvolution_*.log      output of each deconvolution run",
-      "                                   (*_workers.log: of its workers)",
       "system    versions, operating system, browser, KiwiMS settings",
       "installer kiwims_setup.log: the last installation and how long its",
       "          first-start warm-up took (when the log exists)",

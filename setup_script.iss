@@ -3,6 +3,13 @@
 ; Package folders of the renv library that are not shipped (see [Files])
 #define DevOnlyPackages "x86_64-w64-mingw32\BH,x86_64-w64-mingw32\cpp11,x86_64-w64-mingw32\Rhdf5lib,x86_64-w64-mingw32\testthat"
 
+; The renv library of R-Portable's R version, the only one shipped: an R of another
+; version opening the project (an IDE, say) adds its own folder next to it
+#define RLibrary "R-4.5"
+#if !DirExists(AddBackslash(SourcePath) + "KiwiMS_App\renv\library\windows\" + RLibrary)
+  #error The renv library named by RLibrary was not found: set it to R-Portable's R version
+#endif
+
 ; The app version is read at compile time
 #define VersionFilePath AddBackslash(SourcePath) + "KiwiMS_App\resources\version.txt"
 #define VersionHandle FileOpen(VersionFilePath)
@@ -60,7 +67,8 @@ Source: "KiwiMS_App\renv.lock"; DestDir: "{app}";
 ; Packages needed only to build packages (headers: BH, cpp11, Rhdf5lib) or to
 ; develop KiwiMS (tests, linting, coverage) stay out of the install. renv's
 ; activate script still finds every package the app loads.
-Source: "KiwiMS_App\renv\*"; DestDir: "{app}\renv"; Excludes: "{#DevOnlyPackages}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "KiwiMS_App\renv\*"; DestDir: "{app}\renv"; Excludes: "\library"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "KiwiMS_App\renv\library\windows\{#RLibrary}\*"; DestDir: "{app}\renv\library\windows\{#RLibrary}"; Excludes: "{#DevOnlyPackages}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; R-Portable without what KiwiMS never uses: the manuals, R's own tests, Tcl/Tk
 ; and its tcltk package (no Tk windows; the folder picker is the shell dialog)
 ; and the message translations (the app is English). ~57 MB, ~3,500 files.

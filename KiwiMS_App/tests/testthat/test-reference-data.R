@@ -121,7 +121,7 @@ test_that("thermo_intact matches its manifest", {
 })
 
 # The two samples the edge-case fixture needs, deconvolved once for both tests
-# below (worker start-up makes up most of the time, so few samples is cheap)
+# below (two samples keep it quick)
 key_run <- local({
   run <- NULL
   function() {
