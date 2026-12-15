@@ -106,129 +106,226 @@ write_sample_status <- function(
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
 
-# decon_read_sample(): The summed spectrum of one input ----
-# read_ms_spectrum() (ms_readers.R) with the check that something is left to
-# deconvolute. Signals on failure; the caller records it.
-decon_read_sample <- function(path, time_start, time_end, work_dir) {
-  spectrum <- read_ms_spectrum(gsub("\\\\", "/", path), time_start, time_end, work_dir)
-  if (nrow(spectrum) < 3) {
-    stop("The input holds no usable spectrum.", call. = FALSE)
-  }
-  spectrum
-}
-
-# decon_store_sample(): Write one deconvoluted sample into the run's DB ----
-# `out` is decon_tables() of the sample's result. Replaces any earlier rows of
-# the sample and marks it "done", in one transaction. With "keep raw output"
-# the UniDec-style files of earlier releases are written into the result
-# folder too: <sample>_rawdata.txt and the <sample>_rawdata_unidecfiles
-# folder, whose name deconvolution_main.R's result picker matches back to the
-# sample. Signals on failure; the caller records it.
-decon_store_sample <- function(
-  db_path,
-  sample_basename,
-  out,
-  spectrum,
-  param,
-  keep_raw_output,
-  result_dir
-) {
-  if (isTRUE(keep_raw_output)) {
-    write_unidec_files(
-      gsub("\\\\", "/", result_dir),
-      paste0(sample_basename, "_rawdata"),
-      spectrum,
-      out,
-      param
-    )
-  }
-
-  con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
-  on.exit(DBI::dbDisconnect(con), add = TRUE)
-  DBI::dbExecute(con, "PRAGMA busy_timeout=300000")
-
-  write_tbl <- function(tbl, df) {
-    if (is.null(df) || nrow(df) == 0) {
-      return(invisible(NULL))
-    }
-    df <- as.data.frame(df)
-    df$sample <- sample_basename
-    DBI::dbWriteTable(con, tbl, df, append = TRUE)
-  }
-
-  db_with_retry(con, {
-    for (tbl_name in c("peaks", "mass_data", "error", "config")) {
-      if (DBI::dbExistsTable(con, tbl_name)) {
-        DBI::dbExecute(
-          con,
-          sprintf("DELETE FROM %s WHERE sample = ?", tbl_name),
-          params = list(sample_basename)
-        )
-      }
-    }
-
-    write_tbl("peaks", out$peaks)
-    write_tbl("mass_data", out$mass)
-    write_tbl("error", out$error)
-    if (!is.null(out$config) && nrow(out$config) > 0) {
-      DBI::dbWriteTable(
-        con,
-        "config",
-        data.frame(
-          sample = sample_basename,
-          key = out$config$key,
-          value = out$config$value,
-          stringsAsFactors = FALSE
-        ),
-        append = TRUE
-      )
-    }
-
-    DBI::dbExecute(
-      con,
-      "INSERT OR REPLACE INTO status(sample,state,reason,error_msg,timestamp)
-       VALUES (?,?,?,?,?)",
-      params = list(
-        sample_basename,
-        "done",
-        NA_character_,
-        NA_character_,
-        format(Sys.time(), "%Y-%m-%d %H:%M:%S")
-      )
-    )
-  })
-  invisible(TRUE)
-}
-
-# decon_cores(): Cores unidecr::deconvolute() may use for a run ----
-# Every core of the machine but two, which stay free for the app's UI and the
-# system; unidecr splits them between worker processes and threads by the
-# number of spectra.
+# process_single_dir(): Deconvolute one sample ----
+# Reads one input (ms_readers.R), deconvolutes it with unidecr in this process
+# and writes its rows plus a status record into the shared DB. Never signals:
+# every outcome is recorded as "done" or "failed".
+#
+# max_attempts: one by default. Python UniDec ran an external .exe that now and
+# then crashed when many copies ran at once, which a second attempt fixed;
+# unidecr runs in-process, and a failure (an unreadable file, an empty elution
+# window) fails the same way again.
 #' @export
-decon_cores <- function() {
+process_single_dir <- function(
+  waters_dir,
+  result_dir,
+  startz,
+  endz,
+  minmz,
+  maxmz,
+  masslb,
+  massub,
+  massbins,
+  peakthresh,
+  peakwindow,
+  peaknorm,
+  time_start,
+  time_end,
+  db_path,
+  keep_raw_output = FALSE,
+  max_attempts = 1L
+) {
+  input_path <- gsub("\\\\", "/", waters_dir)
+  result_dir <- gsub("\\\\", "/", result_dir)
+
+  # Derive sample base name up front so it is available in every error path
+  sample_basename <- ms_sample_base(input_path)
+
+  # Scratch space for this sample: msconvert's mzML of a Waters folder;
+  # removed when the sample ends.
+  work_dir <- file.path(tempdir(), paste0("s", Sys.getpid()))
+  dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
+  on.exit(unlink(work_dir, recursive = TRUE), add = TRUE)
+
+  # With "keep raw output" the UniDec-style files of earlier releases are
+  # written into the result folder: <sample>_rawdata.txt and the
+  # <sample>_rawdata_unidecfiles folder, whose name deconvolution_main.R's
+  # result picker matches back to the sample.
+  raw_name <- paste0(sample_basename, "_rawdata")
+  result <- file.path(result_dir, paste0(raw_name, "_unidecfiles"))
+
+  # attempt(): One full deconvolution plus DB write for this sample ----
+  # Returns list(ok, reason, detail); it writes the "done" status itself but
+  # leaves failure reporting to the caller so a retry is not recorded as a
+  # failure.
+  # Seconds the last attempt spent reading the file and deconvolving, and
+  # writing the database, for the timing line in the log
+  timing <- new.env(parent = emptyenv())
+  attempt <- function() {
+    timing$engine <- NA_real_
+    timing$db <- NA_real_
+    tryCatch(
+      {
+        t_engine <- proc.time()[["elapsed"]]
+        spectrum <- read_ms_spectrum(input_path, time_start, time_end, work_dir)
+        if (nrow(spectrum) < 3) {
+          stop("The input holds no usable spectrum.", call. = FALSE)
+        }
+        param <- decon_param(
+          startz, endz, minmz, maxmz, masslb, massub, massbins,
+          peakthresh, peakwindow, peaknorm
+        )
+        t_core <- proc.time()[["elapsed"]]
+        res <- unidecr::deconvolute(
+          spectrum,
+          param,
+          keepGrids = FALSE,
+          cores = decon_threads()
+        )
+        core_s <- proc.time()[["elapsed"]] - t_core
+        timing$engine <- proc.time()[["elapsed"]] - t_engine
+
+        out <- decon_tables(res, param, core_s)
+        peaks_df <- out$peaks
+        mass_df <- out$mass
+        error_df <- out$error
+        conf_df <- out$config
+
+        if (isTRUE(keep_raw_output)) {
+          write_unidec_files(result_dir, raw_name, spectrum, out, param)
+        }
+
+        t_db <- proc.time()[["elapsed"]]
+        con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
+        on.exit(DBI::dbDisconnect(con), add = TRUE)
+        DBI::dbExecute(con, "PRAGMA busy_timeout=300000")
+
+        write_tbl <- function(tbl, df) {
+          if (is.null(df) || nrow(df) == 0) {
+            return(invisible(NULL))
+          }
+          df <- as.data.frame(df)
+          df$sample <- sample_basename
+          DBI::dbWriteTable(con, tbl, df, append = TRUE)
+        }
+
+        db_with_retry(con, {
+          for (tbl_name in c("peaks", "mass_data", "error", "config")) {
+            if (DBI::dbExistsTable(con, tbl_name)) {
+              DBI::dbExecute(
+                con,
+                sprintf("DELETE FROM %s WHERE sample = ?", tbl_name),
+                params = list(sample_basename)
+              )
+            }
+          }
+
+          write_tbl("peaks", peaks_df)
+          write_tbl("mass_data", mass_df)
+
+          if (!is.null(error_df) && nrow(error_df) > 0) {
+            err_df <- as.data.frame(error_df)
+            err_df$sample <- sample_basename
+            DBI::dbWriteTable(con, "error", err_df, append = TRUE)
+          }
+
+          if (!is.null(conf_df) && nrow(conf_df) > 0) {
+            config_long <- data.frame(
+              sample = sample_basename,
+              key = conf_df$key,
+              value = conf_df$value,
+              stringsAsFactors = FALSE
+            )
+            DBI::dbWriteTable(con, "config", config_long, append = TRUE)
+          }
+
+          DBI::dbExecute(
+            con,
+            "INSERT OR REPLACE INTO status(sample,state,reason,error_msg,timestamp)
+             VALUES (?,?,?,?,?)",
+            params = list(
+              sample_basename,
+              "done",
+              NA_character_,
+              NA_character_,
+              format(Sys.time(), "%Y-%m-%d %H:%M:%S")
+            )
+          )
+        })
+        timing$db <- proc.time()[["elapsed"]] - t_db
+
+        list(ok = TRUE, reason = NA_character_, detail = NA_character_)
+      },
+      error = function(e) {
+        err_detail <- conditionMessage(e)
+
+        message("Error in single deconvolution processing: ", err_detail)
+        cat(
+          "Error in process_single_dir for",
+          waters_dir,
+          ":\n",
+          err_detail,
+          "\n"
+        )
+
+        list(ok = FALSE, reason = "error", detail = err_detail)
+      }
+    )
+  }
+
+  outcome <- list(ok = FALSE, reason = "error", detail = NA_character_)
+  for (i in seq_len(max(1L, as.integer(max_attempts)))) {
+    if (i > 1L) {
+      message(
+        "Retrying ",
+        sample_basename,
+        " (attempt ",
+        i,
+        " of ",
+        max_attempts,
+        ") after: ",
+        outcome$reason
+      )
+      # Drop only this sample's leftovers: the result folder is shared by
+      # every sample, so a blanket wipe would destroy other samples' output.
+      unlink(result, recursive = TRUE)
+      unlink(file.path(result_dir, paste0(raw_name, ".txt")))
+    }
+    t_attempt <- proc.time()[["elapsed"]]
+    outcome <- attempt()
+    # Where a slow machine loses its time: reading the input and deconvolving
+    # (CPU, power throttling) or in the database (destination folder)
+    message(sprintf(
+      "Sample %s %s after %.1f s (read + deconvolution %s s, database %s s, attempt %d)",
+      sample_basename,
+      if (isTRUE(outcome$ok)) "done" else "failed",
+      proc.time()[["elapsed"]] - t_attempt,
+      if (is.na(timing$engine)) "-" else sprintf("%.1f", timing$engine),
+      if (is.na(timing$db)) "-" else sprintf("%.1f", timing$db),
+      i
+    ))
+    if (isTRUE(outcome$ok)) {
+      return(invisible(TRUE))
+    }
+  }
+
+  write_sample_status(
+    db_path,
+    sample_basename,
+    "failed",
+    outcome$reason,
+    outcome$detail
+  )
+  invisible(FALSE)
+}
+
+# decon_threads(): OpenMP threads unidecr deconvolutes each sample with ----
+# Every core of the machine but two, which stay free for the app's UI and the
+# system.
+#' @export
+decon_threads <- function() {
   n <- suppressWarnings(as.integer(parallel::detectCores()))
   if (is.na(n)) 1L else max(1L, n - 2L)
-}
-
-# decon_worker_env(): What unidecr's worker processes start with ----
-# On Windows unidecr runs its workers as BiocParallel::SnowParam(): new R
-# processes started from this one, which inherit its environment variables.
-# They get a profile of their own, as both the site and the user profile:
-# R-Portable's site profile resets the library to R's own (dropping R_LIBS),
-# and the project's .Rprofile runs renv's activation, which costs seconds in
-# each worker. Theirs sets this process's library (the renv library) and
-# nothing else. Affects only processes started from here on.
-decon_worker_env <- function() {
-  profile <- file.path(tempdir(), "kiwims_worker_profile.R")
-  writeLines(
-    c(
-      "# KiwiMS: profile of the deconvolution workers (decon_worker_env())",
-      sprintf(".libPaths(c(%s))", paste(deparse(.libPaths()), collapse = ""))
-    ),
-    profile
-  )
-  Sys.setenv(R_PROFILE = profile, R_PROFILE_USER = profile)
-  invisible(profile)
 }
 
 # decon_param(): the start form's settings as a unidecr::UniDecParam ----
@@ -524,18 +621,10 @@ decon_sample_cap_message <- function(planned, max_samples = run_limits$max_sampl
 }
 
 # deconvolute(): Deconvolution ----
-# Reads every sample, deconvolutes them all in one call of
-# unidecr::deconvolute() and writes each result into the shared SQLite DB.
-#
-# unidecr decides how to spread the work over decon_cores() cores: with at
-# least as many samples as cores it starts one worker process per core
-# (BiocParallel::SnowParam), with fewer it uses fewer workers with more
-# threads, and with one sample only threads. Results reach the DB when that
-# call returns, so progress jumps from the read samples to all of them.
-#
-# A sample that cannot be read is recorded as failed and left out. One that
-# fails inside unidecr fails the whole call; then every sample is deconvoluted
-# again on its own (threads only, no workers), so each gets its own outcome.
+# Runs every sample through unidecr, one after another, writing results into
+# the shared SQLite DB. This process starts no other process: unidecr gets one
+# spectrum per call, so it runs its OpenMP threads (decon_threads()) here
+# instead of starting BiocParallel workers.
 #' @export
 deconvolute <- function(
   raw_dirs,
@@ -557,148 +646,52 @@ deconvolute <- function(
 ) {
   sample_bases <- ms_sample_base(raw_dirs)
   run_paths <- decon_run_paths(raw_dirs, result_dir, db_path)
-  cores <- decon_cores()
-  elapsed <- function() proc.time()[["elapsed"]]
+
+  params_list <- list(
+    result_dir = result_dir,
+    db_path = db_path,
+    keep_raw_output = keep_raw_output,
+    startz = startz,
+    endz = endz,
+    minmz = minmz,
+    maxmz = maxmz,
+    masslb = masslb,
+    massub = massub,
+    massbins = massbins,
+    peakthresh = peakthresh,
+    peakwindow = peakwindow,
+    peaknorm = peaknorm,
+    time_start = time_start,
+    time_end = time_end
+  )
 
   message(sprintf(
-    "Deconvolution of %d sample(s) on %d core(s) (%s physical / %s logical) ...",
+    "Deconvolution of %d sample(s) with %d thread(s) (%s physical / %s logical cores) ...",
     length(raw_dirs),
-    cores,
+    decon_threads(),
     parallel::detectCores(logical = FALSE),
     parallel::detectCores()
   ))
   message("Environment: ", decon_folder_kinds(run_paths))
   # Load the engine ahead of the first sample, so the log marks where start-up
-  # ends (see decon_engine_ready()). A failure here is left for the samples to
-  # report.
-  t0 <- elapsed()
+  # ends (see decon_engine_ready()). A failure here is left for the first
+  # sample to report.
+  t0 <- proc.time()[["elapsed"]]
   try(suppressPackageStartupMessages(loadNamespace("unidecr")), silent = TRUE)
   message(sprintf(
     "%s: unidecr loaded after %.1f s.",
     DECON_ENGINE_READY,
-    elapsed() - t0
+    proc.time()[["elapsed"]] - t0
   ))
   decon_mark_engine_ready(db_path)
 
-  fail <- function(i, stage, e) {
-    message(sprintf(
-      "Sample %s failed while %s: %s",
-      sample_bases[i], stage, conditionMessage(e)
-    ))
-    write_sample_status(db_path, sample_bases[i], "failed", "error", conditionMessage(e))
-  }
-
-  param <- tryCatch(
-    decon_param(
-      startz, endz, minmz, maxmz, masslb, massub, massbins,
-      peakthresh, peakwindow, peaknorm
-    ),
-    error = function(e) e
-  )
-  if (inherits(param, "error")) {
-    for (i in seq_along(raw_dirs)) fail(i, "setting up", param)
-    return(invisible(NULL))
-  }
-
-  # 1. Read: one summed spectrum per sample, in this process
-  work_dir <- file.path(tempdir(), "read")
-  dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
-  spectra <- vector("list", length(raw_dirs))
-  decon_set_phase(db_path, "reading", 0L, length(raw_dirs))
-  t_read <- elapsed()
-  for (i in seq_along(raw_dirs)) {
-    t_i <- elapsed()
-    spectra[i] <- list(tryCatch(
-      decon_read_sample(raw_dirs[i], time_start, time_end, work_dir),
-      error = function(e) {
-        fail(i, "reading", e)
-        NULL
-      }
-    ))
-    if (!is.null(spectra[[i]])) {
-      message(sprintf(
-        "Sample %s read in %.1f s (%d points)",
-        sample_bases[i], elapsed() - t_i, nrow(spectra[[i]])
-      ))
-    }
-    decon_set_phase(db_path, "reading", i, length(raw_dirs))
-  }
-  unlink(work_dir, recursive = TRUE)
-  ok <- which(!vapply(spectra, is.null, logical(1)))
-  message(sprintf(
-    "Read %d of %d sample(s) in %.1f s.",
-    length(ok), length(raw_dirs), elapsed() - t_read
-  ))
-
-  store <- function(i, res, core_s) {
+  for (dir in raw_dirs) {
     tryCatch(
-      {
-        t_db <- elapsed()
-        decon_store_sample(
-          db_path, sample_bases[i], decon_tables(res, param, core_s),
-          spectra[[i]], param, keep_raw_output, result_dir
-        )
-        message(sprintf(
-          "Sample %s done (database %.1f s)",
-          sample_bases[i], elapsed() - t_db
-        ))
-      },
-      error = function(e) fail(i, "saving", e)
-    )
-  }
-
-  # 2. Deconvolute: every read sample in one call; unidecr splits the cores
-  if (length(ok)) {
-    sd <- S4Vectors::DataFrame(
-      msLevel = rep(1L, length(ok)),
-      dataOrigin = sample_bases[ok]
-    )
-    sd$mz <- lapply(spectra[ok], function(s) unname(s[, 1]))
-    sd$intensity <- lapply(spectra[ok], function(s) unname(s[, 2]))
-    decon_worker_env()
-    decon_set_phase(db_path, "deconvoluting", 0L, length(ok))
-    t_core <- elapsed()
-    res <- tryCatch(
-      unidecr::deconvolute(
-        Spectra::Spectra(sd),
-        param,
-        keepGrids = FALSE,
-        cores = cores
-      ),
-      error = function(e) e
-    )
-    core_s <- elapsed() - t_core
-
-    if (!inherits(res, "error")) {
-      workers <- res@provenance$workers %||% NA
-      threads <- res@provenance$threads %||% NA
-      message(sprintf(
-        "unidecr deconvoluted %d sample(s) in %.1f s (%s worker(s) x %s thread(s)).",
-        length(ok), core_s, workers, threads
-      ))
-      # Seconds per sample for the "time" of _error.txt: the call's time
-      # shared out over the samples each worker handled
-      per_sample <- core_s * max(1, as.numeric(workers), na.rm = TRUE) / length(ok)
-      decon_set_phase(db_path, "saving", 0L, length(ok))
-      for (k in seq_along(ok)) store(ok[k], res[k], per_sample)
-    } else {
-      message(
-        "unidecr stopped (", conditionMessage(res), "); ",
-        "deconvoluting the samples one by one ..."
-      )
-      for (i in ok) {
-        t_i <- elapsed()
-        one <- tryCatch(
-          unidecr::deconvolute(spectra[[i]], param, keepGrids = FALSE, cores = cores),
-          error = function(e) e
-        )
-        if (inherits(one, "error")) {
-          fail(i, "deconvoluting", one)
-        } else {
-          store(i, one, elapsed() - t_i)
-        }
+      do.call(process_single_dir, c(list(waters_dir = dir), params_list)),
+      error = function(e) {
+        message("Error processing ", dir, ": ", conditionMessage(e))
       }
-    }
+    )
   }
   message("Deconvolution finished.")
 
@@ -2218,39 +2211,6 @@ decon_mark_engine_ready <- function(db_path) {
   invisible(NULL)
 }
 
-# decon_set_phase(): Record what the run is doing, for the UI ----
-# One row in the table 'run_phase': the step ("reading", "deconvoluting",
-# "saving"), how many of `total` samples it has done and when the row was
-# written (seconds since 1970). The UI shows it while no sample is finished
-# yet: the samples are read one by one, then deconvoluted in one call of
-# unidecr that reports nothing until it returns. Dropped with the other
-# sentinels. Never fails the run.
-decon_set_phase <- function(db_path, phase, done = NA_integer_, total = NA_integer_) {
-  tryCatch(
-    {
-      con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
-      on.exit(DBI::dbDisconnect(con), add = TRUE)
-      DBI::dbExecute(con, "PRAGMA busy_timeout=5000")
-      db_with_retry(con, {
-        DBI::dbExecute(
-          con,
-          "CREATE TABLE IF NOT EXISTS run_phase (phase TEXT, done INTEGER, total INTEGER, since REAL)"
-        )
-        DBI::dbExecute(con, "DELETE FROM run_phase")
-        DBI::dbExecute(
-          con,
-          "INSERT INTO run_phase VALUES (?, ?, ?, ?)",
-          params = list(phase, as.integer(done), as.integer(total), as.numeric(Sys.time()))
-        )
-      })
-    },
-    error = function(e) {
-      message("Could not record the run's phase: ", conditionMessage(e))
-    }
-  )
-  invisible(NULL)
-}
-
 # decon_is_complete(): TRUE when the 'completed' sentinel table exists ----
 #' @export
 decon_is_complete <- function(db_path) {
@@ -2281,8 +2241,7 @@ decon_is_complete <- function(db_path) {
 # closing WAL cleanup switches the database out of WAL mode, which needs it to
 # be the only connection, and an idle reader in the UI would make it fail.
 #
-# Returns list(failed, done, engine_ready, complete, phase); phase is the
-# row decon_set_phase() wrote, as a list, or NULL. On any error the same
+# Returns list(failed, done, engine_ready, complete); on any error the same
 # "nothing yet" values the single helpers return.
 #' @export
 decon_poll_status <- function(db_path, samples = NULL) {
@@ -2290,8 +2249,7 @@ decon_poll_status <- function(db_path, samples = NULL) {
     failed = character(0),
     done = 0L,
     engine_ready = FALSE,
-    complete = FALSE,
-    phase = NULL
+    complete = FALSE
   )
   tryCatch(
     {
@@ -2307,10 +2265,6 @@ decon_poll_status <- function(db_path, samples = NULL) {
       out <- none
       out$engine_ready <- "engine_ready" %in% tables
       out$complete <- "completed" %in% tables
-      if ("run_phase" %in% tables) {
-        ph <- DBI::dbGetQuery(con, "SELECT phase, done, total, since FROM run_phase LIMIT 1")
-        if (nrow(ph) == 1) out$phase <- as.list(ph)
-      }
       if ("status" %in% tables) {
         out$failed <- DBI::dbGetQuery(
           con,
@@ -2912,7 +2866,7 @@ add_side_tables <- function(plot, blocks, theme = "light") {
 }
 
 # generate_decon_rslt(): Finalise the SQLite DB after every sample ----
-# Per-sample tables are already written by decon_store_sample().
+# Per-sample tables are already written by process_single_dir().
 # This function appends session/output_log and marks the run as completed.
 #' @export
 generate_decon_rslt <- function(
@@ -2963,7 +2917,6 @@ generate_decon_rslt <- function(
 
   # The start-up sentinel (decon_engine_ready()) has served its purpose
   DBI::dbExecute(con, "DROP TABLE IF EXISTS engine_ready")
-  DBI::dbExecute(con, "DROP TABLE IF EXISTS run_phase")
 
   # Completion marker — Shiny observer polls for this table
   DBI::dbWriteTable(

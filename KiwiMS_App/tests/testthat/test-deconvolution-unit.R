@@ -12,7 +12,7 @@ box::use(
     decon_poll_status,
     decon_progress_count,
     decon_samples_with_state,
-    decon_cores,
+    decon_threads,
     deconvolute,
     add_side_tables,
     bin_spectrum,
@@ -67,12 +67,12 @@ status_row <- function(
   )
 }
 
-test_that("unidecr may use every core of the machine but two", {
-  expect_equal(decon_cores(), max(1L, as.integer(parallel::detectCores()) - 2L))
+test_that("unidecr gets every core of the machine but two", {
+  expect_equal(decon_threads(), max(1L, as.integer(parallel::detectCores()) - 2L))
 
   # The variable of an earlier build changes nothing
-  withr::local_envvar(KIWIMS_DECON_CORES = "3")
-  expect_equal(decon_cores(), max(1L, as.integer(parallel::detectCores()) - 2L))
+  withr::local_envvar(KIWIMS_DECON_THREADS = "3")
+  expect_equal(decon_threads(), max(1L, as.integer(parallel::detectCores()) - 2L))
 })
 
 test_that("unprocessed samples are marked failed without touching known rows", {

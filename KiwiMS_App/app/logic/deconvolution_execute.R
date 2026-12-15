@@ -204,10 +204,9 @@ tryCatch(
     if (DBI::dbExistsTable(con_init, "completed")) {
       DBI::dbExecute(con_init, "DROP TABLE completed")
     }
-    # Likewise the sentinels an aborted run may have left, so the slow-start
-    # note is not suppressed and no stale phase is shown before this run's start.
+    # Likewise the start-up sentinel an aborted run may have left, so the
+    # slow-start note is not suppressed before this run's engine is up.
     DBI::dbExecute(con_init, "DROP TABLE IF EXISTS engine_ready")
-    DBI::dbExecute(con_init, "DROP TABLE IF EXISTS run_phase")
 
     DBI::dbExecute(con_init, "COMMIT")
     DBI::dbDisconnect(con_init)
