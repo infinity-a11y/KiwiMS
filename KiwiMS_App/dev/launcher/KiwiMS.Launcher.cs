@@ -168,19 +168,26 @@ namespace KiwiMS
             }
             finally
             {
-                // Both belong to the lock holder only. A headless run never
-                // writes the URL file, so it must not delete the interactive
-                // instance's copy.
-                if (instanceMutex != null)
-                {
-                    // The URL is only meaningful while this process is alive;
-                    // left behind it would send the next launch to a dead port.
-                    TryDelete(urlFile);
-                    TryDelete(sessionFile);
-                    try { instanceMutex.ReleaseMutex(); } catch { }
-                    instanceMutex.Dispose();
-                }
+                ReleaseInstance();
             }
+        }
+
+        // Gives up the single-instance lock and the files that go with it.
+        // Both belong to the lock holder only: a headless run never writes the
+        // URL file, so it must not delete the interactive instance's copy.
+        // Called on exit, and before a failed start waits for Enter - a
+        // window left open on an error must not make the next launch report
+        // KiwiMS as already running.
+        static void ReleaseInstance()
+        {
+            if (instanceMutex == null) return;
+            // The URL is only meaningful while this process is alive; left
+            // behind it would send the next launch to a dead port.
+            TryDelete(urlFile);
+            TryDelete(sessionFile);
+            try { instanceMutex.ReleaseMutex(); } catch { }
+            instanceMutex.Dispose();
+            instanceMutex = null;
         }
 
         static int Run()
@@ -639,8 +646,11 @@ namespace KiwiMS
             try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
+        // Only after a failed start, which no longer holds the lock while the
+        // message is read
         static void Pause()
         {
+            ReleaseInstance();
             Console.Write("Press Enter to continue...: ");
             Console.ReadLine();
         }
