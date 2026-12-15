@@ -59,17 +59,9 @@ function Write-LaunchLog([string] $Message) {
     }
 }
 
-# Packs this start's logs into one ZIP for the user to send with a report, for
-# a start that never reached the app, where the app's own support package
-# (Help in the navigation bar) cannot be made. Holds this start's session
-# folder (launcher.log, console logs, the session log if R got that far), the
-# shared launch log and the installer's log, whose warm-up timings show how
-# slowly this machine loads R and Python. Returns the ZIP's path, or $null.
-#
-# R may still be running and writing its console logs (a start that timed
-# out), and Compress-Archive refuses a file another process has open for
-# writing. So each file is first copied with read-write sharing, as
-# Get-Content reads console.log in the wait loop, into a staging folder.
+# Zips this start's logs for a report when the app's own support package is
+# unavailable. Files are copied with read-write sharing first, since R may
+# still hold its console logs open. Returns the ZIP path, or $null.
 function New-SupportPackage {
     $staging = Join-Path $env:TEMP ("kiwims_support_" + [guid]::NewGuid().ToString("N"))
     try {
@@ -392,8 +384,6 @@ try {
             Write-Host ""
             Write-Host "KiwiMS did not start within $([math]::Round($maxWait / 60)) minutes, so no browser was opened." -ForegroundColor Yellow
             Write-Host "On some computers, security software slows the start down this much." -ForegroundColor Yellow
-            # The app cannot make its own support package without a page, so
-            # pack this start's logs here, as a failed start does below
             Show-SupportPackage (New-SupportPackage)
         }
     }
@@ -413,8 +403,7 @@ catch {
     Write-Host "Error: $($_.Exception.Message)"
     Write-Host "Detailed logs: $logFile"
 
-    # The app's support package needs the app; without it the launcher packs
-    # the logs itself, so a failed start can be reported in one file
+    # The app's support package needs the app, so pack the logs here
     Show-SupportPackage (New-SupportPackage)
     if (-not $Headless) { pause }
     exit 1
