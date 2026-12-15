@@ -201,21 +201,13 @@ decon_store_sample <- function(
 }
 
 # decon_cores(): Cores unidecr::deconvolute() may use for a run ----
-# Every physical core but one, which stays free for the app's UI and the
-# system; ?unidecr::deconvolute advises at most the physical cores.
-# unidecr splits them between worker processes and threads by the number of
-# spectra. KIWIMS_DECON_CORES overrides.
+# Every core of the machine but two, which stay free for the app's UI and the
+# system; unidecr splits them between worker processes and threads by the
+# number of spectra.
 #' @export
 decon_cores <- function() {
-  n <- suppressWarnings(as.integer(Sys.getenv("KIWIMS_DECON_CORES")))
-  if (!is.na(n) && n >= 1L) {
-    return(n)
-  }
-  physical <- suppressWarnings(as.integer(parallel::detectCores(logical = FALSE)))
-  if (is.na(physical) || physical < 1L) {
-    physical <- suppressWarnings(as.integer(parallel::detectCores()))
-  }
-  if (is.na(physical) || physical < 1L) 1L else max(1L, physical - 1L)
+  n <- suppressWarnings(as.integer(parallel::detectCores()))
+  if (is.na(n)) 1L else max(1L, n - 2L)
 }
 
 # decon_worker_env(): What unidecr's worker processes start with ----

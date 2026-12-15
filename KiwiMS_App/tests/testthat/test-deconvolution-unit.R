@@ -67,19 +67,12 @@ status_row <- function(
   )
 }
 
-test_that("unidecr may use every physical core but one, or the override", {
-  withr::local_envvar(KIWIMS_DECON_CORES = NA)
-  physical <- parallel::detectCores(logical = FALSE)
-  expect_equal(decon_cores(), max(1L, as.integer(physical) - 1L))
+test_that("unidecr may use every core of the machine but two", {
+  expect_equal(decon_cores(), max(1L, as.integer(parallel::detectCores()) - 2L))
 
+  # The variable of an earlier build changes nothing
   withr::local_envvar(KIWIMS_DECON_CORES = "3")
-  expect_equal(decon_cores(), 3L)
-
-  # Junk in the override must not take the run down.
-  withr::local_envvar(KIWIMS_DECON_CORES = "not-a-number")
-  expect_equal(decon_cores(), max(1L, as.integer(physical) - 1L))
-  withr::local_envvar(KIWIMS_DECON_CORES = "0")
-  expect_gte(decon_cores(), 1L)
+  expect_equal(decon_cores(), max(1L, as.integer(parallel::detectCores()) - 2L))
 })
 
 test_that("unprocessed samples are marked failed without touching known rows", {
