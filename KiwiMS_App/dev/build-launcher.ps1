@@ -123,6 +123,27 @@ if ((Get-Item $outputFile).LastWriteTimeUtc -le $before) {
     Fail "KiwiMS.exe was not rewritten. See messages above."
 }
 
+# --- Folder dialog -------------------------------------------------------------
+# KiwiMS.FolderDialog.exe, the folder picker app\logic\folder_picker.R starts:
+# compiled here once instead of by PowerShell's Add-Type on every click. A
+# windows application (/target:winexe), so no console window flashes up.
+$dialogSource = Join-Path $appRoot 'dev\launcher\KiwiMS.FolderDialog.cs'
+$dialogOutput = Join-Path $appRoot 'KiwiMS.FolderDialog.exe'
+if (-not (Test-Path $dialogSource)) { Fail "Folder dialog source not found: $dialogSource" }
+$dialogBefore = if (Test-Path $dialogOutput) { (Get-Item $dialogOutput).LastWriteTimeUtc } else { [datetime]::MinValue }
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
+    "/win32icon:$(Join-Path $appRoot 'resources\favicon.ico')" `
+    "/out:$dialogOutput" `
+    $dialogSource
+if ($LASTEXITCODE -ne 0) { Fail "Compiling the folder dialog failed: csc.exe exited with code $LASTEXITCODE." }
+if (-not (Test-Path $dialogOutput) -or (Get-Item $dialogOutput).LastWriteTimeUtc -le $dialogBefore) {
+    Fail "KiwiMS.FolderDialog.exe was not rewritten. See messages above."
+}
+# A windows application: PowerShell does not wait for it unless told to
+$selfTest = Start-Process -FilePath $dialogOutput -ArgumentList "--selftest" -Wait -PassThru
+if ($selfTest.ExitCode -ne 0) { Fail "KiwiMS.FolderDialog.exe failed its self-test (exit code $($selfTest.ExitCode))." }
+Write-Host "[OK] KiwiMS.FolderDialog.exe has been created." -ForegroundColor Green
+
 Write-Host ""
 Write-Host "[OK] KiwiMS.exe has been created (version $fileVersion)." -ForegroundColor Green
 Write-Host "     It is a normal console application (black window will appear)." -ForegroundColor Green

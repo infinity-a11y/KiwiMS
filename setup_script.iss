@@ -49,6 +49,7 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Files]
 Source: "KiwiMS_App\KiwiMS.exe"; DestDir: "{app}";
+Source: "KiwiMS_App\KiwiMS.FolderDialog.exe"; DestDir: "{app}";
 Source: "KiwiMS_App\env_kiwims\*"; DestDir: "{app}\env_kiwims"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "KiwiMS_App\.Renviron"; DestDir: "{app}";
 Source: "KiwiMS_App\.Rprofile"; DestDir: "{app}";

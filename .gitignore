@@ -24,6 +24,7 @@ KiwiMS_App/env_build/
 
 # Ignore the compiled launcher (built by dev/build-launcher.ps1)
 KiwiMS_App/KiwiMS.exe
+KiwiMS_App/KiwiMS.FolderDialog.exe
 
 # Ignore the installer output
 KiwiMS-Windows-x86_64.exe

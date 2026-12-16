@@ -35,9 +35,22 @@ script_path <- function() {
   file.path("app", "logic", "select_folder.ps1")
 }
 
+# KiwiMS.FolderDialog.exe next to KiwiMS.exe in the application root, or ""
+# when it is not there (dev mode before dev/build-launcher.ps1 has run). It
+# shows the same dialog as select_folder.ps1, compiled once at build time
+# (dev/launcher/KiwiMS.FolderDialog.cs) instead of by PowerShell on every
+# click: it opens in a fraction of a second rather than one to three, and
+# without PowerShell compiling C# at run time, which security software
+# inspects and AppLocker/WDAC can refuse. The script stays as the fallback.
+dialog_exe_path <- function() {
+  exe <- file.path(dirname(dirname(dirname(script_path()))), "KiwiMS.FolderDialog.exe")
+  if (file.exists(exe)) normalizePath(exe, winslash = "\\") else ""
+}
+
 #' @export
 folder_dialog_available <- function() {
-  Sys.info()[["sysname"]] == "Windows" && file.exists(script_path())
+  Sys.info()[["sysname"]] == "Windows" &&
+    (nzchar(dialog_exe_path()) || file.exists(script_path()))
 }
 
 # "OK\n<path>" or "CANCEL", UTF-8 without BOM. Paths here routinely carry
@@ -67,6 +80,36 @@ read_result <- function(out) {
 
 #' @export
 start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
+  out <- tempfile(pattern = "kiwims_folder_", fileext = ".txt")
+  # A saved path can point at a share that has since gone away; the dialog
+  # treats the start folder as advisory, so passing a stale one is harmless.
+  has_initial <- !is.null(initial_dir) &&
+    length(initial_dir) == 1L &&
+    !is.na(initial_dir) &&
+    nzchar(initial_dir)
+
+  exe <- dialog_exe_path()
+  if (nzchar(exe)) {
+    args <- c("--out", out, "--title", title)
+    if (has_initial) {
+      args <- c(args, "--initial", initial_dir)
+    }
+    proc <- tryCatch(
+      process$new(exe, args),
+      error = function(e) {
+        message(
+          "[WARN] Could not start KiwiMS.FolderDialog.exe (",
+          conditionMessage(e), "); trying the PowerShell dialog."
+        )
+        NULL
+      }
+    )
+    if (!is.null(proc)) {
+      message("[INFO] Folder dialog opened (pid ", proc$get_pid(), ").")
+      return(list(proc = proc, out = out))
+    }
+  }
+
   script <- script_path()
   if (!file.exists(script)) {
     message(
@@ -76,7 +119,6 @@ start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
     return(NULL)
   }
 
-  out <- tempfile(pattern = "kiwims_folder_", fileext = ".txt")
   args <- c(
     "-NoProfile",
     # The shell dialog is apartment threaded; powershell.exe already defaults to
@@ -94,14 +136,7 @@ start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
     title
   )
 
-  # A saved path can point at a share that has since gone away; the dialog
-  # treats the start folder as advisory, so passing a stale one is harmless.
-  if (
-    !is.null(initial_dir) &&
-      length(initial_dir) == 1L &&
-      !is.na(initial_dir) &&
-      nzchar(initial_dir)
-  ) {
+  if (has_initial) {
     args <- c(args, "-InitialDir", initial_dir)
   }
 
