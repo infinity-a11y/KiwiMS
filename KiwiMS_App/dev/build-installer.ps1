@@ -12,13 +12,33 @@
         - Inno Setup 6 (ISCC.exe)
 
     Usage:
-        .\dev\build-installer.ps1
+        .\dev\build-installer.ps1          unsigned development build
+        .\dev\build-installer.ps1 -Sign    signed release build
+
+    Signing (-Sign) uses Azure Artifact Signing. ISCC signs KiwiMS.exe,
+    KiwiMS.FolderDialog.exe, the uninstaller and the installer; the bundled R and
+    Python files are third-party code and stay as their publishers shipped them.
+    The account is named in setup\signing.json, which holds no secrets: access comes
+    from the Azure CLI login, whose identity needs the role "Artifact Signing
+    Certificate Profile Signer". One-time setup of the signing machine:
+        winget install -e --id Microsoft.AzureCLI
+        winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
+        Windows SDK signing tools, 10.0.22621 or later (signtool.exe)
+        az login
+    The certificates live three days, so a signature is only worth anything with its
+    timestamp; the build fails if one is missing.
 #>
 
 [CmdletBinding()]
 param(
     # Explicit path to ISCC.exe if it is not in PATH or the default location.
-    [string] $Iscc
+    [string] $Iscc,
+    # Sign the build. Off by default so that anyone can build without Azure access.
+    [switch] $Sign,
+    # Explicit paths to the x64 signtool.exe and Azure.CodeSigning.Dlib.dll if they
+    # are not in their default locations.
+    [string] $SignTool,
+    [string] $Dlib = "$env:LOCALAPPDATA\Microsoft\MicrosoftArtifactSigningClientTools\Azure.CodeSigning.Dlib.dll"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,8 +55,15 @@ Write-Host "  Repo root : $repoRoot"
 Write-Host ""
 
 # --- Prerequisites --------------------------------------------------------------
+# conda-unpack, unidec and requests stand for a complete env_kiwims: without
+# conda-unpack the install aborts on the user's machine, unidec is missing when the
+# pip half of the environment failed to install, and requests when pip took it from
+# the builder's own user site-packages (see resources\environment.lock.yml).
 foreach ($required in @(
-        (Join-Path $appRoot 'env_kiwims'),
+        (Join-Path $appRoot 'env_kiwims\Scripts\conda-unpack.exe'),
+        (Join-Path $appRoot 'env_kiwims\Scripts\conda-unpack-script.py'),
+        (Join-Path $appRoot 'env_kiwims\Lib\site-packages\unidec'),
+        (Join-Path $appRoot 'env_kiwims\Lib\site-packages\requests'),
         (Join-Path $appRoot 'renv\library'),
         (Join-Path $appRoot 'R-Portable'),
         $issFile
@@ -45,6 +72,18 @@ foreach ($required in @(
         Write-Host "[ERROR] Missing prerequisite: $required" -ForegroundColor Red
         exit 1
     }
+}
+
+# R's own file list shows whether R-Portable was copied completely. A partial copy
+# builds without complaint, but R then cannot start on the user's machine.
+$rRoot = Join-Path $appRoot 'R-Portable'
+$missingR = @([System.IO.File]::ReadAllLines((Join-Path $rRoot 'MD5')) |
+        ForEach-Object { $_.Substring(34) } |
+        Where-Object { -not [System.IO.File]::Exists("$rRoot\$_") })
+if ($missingR.Count -gt 0) {
+    Write-Host "[ERROR] R-Portable is incomplete: $($missingR.Count) files are missing, e.g. $($missingR[0])" -ForegroundColor Red
+    Write-Host "        Copy it again from a complete R installation of the same version." -ForegroundColor Red
+    exit 1
 }
 
 # --- VC++ redistributable ------------------------------------------------------
@@ -109,38 +148,74 @@ if (-not $Iscc) {
     exit 1
 }
 
+# --- Signing prerequisites -------------------------------------------------------
+# Checked up front, so a missing tool or an expired login does not surface only
+# after the long compression step.
+$isccArgs = @()
+if ($Sign) {
+    if (-not $SignTool) {
+        # Older versions cannot load the signing library
+        $SignTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Where-Object { [version]$_.Directory.Parent.Name -ge [version]'10.0.22621.0' } |
+            Sort-Object { [version]$_.Directory.Parent.Name } |
+            Select-Object -Last 1 -ExpandProperty FullName
+    }
+    $signMetadata = Join-Path $repoRoot 'setup\signing.json'
+    $problem = $null
+    if (-not $SignTool -or -not (Test-Path $SignTool)) {
+        $problem = 'signtool.exe 10.0.22621 or later not found. Install the Windows SDK signing tools or pass -SignTool <path>.'
+    }
+    elseif (-not (Test-Path $Dlib)) {
+        $problem = "Azure.CodeSigning.Dlib.dll not found at $Dlib. Install the Artifact Signing Client Tools or pass -Dlib <path>."
+    }
+    elseif (-not (Test-Path $signMetadata)) {
+        $problem = "Missing $signMetadata"
+    }
+    elseif (-not (Get-Command az -ErrorAction SilentlyContinue)) {
+        $problem = 'Azure CLI (az) not found.'
+    }
+    else {
+        & az account get-access-token --resource https://codesigning.azure.net --output none
+        if ($LASTEXITCODE -ne 0) { $problem = 'No Azure access token for signing. Run: az login' }
+    }
+    if ($problem) {
+        Write-Host "[ERROR] $problem" -ForegroundColor Red
+        exit 1
+    }
+    # $q and $f are Inno's placeholders for a quote and the quoted file to sign
+    $isccArgs = @(
+        '/DSign'
+        ('/Skiwims=$q{0}$q sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $q{1}$q /dmdf $q{2}$q $f' -f $SignTool, $Dlib, $signMetadata)
+    )
+}
+
 # --- Sanity check: the environment must still be intact --------------------------
 # conda-unpack rewrites the build prefix in every file conda-pack recorded, and a
 # missing entry aborts the install rather than being skipped. Catch that here, at build
 # time, instead of on a user's machine.
 $unpackScript = Join-Path $appRoot 'env_kiwims\Scripts\conda-unpack-script.py'
-if (Test-Path $unpackScript) {
-    Write-Host "[1/4] Checking conda-unpack manifest" -ForegroundColor Cyan
-    $entryPattern = [regex]"^\('([^']+)',\s*'"
-    $envRoot = Join-Path $appRoot 'env_kiwims'
-    $total = 0
-    $missing = @()
-    foreach ($line in [System.IO.File]::ReadAllLines($unpackScript)) {
-        $m = $entryPattern.Match($line)
-        if (-not $m.Success) { continue }
-        $total++
-        $rel = ($m.Groups[1].Value -replace '\\\\', '/') -replace '\\', '/'
-        $full = Join-Path $envRoot ($rel -replace '/', '\')
-        if (-not (Test-Path -LiteralPath $full)) { $missing += $full }
-    }
-    if ($missing.Count -gt 0) {
-        Write-Host ("[ERROR] {0:N0} of {1:N0} manifest entries are missing from env_kiwims." -f $missing.Count, $total) -ForegroundColor Red
-        Write-Host "        conda-unpack would fail and the install would abort. Rebuild the" -ForegroundColor Red
-        Write-Host "        environment from resources\environment.yml and re-run conda-pack." -ForegroundColor Red
-        Write-Host "        First few missing:" -ForegroundColor Red
-        $missing | Select-Object -First 5 | ForEach-Object { Write-Host ("          " + $_) -ForegroundColor DarkGray }
-        exit 1
-    }
-    Write-Host ("      {0:N0} manifest entries, all present." -f $total) -ForegroundColor Green
+Write-Host "[1/4] Checking conda-unpack manifest" -ForegroundColor Cyan
+$entryPattern = [regex]"^\('([^']+)',\s*'"
+$envRoot = Join-Path $appRoot 'env_kiwims'
+$total = 0
+$missing = @()
+foreach ($line in [System.IO.File]::ReadAllLines($unpackScript)) {
+    $m = $entryPattern.Match($line)
+    if (-not $m.Success) { continue }
+    $total++
+    $rel = ($m.Groups[1].Value -replace '\\\\', '/') -replace '\\', '/'
+    $full = Join-Path $envRoot ($rel -replace '/', '\')
+    if (-not (Test-Path -LiteralPath $full)) { $missing += $full }
 }
-else {
-    Write-Host "[WARN] conda-unpack-script.py not found - skipping manifest check." -ForegroundColor Yellow
+if ($missing.Count -gt 0) {
+    Write-Host ("[ERROR] {0:N0} of {1:N0} manifest entries are missing from env_kiwims." -f $missing.Count, $total) -ForegroundColor Red
+    Write-Host "        conda-unpack would fail and the install would abort. Rebuild the" -ForegroundColor Red
+    Write-Host "        environment from resources\environment.yml and re-run conda-pack." -ForegroundColor Red
+    Write-Host "        First few missing:" -ForegroundColor Red
+    $missing | Select-Object -First 5 | ForEach-Object { Write-Host ("          " + $_) -ForegroundColor DarkGray }
+    exit 1
 }
+Write-Host ("      {0:N0} manifest entries, all present." -f $total) -ForegroundColor Green
 
 # --- Version ---------------------------------------------------------------------
 # KiwiMS.exe and the .iss both read resources\version.txt themselves, so they cannot
@@ -220,16 +295,27 @@ else {
 # --- Installer -------------------------------------------------------------------
 Write-Host ""
 Write-Host "[4/4] Compiling the installer (this takes a while)" -ForegroundColor Cyan
-& $Iscc $issFile
+& $Iscc @isccArgs $issFile
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] ISCC failed." -ForegroundColor Red
     exit 1
 }
 
 $output = Join-Path $repoRoot 'KiwiMS-Windows-x86_64.exe'
+
+if ($Sign) {
+    # /tw turns a missing timestamp into a non-zero exit code
+    foreach ($file in (Join-Path $appRoot 'KiwiMS.exe'), (Join-Path $appRoot 'KiwiMS.FolderDialog.exe'), $output) {
+        & $SignTool verify /pa /tw /v $file
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[ERROR] Signature check failed, do not release this build: $file" -ForegroundColor Red
+            exit 1
+        }
+    }
+}
 Write-Host ""
 Write-Host "=============================================" -ForegroundColor Green
-Write-Host "  Installer built" -ForegroundColor Green
+Write-Host "  Installer built ($(if ($Sign) { 'signed' } else { 'UNSIGNED - use -Sign for a release' }))" -ForegroundColor Green
 if (Test-Path $output) {
     Write-Host ("  {0} ({1:N0} MB)" -f $output, ((Get-Item $output).Length / 1MB)) -ForegroundColor Green
 }

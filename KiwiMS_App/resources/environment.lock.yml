@@ -2,7 +2,11 @@
 # version, read back from an installed 0.8.1. environment.yml lists only what
 # KiwiMS needs (minimum versions); this file rebuilds exactly what was tested.
 #
-# Rebuild (Miniforge prompt, from KiwiMS_App):
+# Rebuild (Miniforge PowerShell prompt, from KiwiMS_App). The first line matters:
+# without it pip skips packages it finds in your own user site-packages, and they
+# are then missing from the shipped environment. The second avoids a damaged cache.
+#   $env:PYTHONNOUSERSITE = "1"
+#   $env:PIP_NO_CACHE_DIR = "1"
 #   conda env create -p .\env_build -f resources\environment.lock.yml
 #   conda install -n base -c conda-forge conda-pack
 #   conda pack -p .\env_build -o env_kiwims.zip --format zip
