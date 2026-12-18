@@ -61,7 +61,9 @@ $repoRoot = Split-Path -Parent $appRoot         # ...\KiwiMS
 $versionFile = Join-Path $appRoot 'resources\version.txt'
 
 # Matches 1.2.3 as well as 1.2.3-rc1 / 1.2.3+build
-$semver = '\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-]+)?'
+# The suffix ends on a letter or digit, so a version that closes a sentence
+# ("KiwiMS 0.8.2-1. Zenodo") does not take the full stop with it.
+$semver = '\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-]*[0-9A-Za-z])?'
 $monthNames = @('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec')
 
 # --- Helpers ---------------------------------------------------------------------
