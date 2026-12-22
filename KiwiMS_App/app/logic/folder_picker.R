@@ -78,9 +78,18 @@ read_result <- function(out) {
   list(status = "ok", path = gsub("\\\\", "/", trimws(lines[2])))
 }
 
+#' @param file_filter When given, a single file is picked instead of a folder,
+#'   as a WinForms filter string ("Label (*.db)|*.db"). shiny::fileInput()
+#'   cannot be told where to open, so a file input that has to start in a
+#'   configured folder goes through this dialog too.
 #' @export
-start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
+start_folder_dialog <- function(
+  initial_dir = NULL,
+  title = "Select folder",
+  file_filter = NULL
+) {
   out <- tempfile(pattern = "kiwims_folder_", fileext = ".txt")
+  has_filter <- length(file_filter) == 1L && nzchar(file_filter)
   # A saved path can point at a share that has since gone away; the dialog
   # treats the start folder as advisory, so passing a stale one is harmless.
   has_initial <- !is.null(initial_dir) &&
@@ -93,6 +102,9 @@ start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
     args <- c("--out", out, "--title", title)
     if (has_initial) {
       args <- c(args, "--initial", initial_dir)
+    }
+    if (has_filter) {
+      args <- c(args, "--filter", file_filter)
     }
     proc <- tryCatch(
       process$new(exe, args),
@@ -138,6 +150,10 @@ start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
 
   if (has_initial) {
     args <- c(args, "-InitialDir", initial_dir)
+  }
+
+  if (has_filter) {
+    args <- c(args, "-FileFilter", file_filter)
   }
 
   # Deliberately no windows_hide_window: that sets SW_HIDE in the child's
@@ -199,9 +215,13 @@ folder_picker <- function(
   id,
   title = "Select folder",
   initial_dir = function() NULL,
-  on_unavailable = NULL
+  on_unavailable = NULL,
+  file_filter = NULL
 ) {
   selected <- shiny::reactiveVal(character())
+  # Bumped on every confirmed pick so that picking the same path again still
+  # invalidates: a reactiveVal set to the value it already holds does not.
+  picks <- shiny::reactiveVal(0L)
   state <- shiny::reactiveValues(handle = NULL, open = FALSE)
 
   shiny::observeEvent(input[[id]], {
@@ -212,7 +232,7 @@ folder_picker <- function(
     }
 
     start <- tryCatch(initial_dir(), error = function(e) NULL)
-    handle <- start_folder_dialog(start, title)
+    handle <- start_folder_dialog(start, title, file_filter)
 
     if (is.null(handle)) {
       message("[WARN] Could not open the folder dialog.")
@@ -242,11 +262,15 @@ folder_picker <- function(
 
     if (identical(res$status, "ok")) {
       selected(res$path)
+      picks(shiny::isolate(picks()) + 1L)
     } else if (identical(res$status, "error")) {
       message("[WARN] Folder dialog exited without returning a selection.")
       if (is.function(on_unavailable)) on_unavailable()
     }
   })
 
-  shiny::reactive(selected())
+  shiny::reactive({
+    picks()
+    selected()
+  })
 }

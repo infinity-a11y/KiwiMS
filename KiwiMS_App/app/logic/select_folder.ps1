@@ -21,6 +21,10 @@ param(
     [Parameter(Mandatory = $true)][string]$OutFile,
     [string]$InitialDir = '',
     [string]$Title = 'Select folder',
+    # When given ("Label (*.db)|*.db"), picks a single existing file instead of
+    # a folder. shiny::fileInput() cannot be told where to open, so a file
+    # input that has to start in a configured folder comes through here too.
+    [string]$FileFilter = '',
     [switch]$SelfTest
 )
 
@@ -257,7 +261,26 @@ try {
     # Covers both branches: either dialog is an owned popup of the anchor.
     $timer.Start()
 
-    if ($HaveModern) {
+    if ($FileFilter) {
+        # The same Vista common item dialog (AutoUpgradeEnabled by default),
+        # from a precompiled framework assembly - so file mode needs none of
+        # the interop above and works even where Add-Type is refused.
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        try {
+            $ofd.Title = $Title
+            $ofd.Filter = $FileFilter
+            $ofd.CheckFileExists = $true
+            $ofd.Multiselect = $false
+            if ($InitialDir -and (Test-Path -LiteralPath $InitialDir)) {
+                $ofd.InitialDirectory = $InitialDir
+            }
+            if ($ofd.ShowDialog($anchor) -eq [System.Windows.Forms.DialogResult]::OK) {
+                $result = $ofd.FileName
+            }
+        }
+        finally { $ofd.Dispose() }
+    }
+    elseif ($HaveModern) {
         $result = [KiwiMS.FolderDialog]::Show($InitialDir, $Title, $anchor.Handle)
     }
     else {

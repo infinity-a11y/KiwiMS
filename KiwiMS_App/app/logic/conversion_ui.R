@@ -2786,13 +2786,17 @@ conversion_declaration_ui <- function(
           shiny::column(
             width = 3,
             shiny::div(
-              class = "table-input",
+              class = "table-control-buttons",
+              # A button, not shiny::fileInput(): the browser decides where a
+              # file input opens, so it ignores the configured default input
+              # folder. This goes through the native dialog of
+              # folder_picker.R, which takes a starting folder.
               shinyjs::disabled(
-                shiny::fileInput(
+                shiny::actionButton(
                   ns("samples_fileinput"),
                   "Select File",
-                  multiple = FALSE,
-                  accept = c(".db")
+                  icon = shiny::icon("file-import"),
+                  class = "custom-disable"
                 )
               )
             )

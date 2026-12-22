@@ -14,7 +14,12 @@
 // before a build).
 //
 // Usage:  KiwiMS.FolderDialog.exe --out <file> [--initial <dir>] [--title <text>]
+//                                 [--filter "Label (*.db)|*.db"]
 //         KiwiMS.FolderDialog.exe --selftest
+//
+// With --filter it picks a single existing file instead of a folder, so an
+// input that has to open in a configured folder can use this dialog too
+// (shiny::fileInput() cannot be told where to open).
 //
 // Protocol (unchanged from the script): writes two lines to <file> - "OK" plus
 // the path, or "CANCEL" on its own - UTF-8 without BOM, to a sibling .part
@@ -180,6 +185,7 @@ namespace KiwiMS {
     [STAThread]
     static int Main(string[] args) {
       string outFile = null, initialDir = null, title = "Select folder";
+      string fileFilter = null;
       bool selfTest = false;
       for (int i = 0; i < args.Length; i++) {
         string a = args[i];
@@ -187,6 +193,7 @@ namespace KiwiMS {
         else if (i + 1 < args.Length && a == "--out") { outFile = args[++i]; }
         else if (i + 1 < args.Length && a == "--initial") { initialDir = args[++i]; }
         else if (i + 1 < args.Length && a == "--title") { title = args[++i]; }
+        else if (i + 1 < args.Length && a == "--filter") { fileFilter = args[++i]; }
       }
 
       if (selfTest) {
@@ -198,7 +205,7 @@ namespace KiwiMS {
 
       string result = null;
       try {
-        result = Pick(initialDir, title);
+        result = Pick(initialDir, title, fileFilter);
       } catch {
         result = null;
       }
@@ -218,7 +225,7 @@ namespace KiwiMS {
     // dialog needs an owner that is itself topmost, or it opens behind the
     // browser. The owner is invisible through Opacity, centred, never parked
     // off-screen or hidden: the dialog may position itself relative to it.
-    static string Pick(string initialDir, string title) {
+    static string Pick(string initialDir, string title, string fileFilter) {
       Application.EnableVisualStyles();
       using (var anchor = new Form()) {
         anchor.TopMost = true;
@@ -244,6 +251,26 @@ namespace KiwiMS {
           anchor.Show();
           anchor.Activate();
           timer.Start();
+
+          // File mode. OpenFileDialog is the same Vista common item dialog
+          // (AutoUpgradeEnabled by default) and lives in the framework, so it
+          // needs none of the interop above.
+          if (!String.IsNullOrEmpty(fileFilter)) {
+            using (var ofd = new OpenFileDialog()) {
+              ofd.Title = title;
+              ofd.Filter = fileFilter;
+              ofd.CheckFileExists = true;
+              ofd.Multiselect = false;
+              // Advisory, like the folder mode's: the saved path may sit on a
+              // share that has gone away since, and then the dialog just opens
+              // wherever it last did.
+              if (!String.IsNullOrEmpty(initialDir)) {
+                try { if (Directory.Exists(initialDir)) ofd.InitialDirectory = initialDir; } catch { }
+              }
+              return ofd.ShowDialog(anchor) == DialogResult.OK ? ofd.FileName : null;
+            }
+          }
+
           try {
             return FolderDialog.Show(initialDir, title, anchor.Handle);
           } catch (COMException) {

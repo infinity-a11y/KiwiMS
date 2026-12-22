@@ -760,8 +760,9 @@ samples_declaration_page <- function() {
   help_modal(
     "Samples Declaration",
     shiny::p(
-      "Continue from a deconvolution or upload a deconvolution result ",
-      "(.db). Then tell KiwiMS what each sample contains: its protein, its ",
+      "Continue from a deconvolution, or pick a deconvolution result (.db) ",
+      "with Select File - which opens in the default input folder from ",
+      "Settings. Then tell KiwiMS what each sample contains: its protein, its ",
       "compound(s) and, for a kinetics analysis, the compound concentration ",
       "and incubation time."
     ),
