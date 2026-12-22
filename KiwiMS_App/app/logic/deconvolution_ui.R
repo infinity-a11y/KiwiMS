@@ -22,22 +22,59 @@ box::use(
     plot_download[card_settings_popover, plot_dl_popover],
 )
 
-# Deconvolution initiation interface
+# The parameter inputs of the initiation card, each with the user setting it
+# starts from. Also drives the "Reset to default" button and the per-session
+# memory of entered values in deconvolution_main.R.
 #' @export
-deconvolution_init_ui <- function(ns, analysis_name_default = "") {
+deconv_param_settings <- c(
+  startz = "deconv_startz",
+  endz = "deconv_endz",
+  minmz = "deconv_minmz",
+  maxmz = "deconv_maxmz",
+  masslb = "deconv_masslb",
+  massub = "deconv_massub",
+  time_start = "deconv_time_start",
+  time_end = "deconv_time_end",
+  peakwindow = "deconv_peakwindow",
+  peaknorm = "deconv_peaknorm",
+  peakthresh = "deconv_peakthresh",
+  massbins = "deconv_massbins"
+)
+
+# The values the parameter inputs start from: the stored user settings, with
+# anything in `values` (keyed by input id) taking precedence.
+#' @export
+deconv_param_defaults <- function(values = NULL) {
   s <- read_user_settings()
-  startz_def <- s$deconv_startz
-  endz_def <- s$deconv_endz
-  minmz_def <- s$deconv_minmz
-  maxmz_def <- s$deconv_maxmz
-  masslb_def <- s$deconv_masslb
-  massub_def <- s$deconv_massub
-  time_start_def <- s$deconv_time_start
-  time_end_def <- s$deconv_time_end
-  peakwindow_def <- s$deconv_peakwindow
-  peaknorm_def <- as.character(s$deconv_peaknorm)
-  peakthresh_def <- s$deconv_peakthresh
-  massbins_def <- s$deconv_massbins
+  defs <- lapply(deconv_param_settings, function(key) s[[key]])
+  for (id in intersect(names(values), names(defs))) {
+    defs[[id]] <- values[[id]]
+  }
+  defs
+}
+
+# Deconvolution initiation interface
+# `values`: the parameters as last entered in this session, so that a
+# re-render (reset, end of a run) does not throw the user's input away.
+#' @export
+deconvolution_init_ui <- function(
+  ns,
+  analysis_name_default = "",
+  values = NULL
+) {
+  s <- deconv_param_defaults(values)
+  startz_def <- s$startz
+  endz_def <- s$endz
+  minmz_def <- s$minmz
+  maxmz_def <- s$maxmz
+  masslb_def <- s$masslb
+  massub_def <- s$massub
+  time_start_def <- s$time_start
+  time_end_def <- s$time_end
+  peakwindow_def <- s$peakwindow
+  peaknorm_def <- as.character(s$peaknorm)
+  peakthresh_def <- s$peakthresh
+  massbins_def <- s$massbins
 
   card(
     card_header(
@@ -75,6 +112,16 @@ deconvolution_init_ui <- function(ns, analysis_name_default = "") {
                   ns("show_advanced"),
                   "Edit advanced settings",
                   value = FALSE
+                ),
+                tooltip(
+                  shiny$actionButton(
+                    ns("reset_params"),
+                    "Reset to default",
+                    icon = shiny$icon("rotate-left"),
+                    class = "btn btn-sm btn-default"
+                  ),
+                  "Put every parameter back to its saved default",
+                  placement = "top"
                 )
               )
             )

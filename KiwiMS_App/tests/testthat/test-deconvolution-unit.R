@@ -32,6 +32,8 @@ box::use(
     spectrum_plot,
     summarise_decon_metrics
   ],
+  app/logic/deconvolution_ui[deconv_param_defaults, deconv_param_settings],
+  app/logic/user_settings[read_user_settings],
 )
 
 # make_status_db(): Minimal run database with the tables the pipeline writes ----
@@ -750,4 +752,23 @@ test_that("a peak's hover names every interpretation, the preferred one marked",
   )
   # One interpretation: no marking needed
   expect_equal(label(1200), "[200] x1")
+})
+
+# ---- Parameter defaults kept for the session (KIWI-108) ---------------------
+
+test_that("every parameter input maps to a stored user setting", {
+  expect_true(all(deconv_param_settings %in% names(read_user_settings())))
+})
+
+test_that("session values override the stored defaults, others fall back", {
+  stored <- read_user_settings()
+  entered <- list(startz = 7, time_start = NA)
+  out <- deconv_param_defaults(entered)
+
+  expect_equal(out$startz, 7)
+  expect_true(is.na(out$time_start))
+  # Untouched inputs still come from the settings
+  expect_equal(out$massbins, stored$deconv_massbins)
+  # Without session values the card starts from the settings alone
+  expect_equal(deconv_param_defaults()$startz, stored$deconv_startz)
 })
