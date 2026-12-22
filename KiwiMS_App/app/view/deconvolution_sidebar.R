@@ -21,7 +21,7 @@ box::use(
 
 box::use(
   app / logic / folder_picker[folder_picker],
-  app / logic / helper_functions[config_badge, config_icon],
+  app / logic / helper_functions[config_badge, config_icon, config_mass_range],
   app / logic / logging[get_log],
   app /
     logic /
@@ -367,6 +367,15 @@ server <- function(
         value = active && !isFALSE(use_config_once)
       )
       use_config_once <<- NULL
+      # Only offered when the config actually carries masses to derive the
+      # range from
+      has_masses <- !is.null(config_mass_range(config_file()))
+      fill_btn <- actionButton(
+        ns("magic_fill_btn"),
+        "Mass Range from Config",
+        icon = icon("wand-magic-sparkles"),
+        class = "btn btn-sm btn-default"
+      )
       div(
         class = "sidebar-config-status",
         shiny::tags$p(
@@ -379,6 +388,20 @@ server <- function(
           "Configuration",
           icon = config_icon(),
           class = "btn btn-sm btn-default"
+        ),
+        tooltip(
+          div(
+            if (has_masses) {
+              fill_btn
+            } else {
+              shinyjs::disabled(fill_btn)
+            }
+          ),
+          paste(
+            "Sets the deconvolution mass range from the Protein_Mass and",
+            "Compound_*_Mass columns of the config."
+          ),
+          placement = "top"
         ),
         if (active) chk else shinyjs::disabled(chk)
       )
@@ -411,6 +434,7 @@ server <- function(
         isTRUE(input$use_config) && !is.null(config_file())
       ),
       open_config_clicked = shiny::reactive(input$open_config_btn),
+      magic_fill_clicked = shiny::reactive(input$magic_fill_btn),
       open_settings_clicked = shiny::reactive(input$save_output_dir),
       save_input_dir_clicked = shiny::reactive(input$save_input_dir)
     )
