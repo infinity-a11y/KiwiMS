@@ -49,6 +49,7 @@ namespace KiwiMS
         static string sessionLauncherLog;
         static bool headless;
         static Mutex instanceMutex;
+        static string version = "unknown";
 
         [STAThread]
         static int Main(string[] args)
@@ -63,7 +64,6 @@ namespace KiwiMS
             // Version from the single source of truth. Never a hard-coded
             // fallback - a stale literal is worse than admitting the file is
             // missing.
-            string version = "unknown";
             string versionPath = Path.Combine(appRoot, @"resources\version.txt");
             if (File.Exists(versionPath))
             {
@@ -122,12 +122,48 @@ namespace KiwiMS
             // Headless launches are exempt - a manual debugging entry point.
             if (!headless)
             {
-                bool created;
-                instanceMutex = new Mutex(true, @"Local\KiwiMS_Launcher", out created);
+                bool created = true;
+                try
+                {
+                    instanceMutex = new Mutex(true, @"Local\KiwiMS_Launcher", out created);
+                }
+                catch (Exception ex)
+                {
+                    // Only the two ways an *existing* lock keeps us out: a
+                    // holder at a different privilege level (an elevated start
+                    // keeps a standard user out of its objects), or a kernel
+                    // object of that name that is not a mutex. Both mean a
+                    // second launch, so say so instead of throwing. Anything
+                    // else is a real fault and must stay visible - swallowing
+                    // it would tell the user to close a window that is not
+                    // there, with no way to ever start.
+                    if (!(ex is UnauthorizedAccessException ||
+                          ex is WaitHandleCannotBeOpenedException)) throw;
+                    LaunchLog("INFO: Instance lock not accessible (" + ex.Message + ").");
+                    Host("");
+                    Host("KiwiMS is already running in another window.", ConsoleColor.Yellow);
+                    Host("Close that window before starting KiwiMS again.", ConsoleColor.Yellow);
+                    Thread.Sleep(4000);
+                    return 0;
+                }
                 if (!created)
                 {
                     LaunchLog("INFO: Refused to start - another instance already holds the lock.");
-                    string runningUrl = FirstLine(urlFile);
+                    string[] running = Lines(urlFile);
+                    string runningUrl = running.Length > 0 ? running[0] : null;
+                    // The lock holder records which installation it belongs to
+                    // in the URL file (location and version, lines 2 and 3; a
+                    // launcher before this one wrote the URL alone). A
+                    // mismatch, or a missing version, means an instance of
+                    // another, usually older, KiwiMS is still running - an
+                    // upgrade installed over a running app, then started. Its
+                    // URL serves the old version, so sending the user there
+                    // would quietly hand them back what they just replaced.
+                    string runningRoot = running.Length > 1 ? running[1] : null;
+                    string runningVersion = running.Length > 2 ? running[2] : null;
+                    bool otherInstall = runningVersion == null ||
+                        !string.Equals(runningRoot, appRoot, StringComparison.OrdinalIgnoreCase) ||
+                        runningVersion != version;
                     // The app keeps running when the browser drops its
                     // connection (a tab put to sleep, standby), so it can be up
                     // with no page open. Then there is no tab to switch to, and
@@ -136,7 +172,18 @@ namespace KiwiMS
                     string openPages = FirstLine(sessionFile);
 
                     Host("");
-                    if (!string.IsNullOrEmpty(runningUrl) && openPages == "0")
+                    if (!string.IsNullOrEmpty(runningUrl) && otherInstall)
+                    {
+                        LaunchLog("INFO: Running instance is a different installation (" +
+                            (runningRoot ?? "unknown location") + ", version " +
+                            (runningVersion ?? "before " + version) + ").");
+                        Host("Another version of KiwiMS (" +
+                            (runningVersion ?? "older") + ") is still running.", ConsoleColor.Yellow);
+                        Host("Close its window, then start KiwiMS (" + version + ") again.",
+                            ConsoleColor.Yellow);
+                        Host("  still running: " + runningUrl, ConsoleColor.Gray);
+                    }
+                    else if (!string.IsNullOrEmpty(runningUrl) && openPages == "0")
                     {
                         LaunchLog("INFO: Instance running without an open page - opening " + runningUrl);
                         Host("KiwiMS is already running - opening it in your browser:", ConsoleColor.Yellow);
@@ -375,8 +422,10 @@ namespace KiwiMS
                                 .ToString(System.Globalization.CultureInfo.CurrentCulture) + " s");
 
                         // Record the live URL so a second launch can reopen
-                        // this instance instead of starting a rival one.
-                        File.WriteAllText(urlFile, appUrl + Environment.NewLine, Utf8);
+                        // this instance instead of starting a rival one, with
+                        // the installation behind it so that launch can tell
+                        // whether it would be reopening its own version.
+                        File.WriteAllLines(urlFile, new[] { appUrl, appRoot, version }, Utf8);
 
                         Host("Opening browser: " + appUrl, ConsoleColor.Green);
                         OpenUrl(appUrl);
@@ -612,6 +661,24 @@ namespace KiwiMS
                 LaunchLog("WARN: Browser not opened: " + ex.Message);
                 Host("Could not open the browser. Open this address yourself: " + url, ConsoleColor.Yellow);
             }
+        }
+
+        // The whole file, trimmed, sharing it with the instance that wrote it
+        static string[] Lines(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return new string[0];
+                List<string> lines = new List<string>();
+                using (StreamReader r = new StreamReader(new FileStream(path, FileMode.Open,
+                    FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Utf8, true))
+                {
+                    string line;
+                    while ((line = r.ReadLine()) != null) lines.Add(line.Trim());
+                }
+                return lines.ToArray();
+            }
+            catch { return new string[0]; }
         }
 
         static string FirstLine(string path)

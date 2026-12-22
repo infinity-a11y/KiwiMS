@@ -763,3 +763,50 @@ test_that("a peak's hover names every interpretation, the preferred one marked",
   # One interpretation: no marking needed
   expect_equal(label(1200), "[200] x1")
 })
+
+# Every deconvolution parameter reaches UniDec through a Python snippet that
+# process_single_dir() builds as a string: deconvolute()'s argument goes into
+# params_string, and the snippet assigns it to engine.config before
+# run_unidec(), which re-exports the config the UniDec binary reads.  Nothing
+# in R can observe that config, so the wiring is checked over the source --
+# a key dropped from the sprintf template, or an assignment moved past
+# run_unidec(), would stop applying silently (KIWI-127, "sample rate"/massbins).
+test_that("every deconvolution parameter is assigned before UniDec runs", {
+  src <- paste(
+    readLines(
+      file.path(
+        kiwims_app_root(),
+        "app",
+        "logic",
+        "deconvolution_functions.R"
+      ),
+      warn = FALSE
+    ),
+    collapse = "\n"
+  )
+  keys <- c(
+    "startz", "endz", "minmz", "maxmz", "masslb", "massub", "massbins",
+    "peakthresh", "peakwindow", "peaknorm", "time_start", "time_end"
+  )
+  expect_true(all(keys %in% names(formals(deconvolute))))
+
+  run_at <- regexpr("engine.run_unidec()", src, fixed = TRUE)
+  expect_gt(run_at, 0)
+  # KIWI-110 replaced the per-key assignments with one loop over params, so
+  # every key of the params string reaches engine.config by construction --
+  # what is left to check is that each key is in that string, and that the
+  # loop still runs before the config UniDec exports is written.
+  assign_at <- regexpr(
+    "setattr(engine.config, key, value)",
+    src,
+    fixed = TRUE
+  )
+  expect_gt(assign_at, 0)
+  expect_lt(assign_at, run_at)
+  for (key in keys) {
+    expect_true(
+      grepl(paste0('"', key, '":'), src, fixed = TRUE),
+      info = paste(key, "is missing from the Python params string")
+    )
+  }
+})
