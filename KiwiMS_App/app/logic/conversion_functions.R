@@ -13341,13 +13341,23 @@ transform_hits <- function(hits_summary) {
           format(.x, nsmall = 1, trim = TRUE)
         )
       ),
-      # Global NA cleanup (convert to character, exclude compound and binding cols)
+      # Global NA cleanup (convert to character, exclude compound and binding
+      # cols). The percentage columns (Int. Prot. [%], Int. Cmp [%],
+      # Unmatched [%], Correct [%]) stay numeric as well: a missing value
+      # written as the string "N/A" makes DataTables read the whole column as
+      # text, so it no longer sorts by value. Their NAs reach the browser as
+      # null and are drawn as "N/A" by the table's rowCallback, exactly as the
+      # binding columns are.
       dplyr::across(
         !dplyr::any_of(c(
           "Compound",
           "% Binding",
           "Total % Binding",
-          "Mw Protein [Da]"
+          "Mw Protein [Da]",
+          "Protein Intensity",
+          "Intensity",
+          "% Unmatched",
+          "% Correct"
         )),
         ~ tidyr::replace_na(as.character(.x), "N/A")
       )
@@ -15823,12 +15833,6 @@ stats_violin <- function(
   } else {
     "rgba(255,255,255,0.5)"
   }
-  box_line_color <- if (theme == "light") {
-    "rgba(0,0,0,1)"
-  } else {
-    "rgba(255,255,255,1)"
-  }
-
   show_box <- inner != "Points"
   show_points <- inner == "Points"
 
@@ -15859,9 +15863,11 @@ stats_violin <- function(
     sub_df <- dplyr::filter(df, .data[[group_by]] == grp)
     col <- hex_to_rgba(color_map[[grp]], 1)
     col_f <- hex_to_rgba(color_map[[grp]], 0.2)
-    col_b <- hex_to_rgba(color_map[[grp]], 0.25)
     grp_sd <- stats::sd(sub_df[[metric_col]], na.rm = TRUE)
-    is_degenerate <- is.na(grp_sd) || grp_sd < 0.005
+    # Under three samples there are no quartiles to show: Plotly would
+    # interpolate a box body between the two values, over a range that holds
+    # no sample at all (90 % and 112 % give a box from 95.5 % to 106.5 %)
+    is_degenerate <- nrow(sub_df) < 3 || is.na(grp_sd) || grp_sd < 0.005
     hover_tmpl_v <- paste0(
       "<b>%{text}</b><br>",
       hover_label,
@@ -15893,26 +15899,53 @@ stats_violin <- function(
         )
       )
     } else {
-      # Violin shape: visual only, excluded from hit detection
+      # Box shape: visual only, excluded from hit detection. A box ends at
+      # real quartiles/extremes, so it never suggests values the data has
+      # not got (a smoothed violin tail ran past 100 % Correct).
       p <- suppressWarnings(plotly::add_trace(
         p,
         data = sub_df,
-        type = "violin",
+        type = "box",
         x = rep(cat_idx, nrow(sub_df)),
         y = sub_df[[metric_col]],
         name = grp,
         hoverinfo = "skip",
         fillcolor = col_f,
         line = list(color = col, width = 1),
-        box = list(
-          visible = show_box,
-          fillcolor = col_b,
-          line = list(color = box_line_color, width = 1)
-        ),
-        meanline = list(visible = show_box, color = box_line_color, width = 1),
-        points = FALSE,
+        boxmean = show_box,
+        # Outliers come as their own scatter trace below: a box point would
+        # inherit this trace's hoverinfo = "skip" and be dead to hover/click
+        boxpoints = FALSE,
         showlegend = FALSE
       ))
+      if (!show_points) {
+        # Without the point overlay these are the only thing left drawing a
+        # far-off value; same fences Plotly ends the whiskers at
+        v <- sub_df[[metric_col]]
+        q <- unname(stats::quantile(v, c(0.25, 0.75), na.rm = TRUE))
+        fence <- 1.5 * (q[[2]] - q[[1]])
+        out <- which(v < q[[1]] - fence | v > q[[2]] + fence)
+        if (length(out) > 0) {
+          p <- plotly::add_trace(
+            p,
+            type = "scatter",
+            mode = "markers",
+            x = rep(cat_idx, length(out)),
+            y = v[out],
+            text = I(sub_df$Sample[out]),
+            customdata = I(sub_df$Sample[out]),
+            hovertemplate = hover_tmpl_v,
+            name = grp,
+            showlegend = FALSE,
+            marker = list(
+              color = col,
+              size = 8,
+              opacity = 0.9,
+              line = list(color = dot_border_color, width = 1)
+            )
+          )
+        }
+      }
       if (show_points) {
         # Scatter: manually jittered — visual AND hit targets
         x_jit <- cat_idx + stats::runif(nrow(sub_df), -0.25, 0.25)
