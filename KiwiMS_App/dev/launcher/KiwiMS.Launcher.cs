@@ -23,6 +23,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -123,7 +125,33 @@ namespace KiwiMS
             if (!headless)
             {
                 bool created;
-                instanceMutex = new Mutex(true, @"Local\KiwiMS_Launcher", out created);
+                // The installer keys off this same mutex (setup_script.iss,
+                // AppMutex) to refuse an install while KiwiMS is running. The
+                // default DACL grants only the creating user and SYSTEM, so a
+                // Setup elevated with a *different* administrator account gets
+                // ACCESS_DENIED from OpenMutex and reads it as "not running";
+                // granting Users the synchronize right makes it readable.
+                MutexSecurity acl = new MutexSecurity();
+                acl.AddAccessRule(new MutexAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                    MutexRights.Synchronize | MutexRights.ReadPermissions,
+                    AccessControlType.Allow));
+                acl.AddAccessRule(new MutexAccessRule(
+                    WindowsIdentity.GetCurrent().User,
+                    MutexRights.FullControl,
+                    AccessControlType.Allow));
+                try
+                {
+                    instanceMutex = new Mutex(true, @"Local\KiwiMS_Launcher", out created, acl);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // An instance of an older build holds it with the default
+                    // DACL and this account may not open it for full control:
+                    // it is running, which is all the guard needs to know.
+                    created = false;
+                    instanceMutex = null;
+                }
                 if (!created)
                 {
                     LaunchLog("INFO: Refused to start - another instance already holds the lock.");
@@ -155,7 +183,7 @@ namespace KiwiMS
                         Host("Give it a moment - the browser will open by itself.", ConsoleColor.Yellow);
                     }
 
-                    instanceMutex.Dispose();
+                    if (instanceMutex != null) instanceMutex.Dispose();
                     instanceMutex = null;
                     Thread.Sleep(4000);
                     return 0;

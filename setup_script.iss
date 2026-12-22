@@ -50,8 +50,14 @@ SetupLogging=yes
 ;
 ; The name is unprefixed on purpose: like the launcher's "Local\" it resolves
 ; in the session namespace, so it is found when Setup runs elevated in the
-; user's own session, and a KiwiMS running in another session - which cannot
-; hold the files in this one open - does not block the install.
+; user's own session. A "Global\" name would also catch a KiwiMS running in
+; another session (fast user switching, RDP) - whose file locks do hold these
+; files just as firmly - but creating one needs SeCreateGlobalPrivilege, which
+; the standard user the launcher runs as does not have. So the guard covers
+; the user's own session only; a second logged-on user running KiwiMS still
+; breaks the install, as do processes that outlive the launcher (the detached
+; python pre-warm, processx deconvolution workers), which keep the files open
+; after the mutex is gone.
 ;
 ; Restart Manager stays off: it would have to register the ~50k files of
 ; env_kiwims and R-Portable to find the same processes the mutex names for
