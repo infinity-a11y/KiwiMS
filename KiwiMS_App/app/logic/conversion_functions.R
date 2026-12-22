@@ -15813,12 +15813,6 @@ stats_violin <- function(
   } else {
     "rgba(255,255,255,0.5)"
   }
-  box_line_color <- if (theme == "light") {
-    "rgba(0,0,0,1)"
-  } else {
-    "rgba(255,255,255,1)"
-  }
-
   show_box <- inner != "Points"
   show_points <- inner == "Points"
 
@@ -15849,7 +15843,6 @@ stats_violin <- function(
     sub_df <- dplyr::filter(df, .data[[group_by]] == grp)
     col <- hex_to_rgba(color_map[[grp]], 1)
     col_f <- hex_to_rgba(color_map[[grp]], 0.2)
-    col_b <- hex_to_rgba(color_map[[grp]], 0.25)
     grp_sd <- stats::sd(sub_df[[metric_col]], na.rm = TRUE)
     is_degenerate <- is.na(grp_sd) || grp_sd < 0.005
     hover_tmpl_v <- paste0(
@@ -15883,24 +15876,29 @@ stats_violin <- function(
         )
       )
     } else {
-      # Violin shape: visual only, excluded from hit detection
+      # Box shape: visual only, excluded from hit detection. A box ends at
+      # real quartiles/extremes, so it never suggests values the data has
+      # not got (a smoothed violin tail ran past 100 % Correct).
       p <- suppressWarnings(plotly::add_trace(
         p,
         data = sub_df,
-        type = "violin",
+        type = "box",
         x = rep(cat_idx, nrow(sub_df)),
         y = sub_df[[metric_col]],
         name = grp,
         hoverinfo = "skip",
         fillcolor = col_f,
         line = list(color = col, width = 1),
-        box = list(
-          visible = show_box,
-          fillcolor = col_b,
-          line = list(color = box_line_color, width = 1)
+        boxmean = show_box,
+        # Without the point overlay the outliers are the only thing drawing
+        # far-off values, so keep them rather than hiding them past a whisker
+        boxpoints = if (show_points) FALSE else "outliers",
+        marker = list(
+          color = col,
+          size = 7,
+          opacity = 0.9,
+          line = list(color = dot_border_color, width = 1)
         ),
-        meanline = list(visible = show_box, color = box_line_color, width = 1),
-        points = FALSE,
         showlegend = FALSE
       ))
       if (show_points) {

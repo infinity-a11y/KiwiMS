@@ -2219,6 +2219,30 @@ test_that("the statistics plots leave out a sample without a value, without a wa
   }
 })
 
+test_that("the hit rate distribution draws boxes, and points where a box would lie", {
+  # P spreads, Q is a single sample, R has three identical ones, S runs past
+  # 100 % - a violin smoothed all of those into a range the data has not got
+  hs <- data.frame(
+    Sample = paste0("S", 1:8),
+    Protein = c("P", "P", "P", "Q", "R", "R", "R", "S"),
+    `% Correct` = c(90, 80, 70, 55, 40, 40, 40, 112),
+    `% Unmatched` = c(10, 20, 30, 45, 60, 60, 60, 0),
+    check.names = FALSE
+  )
+  for (inner in c("Box", "Points")) {
+    built <- plotly::plotly_build(stats_violin(hs, inner = inner))$x$data
+    types <- vapply(built, function(t) t$type, "")
+    expect_false("violin" %in% types)
+    named <- function(nm) Filter(function(t) identical(t$name, nm), built)[[1]]
+    # A box only where there is a spread to show
+    expect_equal(named("P")$type, "box")
+    expect_equal(named("Q")$type, "scatter")
+    expect_equal(named("R")$type, "scatter")
+    # The far-off value is kept, not clipped away to the whisker
+    expect_equal(max(unlist(lapply(built, `[[`, "y"))), 112)
+  }
+})
+
 test_that("the hit rate scatter draws a sample without a protein peak at 0 %, open", {
   # S3 has no protein or complex peak: no binding, but all of its spectrum
   # unmatched - an unexpected mass shift

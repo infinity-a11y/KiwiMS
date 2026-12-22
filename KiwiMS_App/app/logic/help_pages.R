@@ -2406,10 +2406,12 @@ stats_violin_page <- function() {
     "Hit Rate Distribution by Group",
     shiny::p(
       "The hit rate of the samples of each protein or compound (Settings → ",
-      "Group By). The width of a violin shows how many samples have a value; ",
-      "Inner draws a box plot (Box) or every sample (Points) inside it. Groups ",
-      "that stand out point at a protein or compound whose declaration misses ",
-      "a species."
+      "Group By). A box spans the quartiles of a group, the whiskers its ",
+      "remaining samples; Inner draws the box with its mean (Box) or with ",
+      "every sample on it (Points). Samples far outside the box are drawn ",
+      "singly. Groups with one sample, or with samples that all share a ",
+      "value, are drawn as points instead of a box. Groups that stand out ",
+      "point at a protein or compound whose declaration misses a species."
     ),
     click_note("Click a point to open its sample in the Sample View."),
     stats_controls()
