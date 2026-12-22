@@ -1181,11 +1181,11 @@ server <- function(
     # it right away.
     spectrum_busy <- function(on = TRUE, block = FALSE) {
       session$sendCustomMessage(
-        "decon-spectrum-busy",
+        "kiwi-plot-busy",
         if (on) {
           list(output = ns("spectrum"), host = ns("spectrum_plot"), block = block)
         } else {
-          list()
+          list(output = ns("spectrum"), off = TRUE)
         }
       )
     }
