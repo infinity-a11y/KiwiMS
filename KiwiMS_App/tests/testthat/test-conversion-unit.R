@@ -22,6 +22,7 @@ box::use(
     hits_view_table,
     sample_view_col_kind,
     is_complex_row,
+    hits_per_sample,
     key_colors,
     make_kobs_plot,
     mass_ambiguities,
@@ -2277,4 +2278,18 @@ test_that("concentrations in molar units read as powers of ten on screen", {
     c("8×10⁻⁵", "2.5×10⁻⁶", "1×10⁻⁴", "2.5", "937.5", NA)
   )
   expect_equal(conc_display(c(8e-05, 40)), c("8×10⁻⁵", "40"))
+})
+
+test_that("hits per sample counts every reading and keeps empty samples", {
+  hits <- data.frame(
+    `Sample ID` = c("S1", "S1", "S1", "S2", "S3"),
+    `Cmp Name` = c("A", "A", NA, "A", NA),
+    `Theor. Cmp [Da]` = c("133", "266", "N/A", "133", "N/A"),
+    check.names = FALSE
+  )
+
+  # S1: two readings of its peaks count twice, its unbound row not at all;
+  # S3 has no complex but stays in the distribution
+  expect_equal(hits_per_sample(hits), c(S1 = 2L, S2 = 1L, S3 = 0L))
+  expect_equal(hits_per_sample(hits[0, ]), integer(0))
 })

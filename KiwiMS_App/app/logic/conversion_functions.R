@@ -2939,6 +2939,24 @@ is_complex_row <- function(hits) {
   named & !is.na(cmp_mass) & cmp_mass != "N/A"
 }
 
+# Hits of each sample, counted as the Hits Detected card counts them: one per
+# protein species, compound and reading of a peak, so a peak read in two ways
+# (see Preferred Assignment) counts once per reading. Samples whose rows hold
+# no complex stay in, with a count of 0, so the distribution covers every
+# sample of the run. Named by sample, in the order the frame lists them.
+#' @export
+hits_per_sample <- function(hits) {
+  if (is.null(hits) || !nrow(hits) || !"Sample ID" %in% names(hits)) {
+    return(integer(0))
+  }
+  samples <- as.character(hits$`Sample ID`)
+  vapply(
+    split(is_complex_row(hits), factor(samples, levels = unique(samples))),
+    sum,
+    integer(1)
+  )
+}
+
 # Format a protein species mass for use in a label
 #' @export
 fmt_species_mass <- function(x) {
