@@ -2292,4 +2292,8 @@ test_that("hits per sample counts every reading and keeps empty samples", {
   # S3 has no complex but stays in the distribution
   expect_equal(hits_per_sample(hits), c(S1 = 2L, S2 = 1L, S3 = 0L))
   expect_equal(hits_per_sample(hits[0, ]), integer(0))
+
+  # the Summary card is fed the raw frame, before transform_hits() renames
+  raw <- stats::setNames(hits, c("Sample", "Compound", "Compound Mw [Da]"))
+  expect_equal(hits_per_sample(raw), c(S1 = 2L, S2 = 1L, S3 = 0L))
 })

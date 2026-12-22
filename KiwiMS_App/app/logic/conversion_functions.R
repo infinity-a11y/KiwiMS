@@ -2944,12 +2944,15 @@ is_complex_row <- function(hits) {
 # (see Preferred Assignment) counts once per reading. Samples whose rows hold
 # no complex stay in, with a count of 0, so the distribution covers every
 # sample of the run. Named by sample, in the order the frame lists them.
+# Accepts the hits frame in its raw or its display column naming, as
+# is_complex_row() does.
 #' @export
 hits_per_sample <- function(hits) {
-  if (is.null(hits) || !nrow(hits) || !"Sample ID" %in% names(hits)) {
+  col <- if ("Sample" %in% names(hits)) "Sample" else "Sample ID"
+  if (is.null(hits) || !nrow(hits) || !col %in% names(hits)) {
     return(integer(0))
   }
-  samples <- as.character(hits$`Sample ID`)
+  samples <- as.character(hits[[col]])
   vapply(
     split(is_complex_row(hits), factor(samples, levels = unique(samples))),
     sum,
