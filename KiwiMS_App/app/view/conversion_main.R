@@ -3820,15 +3820,19 @@ server <- function(
                 length(samples) < 30 || manual_render_spectrum() > 0L
               )
 
-              # Block UI
-              shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "block";'
-              ))
-              on.exit(shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "none";'
-              )))
+              # Block UI. Lifted by static/js/deconvolution.js once plotly has
+              # drawn the figure, not when this reactive returns: a stacked
+              # spectrum of many samples is seconds on screen after the server
+              # is done with it, and releasing here let the user click into a
+              # page that was still drawing. A failed render (shiny:error)
+              # lifts it too, so the page cannot stay blocked.
+              session$sendCustomMessage(
+                "kiwi-plot-busy",
+                list(
+                  output = ns("overview_annotated_spectrum"),
+                  block = TRUE
+                )
+              )
 
               color_variable <- input$color_variable
               truncate_names <- input$truncate_names

@@ -22,13 +22,15 @@ document.addEventListener('DOMContentLoaded', function () {
   document.body.addEventListener('click', h, true);
 });
 
-// Spectrum busy state (see spectrum_busy() in deconvolution_main.R)
-// The server is done with a spectrum well before it is on screen: "Show All"
+// Plot busy state (see spectrum_busy() in deconvolution_main.R and the
+// overview spectrum in conversion_main.R; loaded for the whole page)
+// The server is done with a figure well before it is on screen: "Show All"
 // sends every spectrum of the run, and plotly takes seconds to draw that
 // scene. So the server only raises the spinner, as its render starts, and it
 // is lifted here once plotly has drawn the new figure (or the render failed).
 //   {output, host, block}  spinner over #host until #output is drawn; with
 //                          block, the page-wide wait-cursor overlay as well
+//                          (host may be left out for the overlay alone)
 //   {}                     lift now (reset, abort)
 // Lifting after a draw sets the input <output>_drawn for the server.
 (function () {
@@ -43,7 +45,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!p || p !== pending) return;
     pending = null;
     clearTimeout(p.timer);
-    var host = document.getElementById(p.host);
+    var host = p.host && document.getElementById(p.host);
     if (host) host.classList.remove('is-busy');
     if (p.block) blocker(false);
     if (notify) {
@@ -51,7 +53,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   }
 
-  Shiny.addCustomMessageHandler('decon-spectrum-busy', function (msg) {
+  Shiny.addCustomMessageHandler('kiwi-plot-busy', function (msg) {
     if (!msg.output) return lift(pending, false);
     // A render that follows one still being drawn keeps its blocking
     var block = !!msg.block || !!(pending && pending.block);
@@ -60,7 +62,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // Never leave the page blocked should no draw ever come
     p.timer = setTimeout(function () { lift(p, true); }, 120000);
     pending = p;
-    var host = document.getElementById(p.host);
+    var host = p.host && document.getElementById(p.host);
     if (host) host.classList.add('is-busy');
     if (block) blocker(true);
   });
