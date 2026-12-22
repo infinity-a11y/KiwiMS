@@ -80,7 +80,19 @@ Type: filesandordirs; Name: "{app}\resources"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+; Everything below is program state the app and the launcher write after the
+; install, so none of it is in the uninstall log and none of it would go on its
+; own: the per-session log folders (logging.R), the launcher's record of the
+; running instance (KiwiMS.Launcher.cs) and the support packages zipped from
+; those logs. Leaving them behind also kept the dirifempty below from ever
+; firing, so every uninstall left a {localappdata}\KiwiMS tree behind.
+; The user's own settings are NOT removed here - see CurUninstallStepChanged,
+; which asks first.
+Type: filesandordirs; Name: "{localappdata}\KiwiMS\logs"
 Type: files;          Name: "{localappdata}\KiwiMS\*.log"
+Type: files;          Name: "{localappdata}\KiwiMS\KiwiMS_support_*.zip"
+Type: files;          Name: "{localappdata}\KiwiMS\current_url.txt"
+Type: files;          Name: "{localappdata}\KiwiMS\active_sessions.txt"
 Type: files;          Name: "{localappdata}\KiwiMS\last_cluster_log.txt"
 ; Written by launchers up to 1.x for the shinyFiles picker roots; nothing reads
 ; it since the picker became the native shell dialog. Listed so an upgrade from
@@ -94,8 +106,8 @@ Type: dirifempty;     Name: "{commondocs}\KiwiMS"
 
 [CustomMessages]
 Description_Launch=Launch KiwiMS
-RemoveUserData=Do you also want to remove your KiwiMS settings and log files?%n%nChoose No to keep them for a future installation.
-de.RemoveUserData=Möchten Sie auch Ihre KiwiMS-Einstellungen und Protokolldateien entfernen?%n%nWählen Sie Nein, um sie für eine spätere Installation zu behalten.
+RemoveUserData=Do you also want to remove your KiwiMS settings?%n%nChoose No to keep them for a future installation. Your reports and analysis results are kept either way.
+de.RemoveUserData=Möchten Sie auch Ihre KiwiMS-Einstellungen entfernen?%n%nWählen Sie Nein, um sie für eine spätere Installation zu behalten. Ihre Berichte und Analyseergebnisse bleiben in jedem Fall erhalten.
 OtherScopeAllUsers=KiwiMS is already installed for all users on this computer.%n%nKeeping both would leave you with two versions and two Start Menu entries, with no way to tell which one you are launching. Remove the existing installation now?%n%nThis needs administrator permission.
 OtherScopeCurrUser=KiwiMS is already installed for the current user only.%n%nKeeping both would leave you with two versions and two Start Menu entries, with no way to tell which one you are launching. Remove the existing installation now?
 OtherScopeAborted=Setup was cancelled so that the existing KiwiMS installation is left untouched. Uninstall it first, or re-run Setup and choose the same installation type it uses.
@@ -502,19 +514,32 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  UserDataDir: string;
+  UserDataDir, SettingsDir: string;
 begin
   if CurUninstallStep <> usPostUninstall then Exit;
 
-  UserDataDir := ExpandConstant('{localappdata}\KiwiMS');
-  if not DirExists(UserDataDir) then Exit;
+  // Log directory used by releases before logs moved under {localappdata}.
+  // Program state like the rest of the logs, so it goes without asking.
+  DelTree(ExpandConstant('{userdocs}\KiwiMS\logs'), True, True, True);
 
-  if SuppressibleMsgBox(CustomMessage('RemoveUserData'), mbConfirmation,
-                        MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+  UserDataDir := ExpandConstant('{localappdata}\KiwiMS');
+  SettingsDir := UserDataDir + '\settings';
+
+  // [UninstallDelete] has already taken the program state by now, so what can
+  // still be here is the user's own settings (user_settings.R). Those are
+  // removed only when asked for: keeping them is what lets a reinstall come
+  // back with the user's configuration. Reports and result files under
+  // Documents are never touched.
+  if DirExists(SettingsDir) then
   begin
-    DelTree(UserDataDir, True, True, True);
-    // Log directory used by releases before logs moved under {localappdata}.
-    DelTree(ExpandConstant('{userdocs}\KiwiMS\logs'), True, True, True);
-    DelTree(ExpandConstant('{userdocs}\KiwiMS'), False, False, True);
+    if SuppressibleMsgBox(CustomMessage('RemoveUserData'), mbConfirmation,
+                          MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+      DelTree(SettingsDir, True, True, True);
   end;
+
+  // The dirifempty entries were processed before this step, so the folders
+  // that only just became empty are removed here. With both delete flags
+  // False, DelTree removes a directory only if it is empty.
+  DelTree(UserDataDir, True, False, False);
+  DelTree(ExpandConstant('{userdocs}\KiwiMS'), True, False, False);
 end;
