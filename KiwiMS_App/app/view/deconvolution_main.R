@@ -3458,7 +3458,10 @@ server <- function(
                 file.path(Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report")
               )
               src <- src[dir.exists(src)][1]
-              dest <- file.path(temp, "report")
+              # tempdir() is per R process, not per Shiny session, so the
+              # session id keeps a second tab's report from wiping the copy a
+              # render in flight is reading.
+              dest <- file.path(temp, paste0("report_", session_id))
               unlink(dest, recursive = TRUE)
               dir.create(dest, recursive = TRUE, showWarnings = FALSE)
               if (!is.na(src)) {
@@ -3487,7 +3490,12 @@ server <- function(
               analysis_dest(),
               get_kiwims_version()["version"],
               get_kiwims_version()["date"],
-              temp
+              temp,
+              # The app root: the .qmd imports app/logic/conversion_functions,
+              # and box resolves that against box.path, which the render runs
+              # too far away from to find on its own (see
+              # deconvolution_execute.R for the same trap).
+              getwd()
             )
 
             # Start external report generation process
