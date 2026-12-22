@@ -85,8 +85,8 @@ test_that("ms_file_filter offers every supported extension", {
   spec <- strsplit(ms_file_filter(), "|", fixed = TRUE)[[1]]
   patterns <- strsplit(spec[2], ";", fixed = TRUE)[[1]]
   expect_setequal(patterns, paste0("*", ms_extensions()))
-  # An escape hatch for anything the registry grows before the dialog does.
-  expect_equal(spec[4], "*.*")
+  # No "All files" entry: it would only let an unreadable file be picked.
+  expect_length(spec, 2L)
 })
 
 test_that("is_ms_input separates Thermo files from Waters directories", {

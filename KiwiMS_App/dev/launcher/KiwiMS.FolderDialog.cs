@@ -186,11 +186,19 @@ namespace KiwiMS {
         string picked = ofd.FileName;
         if (String.IsNullOrEmpty(picked)) return null;
         if (File.Exists(picked)) return picked;
+        // A folder named outright - typed, or left in the box by the shell.
+        if (Directory.Exists(picked)) return picked;
 
-        // Either the sentinel, or a name typed by hand; both mean the folder
-        // it is in. A Waters .raw is itself a folder and arrives this way.
+        // Only the placeholder means "this folder". Anything else that does
+        // not exist is a typo or a file that moved; falling back to its
+        // directory would silently queue every sample in that directory
+        // instead of the one asked for, so cancel and let the user retry.
         string dir;
-        try { dir = Path.GetDirectoryName(picked); } catch { return null; }
+        try {
+          if (!String.Equals(Path.GetFileName(picked), FolderSentinel,
+                             StringComparison.OrdinalIgnoreCase)) return null;
+          dir = Path.GetDirectoryName(picked);
+        } catch { return null; }
         return (!String.IsNullOrEmpty(dir) && Directory.Exists(dir)) ? dir : null;
       }
     }

@@ -194,13 +194,14 @@ ms_formats_phrase <- function() {
 # listing and concluded only Waters folders were supported. Built from
 # `extensions` so the dialog shows exactly what is_ms_input() accepts, instead
 # of a second list that can drift. Format is the WinForms one:
-# "<label>|<patterns>|<label>|<patterns>".
+# "<label>|<patterns>". Deliberately only the one entry: an "All files" escape
+# hatch could never help (the filter is the registry), it would just let an
+# unreadable file be picked.
 #' @export
 ms_file_filter <- function() {
   patterns <- paste0("*", extensions)
   paste0(
     "Mass spectrometry data (", paste(patterns, collapse = "; "), ")|",
-    paste(patterns, collapse = ";"),
-    "|All files (*.*)|*.*"
+    paste(patterns, collapse = ";")
   )
 }

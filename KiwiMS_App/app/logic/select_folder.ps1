@@ -282,10 +282,14 @@ try {
             }
             if ($ofd.ShowDialog($anchor) -eq [System.Windows.Forms.DialogResult]::OK) {
                 $picked = $ofd.FileName
-                if ($picked -and (Test-Path -LiteralPath $picked -PathType Leaf)) {
+                if ($picked -and (Test-Path -LiteralPath $picked)) {
+                    # An existing file, or a folder named outright.
                     $result = $picked
                 }
-                elseif ($picked) {
+                elseif ($picked -and (Split-Path -Leaf $picked) -eq 'Select this folder') {
+                    # Only the placeholder means "this folder"; any other name
+                    # that does not exist is a typo, and answering with its
+                    # directory would quietly queue every sample in it.
                     $dir = Split-Path -LiteralPath $picked -Parent
                     if ($dir -and (Test-Path -LiteralPath $dir -PathType Container)) {
                         $result = $dir
