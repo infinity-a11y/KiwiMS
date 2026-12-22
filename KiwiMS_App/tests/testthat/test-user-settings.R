@@ -4,6 +4,7 @@ box::use(
   app/logic/user_settings[
     DEFAULT_SETTINGS_PROFILE,
     active_settings_profile,
+    active_settings_profile_changed,
     delete_settings_profile,
     get_default_user_settings,
     list_settings_profiles,
@@ -190,6 +191,25 @@ test_that("profiles round-trip and switching changes what is read", {
   expect_equal(read_user_settings()$peak_tolerance, 1)
   # The other profile is untouched by the switch
   expect_equal(read_user_settings("Intact")$peak_tolerance, 9)
+})
+
+test_that("a profile switch signals the forms built from the settings", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  rev <- function() shiny::isolate(active_settings_profile_changed())
+  save_user_settings(list(peak_tolerance = 9), "Intact")
+
+  before <- rev()
+  set_active_settings_profile(DEFAULT_SETTINGS_PROFILE)
+  expect_false(identical(rev(), before))
+  # Switching to the profile already active changes nothing
+  before <- rev()
+  set_active_settings_profile(DEFAULT_SETTINGS_PROFILE)
+  expect_identical(rev(), before)
+  # Deleting the active profile falls back, which is a switch too
+  set_active_settings_profile("Intact")
+  before <- rev()
+  delete_settings_profile("Intact")
+  expect_false(identical(rev(), before))
 })
 
 test_that("profiles are renamed and deleted, the default never", {

@@ -36,7 +36,13 @@ box::use(
       write_log,
       get_session_id,
     ],
-  app / logic / user_settings[read_user_settings, update_user_setting],
+  app /
+    logic /
+    user_settings[
+      active_settings_profile_changed,
+      read_user_settings,
+      update_user_setting
+    ],
   app / logic / session_restore[when_bound],
 )
 
@@ -95,6 +101,8 @@ server <- function(
 
     ## Analysis controls UI ----
     output$conversion_analysis_controls_ui <- shiny::renderUI({
+      # Rebuilt on a profile switch, so the next analysis uses its values
+      active_settings_profile_changed()
       saved <- read_user_settings()
       # The settings of a restored run over the saved defaults
       pt_default <- restore$peak_tolerance %||% saved$peak_tolerance

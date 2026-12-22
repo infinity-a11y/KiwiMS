@@ -2,6 +2,10 @@
 # Persistent key-value store for user preferences (LOCALAPPDATA/KiwiMS/settings/user_settings.rds)
 # Settings live in named profiles; one of them ("Default") is always present.
 
+box::use(
+  shiny[isolate, reactiveVal],
+)
+
 # Resolved per call, not once at load, so a test can point LOCALAPPDATA
 # somewhere else without reloading the module.
 settings_path <- function() {
@@ -111,6 +115,25 @@ migrate_settings <- function(stored) {
 #' @export
 DEFAULT_SETTINGS_PROFILE <- "Default"
 
+# The forms that feed a run (deconvolution, conversion sidebar) are built from
+# read_user_settings(), a plain file read with no invalidation of its own, so
+# switching the active profile would otherwise only repaint the settings modal
+# and leave the next run on the old profile's values. Bumped whenever the
+# active profile changes; one counter for the process, which serves a single
+# local user.
+active_profile_revision <- reactiveVal(0L)
+
+#' Reactive dependency on the active profile. Call it inside a reactive context
+#' (renderUI) to have that output rebuilt when the profile switches.
+#' @export
+active_settings_profile_changed <- function() {
+  active_profile_revision()
+}
+
+bump_active_profile <- function() {
+  active_profile_revision(isolate(active_profile_revision()) + 1L)
+}
+
 read_settings_store <- function() {
   # Guard with file.exists(): readRDS() emits a "cannot open compressed file"
   # warning before it errors, and tryCatch(error=) swallows only the error - the
@@ -162,8 +185,12 @@ active_settings_profile <- function() {
 set_active_settings_profile <- function(name) {
   store <- read_settings_store()
   if (name %in% names(store$profiles)) {
+    changed <- !identical(store$active, name)
     store$active <- name
     write_settings_store(store)
+    if (changed) {
+      bump_active_profile()
+    }
   }
 }
 
@@ -197,10 +224,14 @@ delete_settings_profile <- function(name) {
     return(FALSE)
   }
   store$profiles[[name]] <- NULL
-  if (identical(store$active, name)) {
+  was_active <- identical(store$active, name)
+  if (was_active) {
     store$active <- DEFAULT_SETTINGS_PROFILE
   }
   write_settings_store(store)
+  if (was_active) {
+    bump_active_profile()
+  }
   TRUE
 }
 
@@ -230,8 +261,12 @@ save_user_settings <- function(s, profile = NULL) {
   name <- trimws(if (is.null(profile)) store$active else profile)
   store$profiles[[name]] <- s
   # Saving under a name makes that profile the active one
+  switched <- !identical(store$active, name)
   store$active <- name
   write_settings_store(store)
+  if (switched) {
+    bump_active_profile()
+  }
 }
 
 #' @export
