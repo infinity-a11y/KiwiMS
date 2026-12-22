@@ -2170,6 +2170,10 @@ server <- function(id) {
     reset_button <- shiny$reactiveVal(0)
     configfile <- shiny$reactiveVal(restored$main$configfile)
     pending_config <- shiny$reactiveVal(NULL)
+    # Kept beside the pending table: the file input that carried it is part of
+    # the modal body and can be re-created before Confirm is clicked, which
+    # would leave input$experiment_config empty (KIWI-130)
+    pending_config_name <- shiny$reactiveVal(NULL)
     config_modal_state <- shiny$reactiveVal("upload")
     config_filename <- shiny$reactiveVal(restored$main$config_filename)
     # Modal opened from the Conversion module — offers applying the
@@ -2671,6 +2675,27 @@ server <- function(id) {
                       shiny$tags$td(
                         class = "settings-table-feedback",
                         shiny$uiOutput(ns("settings_peakthresh_feedback"))
+                      )
+                    ),
+                    shiny$tags$tr(
+                      shiny$tags$td(
+                        class = "settings-table-label",
+                        "Sample rate"
+                      ),
+                      shiny$tags$td(
+                        shiny$numericInput(
+                          ns("settings_massbins"),
+                          label = NULL,
+                          min = 0.1,
+                          max = 10,
+                          value = us$deconv_massbins,
+                          step = 0.1,
+                          width = "200px"
+                        )
+                      ),
+                      shiny$tags$td(
+                        class = "settings-table-feedback",
+                        shiny$uiOutput(ns("settings_massbins_feedback"))
                       )
                     ),
                     shiny$tags$tr(
@@ -3303,6 +3328,18 @@ server <- function(id) {
       settings_ok_tag("Valid")
     })
 
+    # Sample rate (mass bin size) — same bounds as the deconvolution sidebar
+    output$settings_massbins_feedback <- shiny$renderUI({
+      val <- input$settings_massbins
+      if (is.null(val) || is.na(val)) {
+        return(settings_err_tag("Enter a valid number"))
+      }
+      if (val < 0.1 || val > 10) {
+        return(settings_err_tag("Must be between 0.1 and 10 Da"))
+      }
+      settings_ok_tag("Valid")
+    })
+
     shiny$observeEvent(input$save_settings, {
       # --- Output path ---
       path <- settings_dest_picked()
@@ -3342,6 +3379,11 @@ server <- function(id) {
       p2 <- input$settings_peakthresh
       if (ok(p2) && p2 >= 0 && p2 <= 1) {
         current$deconv_peakthresh <- p2
+      }
+
+      mb <- input$settings_massbins
+      if (ok(mb) && mb >= 0.1 && mb <= 10) {
+        current$deconv_massbins <- mb
       }
 
       # Paired fields: save the pair only when both individually valid AND ordered;
@@ -3651,6 +3693,7 @@ server <- function(id) {
           Sample = c("sample_1", "sample_2", "sample_3"),
           Replicate = c("R1", "R1", "R2"),
           Protein = c("RACA", "RACA", "RACA"),
+          Protein_Mass = c("50122", "50122", "50122"),
           Well = c("A1", "A2", "A3"),
           Compound_Concentration = c(100, 200, 100),
           Concentration_Unit = c("nM", "nM", "nM"),
@@ -3661,6 +3704,7 @@ server <- function(id) {
           Compound_3 = c("Cmp3", "Cmp3", "Cmp4"),
           Compound_4 = c("Cmp4", "Cmp4", "Cmp5"),
           Compound_5 = c("Cmp5", "Cmp5", "Cmp6"),
+          Compound_1_Mass = c("133", "133", "287/133"),
           stringsAsFactors = FALSE
         )
         utils::write.csv2(example, file, row.names = FALSE)
@@ -3719,28 +3763,28 @@ server <- function(id) {
                 shiny$tags$td(shiny$tags$code("Compound_Concentration")),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "Numeric \u00b7 all filled or all empty \u00b7 displayed as \u201cConcentration\u201d"
+                  "Numeric, or a number with its unit (\u201c10 \u03bcM\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cConcentration\u201d"
                 )
               ),
               shiny$tags$tr(
                 shiny$tags$td(shiny$tags$code("Concentration_Unit")),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "M \u00b7 mM \u00b7 \u03bcM \u00b7 nM \u00b7 pM \u00b7 same value in every row \u00b7 preselects the Conc. Unit picker"
+                  "M \u00b7 mM \u00b7 \u03bcM \u00b7 nM \u00b7 pM \u00b7 same value in every row \u00b7 preselects the Conc. Unit picker \u00b7 may be left out when the values carry their unit"
                 )
               ),
               shiny$tags$tr(
                 shiny$tags$td(shiny$tags$code("Incubation_Time")),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "Numeric \u00b7 all filled or all empty \u00b7 displayed as \u201cTime\u201d"
+                  "Numeric, or a number with its unit (\u201c5 min\u201d, \u201c0.5 h\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cTime\u201d"
                 )
               ),
               shiny$tags$tr(
                 shiny$tags$td(shiny$tags$code("Time_Unit")),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "s \u00b7 min \u00b7 same value in every row \u00b7 preselects the Time Unit picker"
+                  "s \u00b7 min \u00b7 same value in every row \u00b7 preselects the Time Unit picker \u00b7 may be left out when the values carry their unit"
                 )
               ),
               shiny$tags$tr(
@@ -3748,6 +3792,22 @@ server <- function(id) {
                 shiny$tags$td(class = "config-col-required", "Min. 1"),
                 shiny$tags$td(
                   "Compound names \u00b7 no duplicates within a row"
+                )
+              ),
+              shiny$tags$tr(
+                shiny$tags$td(shiny$tags$code("Protein_Mass")),
+                shiny$tags$td(class = "config-col-optional", "Optional"),
+                shiny$tags$td(
+                  "Protein mass in Da \u00b7 several proteoforms separated by / \u00b7 feeds Magic Fill"
+                )
+              ),
+              shiny$tags$tr(
+                shiny$tags$td(
+                  shiny$tags$code("Compound_1_Mass \u2013 Compound_5_Mass")
+                ),
+                shiny$tags$td(class = "config-col-optional", "Optional"),
+                shiny$tags$td(
+                  "Mass shift in Da of the compound in the matching column \u00b7 several separated by / \u00b7 feeds Magic Fill"
                 )
               )
             )
@@ -3988,6 +4048,7 @@ server <- function(id) {
       # Clear pending first, switch UI (flush 1 → DOM element created with spinner),
       # then set data in the next flush so the spinner is visible.
       pending_config(NULL)
+      pending_config_name(input$experiment_config$name)
       config_modal_state("preview")
       df_captured <- df
       session$onFlushed(
@@ -4001,8 +4062,9 @@ server <- function(id) {
     # Confirm — write to configfile, store filename, close modal, toast
     commit_pending_config <- function() {
       configfile(pending_config())
-      config_filename(input$experiment_config$name)
+      config_filename(pending_config_name())
       pending_config(NULL)
+      pending_config_name(NULL)
       shiny$removeModal()
     }
 
@@ -4050,6 +4112,7 @@ server <- function(id) {
     # Cancel — discard pending, close modal
     shiny$observeEvent(input$cancel_config, {
       pending_config(NULL)
+      pending_config_name(NULL)
       shiny$removeModal()
     })
 
@@ -4058,6 +4121,7 @@ server <- function(id) {
       configfile(NULL)
       config_filename(NULL)
       pending_config(NULL)
+      pending_config_name(NULL)
       output$config_check <- shiny$renderUI(NULL)
       config_modal_state("upload")
       show_toast(
@@ -4073,6 +4137,7 @@ server <- function(id) {
     open_config_modal <- function(force_upload = FALSE, from_conversion = FALSE) {
       config_modal_from_conversion(from_conversion)
       pending_config(NULL)
+      pending_config_name(NULL)
       output$config_check <- shiny$renderUI(NULL)
       if (!force_upload && !is.null(configfile())) {
         config_modal_state("confirmed")
