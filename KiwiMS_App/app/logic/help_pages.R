@@ -860,7 +860,8 @@ samples_declaration_page <- function() {
         "Fill the table by typing, by pasting from a spreadsheet, or from an ",
         "experiment configuration (Configuration in the sidebar), which maps ",
         "the samples to their protein, compounds, concentration, time, well ",
-        "and replicate."
+        "and replicate. Micromolar may be written μM or uM there, in the ",
+        "Concentration_Unit column as well as behind a value (10 uM)."
       ),
       shiny::p(
         shiny::strong("Magic Fill"),

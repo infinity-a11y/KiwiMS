@@ -71,9 +71,11 @@ box::use(
   app/logic/helper_functions[
     config_declarations,
     config_mass_range,
+    config_units,
     fill_declaration_table,
     match_declared_in_sample,
     normalize_config_units,
+    read_config_file,
     validate_config
   ],
 )
@@ -2517,4 +2519,29 @@ test_that("unit spellings are accepted in the unit column too", {
   expect_equal(cfg$Incubation_Time, c(60, 120))
   expect_equal(cfg$Time_Unit, rep("min", 2))
   expect_length(validate_config(cfg), 0)
+})
+
+test_that("uM works wherever a concentration unit is read, in csv and xlsx", {
+  units <- c("uM", "um", " uM ", "\u00b5M", "\u03bcM")
+  cells <- c("10 uM", "10uM", "10 um", "10 \u00b5M", "10\u03bcM")
+  configs <- c(
+    lapply(units, function(u) {
+      cfg_min(Compound_Concentration = c(10, 10), Concentration_Unit = u)
+    }),
+    lapply(cells, function(v) cfg_min(Compound_Concentration = v))
+  )
+  for (cfg in configs) {
+    for (ext in c("csv", "xlsx")) {
+      file <- withr::local_tempfile(fileext = paste0(".", ext))
+      if (ext == "csv") {
+        utils::write.csv(cfg, file, row.names = FALSE, fileEncoding = "UTF-8")
+      } else {
+        openxlsx::write.xlsx(cfg, file)
+      }
+      res <- normalize_config_units(read_config_file(file, ext))
+      expect_length(validate_config(res), 0)
+      expect_equal(res$Compound_Concentration, c(10, 10))
+      expect_equal(config_units(res)$conc, "\u03bcM")
+    }
+  }
 })
