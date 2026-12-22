@@ -48,9 +48,11 @@ test_that("the preferred assignment defaults to the first rule", {
 
 test_that("the defaults carry the current settings version", {
   expect_identical(get_default_user_settings()$settings_version, 3L)
-  # So a file saved now is not migrated again
+  # So a file saved now is not migrated again. Asserted on the merged result,
+  # the form the application reads: migrate_settings() drops the stored version
+  # itself so the current one comes back in from the defaults.
   d <- get_default_user_settings()
-  expect_equal(migrate_settings(d), d)
+  expect_equal(merged(d), d)
 })
 
 # ---- Step 1: elution window -------------------------------------------------
@@ -187,6 +189,19 @@ test_that("a run copies the base configuration out of the settings folder", {
   expect_identical(conf_run_copy(src, run_dir), "")
 })
 
+test_that("a stored version is replaced by the current one", {
+  # A file written by an older release carries that release's version. It must
+  # not survive the merge: kept, every step below it would run again on every
+  # read, so a value the operator set back to an old default would be reverted
+  # for good.
+  once <- merged(list(deconv_endz = 50, settings_version = 1L))
+  expect_identical(once$settings_version, 3L)
+
+  deliberate <- once
+  deliberate$deconv_endz <- 50
+  expect_equal(merged(deliberate)$deconv_endz, 50)
+})
+
 # ---- Step 3: kinetics thresholds --------------------------------------------
 
 test_that("the kinetics thresholds keep the values they were fitted with", {
@@ -274,9 +289,9 @@ test_that("every profile is migrated, not just the active one", {
     for (key in grep("^kinetics_", names(d), value = TRUE)) {
       expect_equal(s[[key]], d[[key]])
     }
-    # The stored version is only rewritten on the next save, so it still reads
-    # back as written -- the same for the active profile and the others
-    expect_identical(s$settings_version, 1L)
+    # The migration replaces the stored version with the current one, so the
+    # steps do not run again -- the same for the active profile and the others
+    expect_identical(s$settings_version, 3L)
   }
 })
 

@@ -150,6 +150,13 @@ migrate_settings <- function(stored) {
   stored$deconv_time_window_applied <- NULL
   # The log folder is no longer a setting (logging.R)
   stored$log_dir <- NULL
+  # The steps above have run, so the file is current. Dropping the stored
+  # version lets get_default_user_settings() supply the one of this release,
+  # which the next save persists. Kept, the old version would win on merging
+  # and the file would never advance: every step would run again on every
+  # read, reverting for good a value the operator deliberately set back to an
+  # old default (a max charge of 50, say).
+  stored$settings_version <- NULL
   stored
 }
 
