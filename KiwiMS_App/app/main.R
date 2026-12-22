@@ -2569,6 +2569,27 @@ server <- function(id) {
                       )
                     ),
                     shiny$tags$tr(
+                      shiny$tags$td(
+                        class = "settings-table-label",
+                        "Sample rate"
+                      ),
+                      shiny$tags$td(
+                        shiny$numericInput(
+                          ns("settings_massbins"),
+                          label = NULL,
+                          min = 0.1,
+                          max = 10,
+                          value = us$deconv_massbins,
+                          step = 0.1,
+                          width = "200px"
+                        )
+                      ),
+                      shiny$tags$td(
+                        class = "settings-table-feedback",
+                        shiny$uiOutput(ns("settings_massbins_feedback"))
+                      )
+                    ),
+                    shiny$tags$tr(
                       shiny$tags$td(class = "settings-table-label"),
                       shiny$tags$td(
                         colspan = "2",
@@ -3107,6 +3128,18 @@ server <- function(id) {
       settings_ok_tag("Valid")
     })
 
+    # Sample rate (mass bin size) — same bounds as the deconvolution sidebar
+    output$settings_massbins_feedback <- shiny$renderUI({
+      val <- input$settings_massbins
+      if (is.null(val) || is.na(val)) {
+        return(settings_err_tag("Enter a valid number"))
+      }
+      if (val < 0.1 || val > 10) {
+        return(settings_err_tag("Must be between 0.1 and 10 Da"))
+      }
+      settings_ok_tag("Valid")
+    })
+
     shiny$observeEvent(input$save_settings, {
       # --- Output path ---
       path <- settings_dest_picked()
@@ -3146,6 +3179,11 @@ server <- function(id) {
       p2 <- input$settings_peakthresh
       if (ok(p2) && p2 >= 0 && p2 <= 1) {
         current$deconv_peakthresh <- p2
+      }
+
+      mb <- input$settings_massbins
+      if (ok(mb) && mb >= 0.1 && mb <= 10) {
+        current$deconv_massbins <- mb
       }
 
       # Paired fields: save the pair only when both individually valid AND ordered;

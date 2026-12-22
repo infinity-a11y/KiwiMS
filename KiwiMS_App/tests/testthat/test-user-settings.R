@@ -124,3 +124,42 @@ test_that("a migrated file saved again keeps the new defaults", {
   expect_identical(once$settings_version, 2L)
   expect_equal(merged(once), once)
 })
+
+# Each default of the Settings modal needs three parts that are written apart
+# from each other: the input in the modal, the reset handler, and the branch in
+# the save handler. "Sample rate" had only the reset, so the stored value could
+# never be changed there (KIWI-127). Checked over the source because the modal
+# lives inside main.R's server and has no seam to call.
+test_that("every default the Settings modal resets has an input and is saved", {
+  src <- paste(
+    readLines(file.path(kiwims_app_root(), "app", "main.R"), warn = FALSE),
+    collapse = "\n"
+  )
+  reset_body <- function(fn) {
+    block <- sub(
+      paste0("(?s).*?", fn, " <- function\\(\\) \\{(.*?)\n    \\}\n.*"),
+      "\\1",
+      src,
+      perl = TRUE
+    )
+    unique(unlist(regmatches(
+      block,
+      gregexpr("settings_[A-Za-z0-9_]+", block)
+    )))
+  }
+
+  for (fn in c("do_reset_deconv", "do_reset_conv")) {
+    keys <- reset_body(fn)
+    expect_gt(length(keys), 0)
+    for (key in keys) {
+      expect_true(
+        grepl(paste0('ns\\("', key, '"\\)'), src),
+        info = paste(fn, key, "has no input in the modal")
+      )
+      expect_true(
+        grepl(paste0("input\\$", key, "\\b"), src),
+        info = paste(fn, key, "is never read back when saving")
+      )
+    }
+  }
+})
