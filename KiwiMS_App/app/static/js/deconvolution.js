@@ -22,62 +22,78 @@ document.addEventListener('DOMContentLoaded', function () {
   document.body.addEventListener('click', h, true);
 });
 
-// Spectrum busy state (see spectrum_busy() in deconvolution_main.R)
-// The server is done with a spectrum well before it is on screen: "Show All"
+// Plot busy state (see spectrum_busy() in deconvolution_main.R and the
+// overview spectrum in conversion_main.R; loaded for the whole page)
+// The server is done with a figure well before it is on screen: "Show All"
 // sends every spectrum of the run, and plotly takes seconds to draw that
 // scene. So the server only raises the spinner, as its render starts, and it
 // is lifted here once plotly has drawn the new figure (or the render failed).
 //   {output, host, block}  spinner over #host until #output is drawn; with
 //                          block, the page-wide wait-cursor overlay as well
-//   {}                     lift now (reset, abort)
+//                          (host may be left out for the overlay alone)
+//   {output, off}          lift that output's state now (render aborted)
+//   {}                     lift everything (reset)
 // Lifting after a draw sets the input <output>_drawn for the server.
+// One state per output: plots of different modules are drawn independently,
+// and one of them going busy must not orphan another that is still drawing.
 (function () {
-  var pending = null;
+  var pending = {};
+  var raised = false;
 
-  function blocker(on) {
+  function blocker() {
     var el = document.getElementById('blocking-overlay');
-    if (el) el.style.display = on ? 'block' : 'none';
+    var on = Object.keys(pending).some(function (k) { return pending[k].block; });
+    // The overlay is one page-wide element that the server also raises
+    // directly (a samples upload holds it across several observers, KIWI-130),
+    // so a plot that never raised it must not take it down either.
+    if (!el || (!on && !raised)) return;
+    el.style.display = on ? 'block' : 'none';
+    raised = on;
   }
 
   function lift(p, notify) {
-    if (!p || p !== pending) return;
-    pending = null;
+    if (!p || pending[p.output] !== p) return;
+    delete pending[p.output];
     clearTimeout(p.timer);
-    var host = document.getElementById(p.host);
+    var host = p.host && document.getElementById(p.host);
     if (host) host.classList.remove('is-busy');
-    if (p.block) blocker(false);
+    blocker();
     if (notify) {
       Shiny.setInputValue(p.output + '_drawn', Date.now(), { priority: 'event' });
     }
   }
 
-  Shiny.addCustomMessageHandler('decon-spectrum-busy', function (msg) {
-    if (!msg.output) return lift(pending, false);
+  Shiny.addCustomMessageHandler('kiwi-plot-busy', function (msg) {
+    if (!msg.output) {
+      return Object.keys(pending).forEach(function (k) { lift(pending[k], false); });
+    }
+    var prev = pending[msg.output];
+    if (msg.off) return lift(prev, false);
     // A render that follows one still being drawn keeps its blocking
-    var block = !!msg.block || !!(pending && pending.block);
-    if (pending) clearTimeout(pending.timer);
+    var block = !!msg.block || !!(prev && prev.block);
+    if (prev) clearTimeout(prev.timer);
     var p = { output: msg.output, host: msg.host, block: block, seen: false };
     // Never leave the page blocked should no draw ever come
     p.timer = setTimeout(function () { lift(p, true); }, 120000);
-    pending = p;
-    var host = document.getElementById(p.host);
+    pending[msg.output] = p;
+    var host = p.host && document.getElementById(p.host);
     if (host) host.classList.add('is-busy');
-    if (block) blocker(true);
+    blocker();
   });
 
   // Draws before the new value arrived belong to the figure being replaced
   $(document).on('shiny:value', function (e) {
-    if (pending && e.name === pending.output) pending.seen = true;
+    if (pending[e.name]) pending[e.name].seen = true;
   });
 
   $(document).on('shiny:error', function (e) {
-    if (pending && e.name === pending.output) lift(pending, true);
+    lift(pending[e.name], true);
   });
 
   // Two frames on, so the figure is painted when the spinner goes
   $(document).on('plotly_afterplot', function (e) {
-    var p = pending;
-    if (!p || !p.seen || e.target.id !== p.output) return;
+    var p = pending[e.target.id];
+    if (!p || !p.seen) return;
     requestAnimationFrame(function () {
       requestAnimationFrame(function () { lift(p, true); });
     });

@@ -26,7 +26,8 @@ box::use(
       op,
       rxn,
     ],
-  app / logic / conversion_constants[kinetics_settings, run_limits],
+  app / logic / conversion_constants[run_limits],
+  app / logic / user_settings[resolve_kinetics_settings],
 )
 
 html_sub <- htmltools::tags$sub
@@ -117,6 +118,9 @@ ratio_title <- function() {
 
 # The ± and the bracketed interval on the kinact, KI and kinact/KI cards
 global_error_note <- function(symbol) {
+  # The thresholds in force, not the built-in defaults: the analyst can
+  # change them in the settings modal (Kinetics)
+  ks <- resolve_kinetics_settings()
   shiny::p(
     shiny::strong("± on the card"),
     " is the standard error of ",
@@ -124,9 +128,11 @@ global_error_note <- function(symbol) {
     " in the global fit: how precisely the fit determines the parameter, ",
     "not the spread of the measurements. The bracketed ",
     shiny::strong("95 % CI"),
-    " is a bootstrap interval from ",
-    kinetics_settings$bootstrap_n,
-    " refits of the same fit with resampled residuals. It is the more ",
+    " is a bootstrap interval from repeated refits of the same fit with ",
+    "resampled residuals (currently ",
+    ks$bootstrap_n,
+    "; Settings → Kinetics, and the fit log records what a result was ",
+    "fitted with). It is the more ",
     "reliable range of the two, because it does not assume the estimate is ",
     "normally distributed."
   )
@@ -138,6 +144,17 @@ replicate_note <- function() {
     "Repeated injections of one incubation declared as replicates make them ",
     "too narrow; the Samples Declaration help explains how to declare ",
     "replicates."
+  )
+}
+
+# The kinetics pages quote the thresholds in force, which need not be the ones
+# the result on screen was fitted with: a result keeps the thresholds of its
+# run (compute_kinact_ki() stores them) until it is fitted again.
+kinetics_settings_note <- function() {
+  help_note(
+    "The limits quoted here are the current settings (Settings → Kinetics). ",
+    "A fit made before they were changed keeps the limits it ran with; the ",
+    "protocol log of that run records them."
   )
 }
 
@@ -705,6 +722,12 @@ max_stoichiometry_page <- function() {
       "that an unrelated peak matches by coincidence. Choose the highest ",
       "stoichiometry that is chemically plausible, and make sure the mass ",
       "range of the deconvolution reaches the heaviest complex."
+    ),
+    shiny::p(
+      "The Max. Stoichiometry Observed card in the Summary shows the highest ",
+      "stoichiometry the run actually assigned, over the preferred readings ",
+      "of all samples, against the setting it was searched with. An observed ",
+      "value well below the setting means the cap was never approached."
     )
   )
 }
@@ -797,8 +820,9 @@ samples_declaration_page <- function() {
   help_modal(
     "Samples Declaration",
     shiny::p(
-      "Continue from a deconvolution or upload a deconvolution result ",
-      "(.db). Then tell KiwiMS what each sample contains: its protein, its ",
+      "Continue from a deconvolution, or pick a deconvolution result (.db) ",
+      "with Select File - which opens in the default input folder from ",
+      "Settings. Then tell KiwiMS what each sample contains: its protein, its ",
       "compound(s) and, for a kinetics analysis, the compound concentration ",
       "and incubation time."
     ),
@@ -1567,6 +1591,9 @@ binding_analysis_page <- function() {
 }
 
 kinact_page <- function() {
+  # The thresholds in force, not the built-in defaults: the analyst can
+  # change them in the settings modal (Kinetics)
+  ks <- resolve_kinetics_settings()
   help_modal(
     k_inact(),
     shiny::p(
@@ -1590,19 +1617,20 @@ kinact_page <- function() {
         " visibly levels off within the measured concentrations. KiwiMS tests ",
         "this in the global fit: the curved (hyperbolic) model must describe ",
         "the data significantly better than a straight line (F-test, p < ",
-        kinetics_settings$curvature_alpha,
+        ks$curvature_alpha,
         "), and ",
         K_i(),
         " must be determined to within ±",
-        kinetics_settings$ki_max_rel_se * 100,
+        ks$ki_max_rel_se * 100,
         " % and lie no higher than ",
-        kinetics_settings$ki_max_over_conc,
+        ks$ki_max_over_conc,
         " times the highest concentration. Otherwise only ",
         k_inact(),
         "/",
         K_i(),
         " is reported; higher concentrations are needed to separate them."
-      )
+      ),
+      kinetics_settings_note()
     ),
     replicate_note()
   )
@@ -1765,6 +1793,9 @@ diag_residuals_page <- function() {
 }
 
 diag_plateaus_page <- function() {
+  # The thresholds in force, not the built-in defaults: the analyst can
+  # change them in the settings modal (Kinetics)
+  ks <- resolve_kinetics_settings()
   help_modal(
     "Plateau per Concentration",
     shiny::p(
@@ -1789,14 +1820,15 @@ diag_plateaus_page <- function() {
     shiny::p(
       "A plateau can only be measured when the curve gets close to it. ",
       "Concentrations reaching at least ",
-      kinetics_settings$plateau_min_reached * 100,
+      ks$plateau_min_reached * 100,
       " % of it get a plateau of their own in the global fit; the others ",
       "share one. Well-reached plateaus should be similar, as the kinetic ",
       "model assumes one maximum occupancy. Plateaus differing by more than ",
-      kinetics_settings$plateau_max_spread,
+      ks$plateau_max_spread,
       " percentage points raise a warning; they can point at compound ",
       "depletion or instability."
     ),
+    kinetics_settings_note(),
     shiny::p(
       "Settings → Fit Binding Axis to Values (on by default) limits the ",
       "binding axis to the values shown, with a margin of at least 5 ",
@@ -2015,6 +2047,9 @@ plateau_page <- function() {
 }
 
 completion_page <- function() {
+  # The thresholds in force, not the built-in defaults: the analyst can
+  # change them in the settings modal (Kinetics)
+  ks <- resolve_kinetics_settings()
   help_modal(
     "Curve Completion",
     shiny::p(
@@ -2032,7 +2067,7 @@ completion_page <- function() {
     ),
     shiny::p(
       "A curve that gets at least ",
-      round(100 * kinetics_settings$plateau_min_reached),
+      round(100 * ks$plateau_min_reached),
       " % of the way has a plateau of its own in the global fit. Curves that ",
       "are still rising share one plateau: on their own they cannot tell the ",
       "plateau from the rate, and a free plateau there could distort ",
@@ -2040,7 +2075,8 @@ completion_page <- function() {
       "/",
       K_i(),
       "."
-    )
+    ),
+    kinetics_settings_note()
   )
 }
 

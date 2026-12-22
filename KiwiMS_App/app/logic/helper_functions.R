@@ -6,6 +6,16 @@ box::use(
   httr[add_headers, content, GET, status_code, timeout],
   minpack.lm[nlsLM],
   plyr[ddply, rename],
+  openxlsx[
+    addStyle,
+    addWorksheet,
+    createStyle,
+    createWorkbook,
+    freezePane,
+    saveWorkbook,
+    setColWidths,
+    writeData
+  ],
   readxl[read_excel],
   shiny[div, HTML, icon, NS, span],
   stringr[str_split_fixed],
@@ -766,6 +776,69 @@ make_KI_plots_png <- function(
 }
 
 # ---- Experiment config helpers ----
+
+# The rows offered as a starting point in the upload dialog. One definition
+# for both downloads so the .csv and the .xlsx cannot drift apart.
+#' @export
+example_config <- function() {
+  data.frame(
+    Sample = c("sample_1", "sample_2", "sample_3"),
+    Replicate = c("R1", "R1", "R2"),
+    Protein = c("RACA", "RACA", "RACA"),
+    Protein_Mass = c("50122", "50122", "50122"),
+    Well = c("A1", "A2", "A3"),
+    Compound_Concentration = c(100, 200, 100),
+    Concentration_Unit = c("nM", "nM", "nM"),
+    Incubation_Time = c(120, 120, 60),
+    Time_Unit = c("s", "s", "s"),
+    Compound_1 = c("Cmp1", "Cmp1", "Cmp2"),
+    Compound_2 = c("Cmp2", "Cmp2", "Cmp3"),
+    Compound_3 = c("Cmp3", "Cmp3", "Cmp4"),
+    Compound_4 = c("Cmp4", "Cmp4", "Cmp5"),
+    Compound_5 = c("Cmp5", "Cmp5", "Cmp6"),
+    Compound_1_Mass = c("133", "133", "287/133"),
+    stringsAsFactors = FALSE
+  )
+}
+
+# Excel does not open a .csv as a table: it has to be split by delimiter and
+# every column retyped by hand, and whether the decimal separator survives
+# depends on the locale. The workbook ships the same rows already typed --
+# the two numeric columns as numbers, every other column as text, so Well
+# "A1" and the unit symbols stay the strings validate_config() expects even
+# after the user edits a cell.
+#' @export
+write_example_config_xlsx <- function(file) {
+  df <- example_config()
+  numeric_cols <- which(
+    names(df) %in% c("Compound_Concentration", "Incubation_Time")
+  )
+  text_cols <- setdiff(seq_along(df), numeric_cols)
+  # Cover every row a config may hold, not just the example rows: cells the
+  # user fills in later must be text too, or Excel turns "12-3" into a date
+  # and drops the leading zero from "001". +1: the header occupies row 1.
+  rows <- seq_len(run_limits$max_samples) + 1
+
+  wb <- createWorkbook()
+  addWorksheet(wb, "Config")
+  writeData(
+    wb,
+    1,
+    df,
+    headerStyle = createStyle(textDecoration = "bold")
+  )
+  addStyle(
+    wb,
+    1,
+    createStyle(numFmt = "@"),
+    rows = rows,
+    cols = text_cols,
+    gridExpand = TRUE
+  )
+  setColWidths(wb, 1, seq_along(df), widths = "auto")
+  freezePane(wb, 1, firstRow = TRUE)
+  saveWorkbook(wb, file, overwrite = TRUE)
+}
 
 #' @export
 read_config_file <- function(path, ext) {

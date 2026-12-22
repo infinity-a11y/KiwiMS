@@ -20,6 +20,11 @@ tryCatch(
     kiwims_version <- args[7]
     kiwims_date <- args[8]
     temp_dir <- args[9]
+    # The .qmd imports app/logic/conversion_functions. The render runs in a
+    # copy of app/report under the temp folder, where box finds nothing, so
+    # point it at the app root. The environment variable rather than the
+    # option: quarto renders in a child process, which inherits the former.
+    Sys.setenv(R_BOX_PATH = args[10])
   },
   error = function(e) {
     message("Error setting render parameters: ", e$message)
@@ -69,7 +74,17 @@ tryCatch(
       basename(log_path)
     )
 
-    file.rename(from = filename, to = file.path(results_dir, filename_id))
+    # Not file.rename(): the render runs in the system temp folder and the
+    # results directory is wherever the user put it, so the move can cross
+    # volumes - which file.rename reports by returning FALSE, leaving the
+    # tryCatch below none the wiser.
+    copied <- file.copy(
+      filename,
+      file.path(results_dir, filename_id),
+      overwrite = TRUE
+    )
+    if (!copied) stop("Could not copy the report to ", results_dir)
+    unlink(filename)
   },
   error = function(e) {
     message("Error saving report: ", e$message)
