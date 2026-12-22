@@ -38,11 +38,17 @@ document.addEventListener('DOMContentLoaded', function () {
 // and one of them going busy must not orphan another that is still drawing.
 (function () {
   var pending = {};
+  var raised = false;
 
   function blocker() {
     var el = document.getElementById('blocking-overlay');
     var on = Object.keys(pending).some(function (k) { return pending[k].block; });
-    if (el) el.style.display = on ? 'block' : 'none';
+    // The overlay is one page-wide element that the server also raises
+    // directly (a samples upload holds it across several observers, KIWI-130),
+    // so a plot that never raised it must not take it down either.
+    if (!el || (!on && !raised)) return;
+    el.style.display = on ? 'block' : 'none';
+    raised = on;
   }
 
   function lift(p, notify) {
@@ -293,4 +299,96 @@ document.addEventListener('DOMContentLoaded', function () {
     all[j].focus();
     all[j].scrollIntoView({ block: 'nearest' });
   });
+})();
+
+// Tab through the deconvolution parameters (Configure Spectrum Deconvolution)
+// Each parameter sits beside a "Save Setting" button, and bslib gives every
+// tooltip trigger its own tabindex="0" (see getOrCreateTriggerEl), so Tab
+// used to stop three times per parameter: the field, the tooltip wrapper, and
+// the button inside it. Two of those are fixed here:
+//   - the wrapper stop is a duplicate of the control it wraps; it only
+//     carried the tooltip text, which moves onto the control as its
+//     accessible name (the icon-only buttons had none worth hearing)
+//   - a save button is a tab stop only while the field differs from the
+//     saved default, i.e. only while pressing it would do anything
+// Nothing becomes unreachable: every default is also editable in Settings,
+// and a save button that can act is always in the tab order. A field focused
+// from the keyboard has its value selected so it can be overtyped; focusing
+// it with the mouse still places the caret.
+(function () {
+  var CARD = '.deconvolution-init-ui-wrapper';
+  var FIELD = '.deconv-param-input input, .deconv-param-input-adv input,' +
+    ' .deconv-param-input-adv select';
+
+  function saveBtn(field) {
+    var row = field.closest('.save-default-button');
+    return row && row.querySelector('.save-button button');
+  }
+
+  // A save button only answers for a value that is not the stored default
+  function gate(field) {
+    var btn = saveBtn(field);
+    if (btn) btn.tabIndex = field.value === field.dataset.kiwiDefault ? -1 : 0;
+  }
+
+  function tidy() {
+    var card = document.querySelector(CARD);
+    if (!card) return;
+
+    card.querySelectorAll('.save-button, .tooltip-bttn').forEach(function (w) {
+      var btn = w.querySelector('button');
+      if (!btn || w.tabIndex < 0) return;
+      w.tabIndex = -1;
+      var tip = w.closest('bslib-tooltip');
+      var text = tip && tip.firstElementChild !== w &&
+        tip.firstElementChild.textContent.trim();
+      if (text && !btn.getAttribute('aria-label')) {
+        btn.setAttribute('aria-label', text);
+      }
+    });
+
+    card.querySelectorAll(FIELD).forEach(function (f) {
+      // The value the card was rendered with is the saved default
+      if (f.dataset.kiwiDefault === undefined) f.dataset.kiwiDefault = f.value;
+      gate(f);
+    });
+  }
+
+  function fieldOf(e) {
+    var t = e.target;
+    return t && t.closest && t.closest(CARD) && t.matches(FIELD) ? t : null;
+  }
+
+  // jQuery, not addEventListener: selectize (the peaknorm select) and Shiny's
+  // update*Input fire change/input with jQuery .trigger() on the hidden
+  // control, which never reaches a native listener.
+  $(document).on('input change', function (e) {
+    var f = fieldOf(e);
+    if (f) gate(f);
+  });
+
+  // Saving makes the current value the default, so the button steps aside
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('.save-button button');
+    if (!btn || !btn.closest(CARD)) return;
+    var f = btn.closest('.save-default-button').querySelector(FIELD);
+    if (f) {
+      f.dataset.kiwiDefault = f.value;
+      gate(f);
+    }
+  });
+
+  // :focus-visible is the browser's own "arrived here by keyboard" answer
+  document.addEventListener('focusin', function (e) {
+    var f = fieldOf(e);
+    if (f && f.select && f.matches(':focus-visible')) f.select();
+  });
+
+  // The card is a renderUI output, so re-run whenever it is drawn again
+  $(document).on('shiny:value', function (e) {
+    if (!/-deconvolution_ui$/.test(e.name)) return;
+    requestAnimationFrame(tidy);
+  });
+
+  document.addEventListener('DOMContentLoaded', tidy);
 })();

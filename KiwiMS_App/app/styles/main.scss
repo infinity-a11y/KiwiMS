@@ -989,6 +989,26 @@ input[type="number"]::-webkit-inner-spin-button {
   border-color: #7777f9;
 }
 
+/* A checkbox is toggled by its box or by its label, so both show the pointer.
+   Covers Shiny checkboxes (input nested in the label) and material switches
+   (a .material-switch holds the input, the empty switch track label and the
+   text label; with right = FALSE the text label comes before the input, so
+   the whole switch is matched rather than a sibling of the input). Disabled
+   ones keep the plain arrow for the disabled UI narrative; the runtime
+   .disabled / .checkbox-disable markers are handled where those classes are
+   styled. */
+input[type="checkbox"],
+.checkbox label,
+.material-switch label {
+  cursor: pointer;
+}
+
+input[type="checkbox"]:disabled,
+.checkbox label:has(input[type="checkbox"]:disabled),
+.material-switch:has(input[type="checkbox"]:disabled) label {
+  cursor: default;
+}
+
 /* --- Progress Bars --- */
 .progress {
   height: 2em;

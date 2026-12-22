@@ -132,7 +132,10 @@ box::use(
   app /
     logic /
     helper_functions[
+      config_declarations,
       config_units,
+      fill_declaration_table,
+      match_declared_in_sample,
     ],
   app / logic / deconvolution_functions[spectrum_plot, unmatched_trace_tag, ],
   app /
@@ -1067,10 +1070,7 @@ server <- function(
           validate_decon_db(file_path)
         }
         if (!is.null(db_err)) {
-          shinyjs::runjs(paste0(
-            'document.getElementById("blocking-overlay").style.display ',
-            '= "none";'
-          ))
+          unblock_ui()
           shinyjs::enable("samples_fileinput")
           shinyjs::removeClass(
             selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
@@ -1160,6 +1160,27 @@ server <- function(
       declaration_vars$sample_table_status <- observe_sample_table(table)
     }
 
+    # The blocking overlay is a single page-wide element, so whoever hides it
+    # hides it for everyone. Several observers end with a hide although they
+    # did not raise the overlay themselves — the protein and compound table
+    # status observers for instance run on their own schedule (their table
+    # input arrives debounced, and the declaration re-render a samples upload
+    # causes sends it again), so they released the block a samples upload was
+    # still holding. Every control on the page, the Experiment Configuration
+    # button included, was clickable again while the sample table was still
+    # half-built. Every release in this module goes through here, so only the
+    # samples upload itself (finish_sample_upload() / the Sample Table Status
+    # Observer) can lift its own block. (KIWI-130)
+    unblock_ui <- function() {
+      if (!is.null(shiny::isolate(sample_upload_pending()))) {
+        return(invisible(NULL))
+      }
+      shinyjs::runjs(paste0(
+        'document.getElementById("blocking-overlay").style.display ',
+        '= "none";'
+      ))
+    }
+
     # Completes a pending upload the Sample Table Status Observer has not
     # completed, i.e. when the rendered table came back unchanged
     finish_sample_upload <- function(upload_id) {
@@ -1168,13 +1189,11 @@ server <- function(
         return(invisible(NULL))
       }
       sample_upload_pending(NULL)
+      # Released on every way out, a failing table validation included
+      on.exit(unblock_ui(), add = TRUE)
 
       activate_sample_table_ui(clean_sample_table(
         shiny::isolate(sample_table_data())
-      ))
-      shinyjs::runjs(paste0(
-        'document.getElementById("blocking-overlay").style.display ',
-        '= "none";'
       ))
     }
 
@@ -1322,6 +1341,135 @@ server <- function(
       )
     }
 
+    ## Magic fill ----
+    # One button for the conveniences that only ever add: the declaration
+    # tables from the mass columns of the config, and the protein/compounds of
+    # a sample from its own name. Every step skips a cell that already has a
+    # value, so nothing the user typed is overwritten, and the toast names
+    # what was filled.
+    fill_declarations_from_config <- function() {
+      decls <- config_declarations(config_file())
+      notes <- character()
+      for (type in c("Protein", "Compound")) {
+        active <- if (type == "Protein") {
+          declaration_vars$protein_table_active
+        } else {
+          declaration_vars$compound_table_active
+        }
+        # A saved table is read-only until Edit is clicked
+        if (length(decls[[type]]) == 0 || isFALSE(active)) {
+          next
+        }
+        data_rv <- if (type == "Protein") {
+          protein_table_data
+        } else {
+          compound_table_data
+        }
+        res <- fill_declaration_table(data_rv(), decls[[type]], type)
+        if (length(res$filled) == 0) {
+          next
+        }
+        data_rv(res$table)
+        if (type == "Protein") {
+          declaration_vars$protein_table_disabled <- FALSE
+          protein_table_trigger(protein_table_trigger() + 1)
+        } else {
+          declaration_vars$compound_table_disabled <- FALSE
+          compound_table_trigger(compound_table_trigger() + 1)
+        }
+        notes <- c(notes, paste0(
+          length(res$filled), " ", tolower(type), "(s): ",
+          paste(res$filled, collapse = ", ")
+        ))
+      }
+      notes
+    }
+
+    fill_samples_from_names <- function() {
+      tbl <- sample_table_data()
+      if (
+        is.null(tbl) ||
+          nrow(tbl) == 0 ||
+          isTRUE(declaration_vars$samples_confirmed)
+      ) {
+        return(character(0))
+      }
+      proteins <- protein_table_data()[["Protein"]]
+      compounds <- compound_table_data()[["Compound"]]
+      cmp_cols <- intersect(paste("Compound", 1:5), names(tbl))
+
+      empty <- function(x) is.na(x) || !nzchar(trimws(as.character(x)))
+      n_prot <- 0L
+      n_cmp <- 0L
+      for (i in seq_len(nrow(tbl))) {
+        sample_name <- as.character(tbl$Sample[i])
+        if ("Protein" %in% names(tbl) && empty(tbl$Protein[i])) {
+          hit <- match_declared_in_sample(sample_name, proteins)
+          # Two proteins named in one sample name is not a decision to guess
+          if (length(hit) == 1) {
+            tbl$Protein[i] <- hit
+            n_prot <- n_prot + 1L
+          }
+        }
+        if (length(cmp_cols) == 0) {
+          next
+        }
+        in_row <- trimws(as.character(unlist(tbl[i, cmp_cols])))
+        hits <- setdiff(
+          match_declared_in_sample(sample_name, compounds),
+          in_row[!is.na(in_row) & nzchar(in_row)]
+        )
+        for (col in cmp_cols) {
+          if (length(hits) == 0) {
+            break
+          }
+          if (empty(tbl[[col]][i])) {
+            tbl[[col]][i] <- hits[1]
+            hits <- hits[-1]
+            n_cmp <- n_cmp + 1L
+          }
+        }
+      }
+
+      if (n_prot == 0L && n_cmp == 0L) {
+        return(character(0))
+      }
+      sample_table_data(tbl)
+      sample_table_trigger(sample_table_trigger() + 1)
+      paste0(
+        "from sample names: ", n_prot, " protein and ", n_cmp,
+        " compound cell(s)"
+      )
+    }
+
+    shiny::observeEvent(
+      conversion_sidebar_vars$magic_fill_clicked(),
+      {
+        shiny::req(conversion_sidebar_vars$magic_fill_clicked() > 0)
+        notes <- c(fill_declarations_from_config(), fill_samples_from_names())
+        if (length(notes) == 0) {
+          shinyWidgets::show_toast(
+            title = "Nothing left to fill.",
+            text = NULL,
+            type = "info",
+            timer = 4000,
+            timerProgressBar = TRUE
+          )
+        } else {
+          write_log(paste("Magic fill:", paste(notes, collapse = "; ")))
+          shinyWidgets::show_toast(
+            title = "Magic fill",
+            text = paste(notes, collapse = "\n"),
+            type = "success",
+            timer = 6000,
+            timerProgressBar = TRUE
+          )
+        }
+      },
+      ignoreInit = TRUE,
+      label = "Magic Fill"
+    )
+
     ## Replicate column — refresh when config changes ----
     shiny::observeEvent(
       config_file(),
@@ -1403,10 +1551,7 @@ server <- function(
         )
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       priority = 100,
       label = "Protein Table Status Observer"
@@ -1436,10 +1581,7 @@ server <- function(
         )
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       priority = 100,
       label = "Compound Table Status Observer"
@@ -1518,12 +1660,10 @@ server <- function(
           activate_sample_table_ui(clean_sample_table(samples_table_input))
         }
 
-        # Unblock UI
+        # Unblock UI — this observer completes the upload it was waiting for,
+        # so the pending mark goes first (see unblock_ui())
         sample_upload_pending(NULL)
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       priority = 100,
       label = "Sample Table Status Observer"
@@ -1869,10 +2009,7 @@ server <- function(
                 timerProgressBar = TRUE
               )
               # Release the overlay the handler put up before bailing out
-              shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "none";'
-              ))
+              unblock_ui()
               return()
             }
           }
@@ -1880,10 +2017,7 @@ server <- function(
           # The checked table can lag the last click on an Include box by the
           # debounce; never hand on a table without samples
           if (!any(sample_inclusion(raw_input))) {
-            shinyjs::runjs(paste0(
-              'document.getElementById("blocking-overlay").style.display ',
-              '= "none";'
-            ))
+            unblock_ui()
             return()
           }
 
@@ -1944,10 +2078,7 @@ server <- function(
         }
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       ignoreInit = TRUE,
       label = "Confirm Table Event"
@@ -2039,10 +2170,7 @@ server <- function(
           db_path <- deconvolution_main_vars$continue_conversion()
           db_err <- validate_decon_db(db_path)
           if (!is.null(db_err)) {
-            shinyjs::runjs(paste0(
-              'document.getElementById("blocking-overlay").style.display ',
-              '= "none";'
-            ))
+            unblock_ui()
             shinyWidgets::show_toast(db_err, type = "info", timer = 6000)
             return()
           }
@@ -2078,10 +2206,7 @@ server <- function(
         }
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       ignoreInit = TRUE,
       label = "Deconvolution Results Transfer"
@@ -2225,10 +2350,7 @@ server <- function(
             shiny::removeModal()
 
             # Unblock UI
-            shinyjs::runjs(paste0(
-              'document.getElementById("blocking-overlay").style.display ',
-              '= "none";'
-            ))
+            unblock_ui()
           },
           once = TRUE
         )
@@ -2300,10 +2422,7 @@ server <- function(
         result_list <- conversion_vars$modified_results
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       }
 
       return(result_list$kinact_ki_result)
@@ -2919,10 +3038,7 @@ server <- function(
           restore_declaration_state(TRUE, TRUE, TRUE)
 
           # Unblock UI
-          shinyjs::runjs(paste0(
-            'document.getElementById("blocking-overlay").style.display ',
-            '= "none";'
-          ))
+          unblock_ui()
         } else if (!is.null(result_list)) {
           shiny::req(!is.null(iface))
 
@@ -4198,10 +4314,7 @@ server <- function(
                   )
                 )
               )
-              shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "none";'
-              ))
+              unblock_ui()
               return(invisible(NULL))
             }
 
@@ -4819,6 +4932,12 @@ server <- function(
                   options = list(
                     dom = "t",
                     paging = FALSE,
+                    # The rows already read in ascending concentration, and
+                    # half the columns are display strings ("8×10⁻⁵", "N/A",
+                    # an en-dash) that a click would order alphabetically
+                    # (KIWI-122), so the headers do not sort at all - like
+                    # the other result tables of the app
+                    ordering = FALSE,
                     scrollX = TRUE,
                     scrollY = TRUE,
                     scrollCollapse = TRUE,
@@ -6975,10 +7094,7 @@ server <- function(
         }
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       suspended = TRUE,
       label = "Conditional Results Rendering"
