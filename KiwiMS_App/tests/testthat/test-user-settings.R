@@ -135,18 +135,26 @@ test_that("every default the Settings modal resets has an input and is saved", {
     readLines(file.path(kiwims_app_root(), "app", "main.R"), warn = FALSE),
     collapse = "\n"
   )
-  reset_body <- function(fn) {
-    block <- sub(
-      paste0("(?s).*?", fn, " <- function\\(\\) \\{(.*?)\n    \\}\n.*"),
+  body_of <- function(pattern) {
+    sub(
+      paste0("(?s).*?", pattern, "(.*?)\n    \\}\\)?\n.*"),
       "\\1",
       src,
       perl = TRUE
     )
+  }
+  reset_body <- function(fn) {
+    block <- body_of(paste0(fn, " <- function\\(\\) \\{"))
     unique(unlist(regmatches(
       block,
       gregexpr("settings_[A-Za-z0-9_]+", block)
     )))
   }
+  # Only the save handler counts as "read back": every key also has a
+  # *_feedback renderUI that reads its input, so searching all of main.R would
+  # pass even with the save branch deleted.
+  save_body <- body_of("shiny\\$observeEvent\\(input\\$save_settings, \\{")
+  expect_match(save_body, "current\\$deconv_peakthresh")
 
   for (fn in c("do_reset_deconv", "do_reset_conv")) {
     keys <- reset_body(fn)
@@ -157,7 +165,7 @@ test_that("every default the Settings modal resets has an input and is saved", {
         info = paste(fn, key, "has no input in the modal")
       )
       expect_true(
-        grepl(paste0("input\\$", key, "\\b"), src),
+        grepl(paste0("input\\$", key, "\\b"), save_body),
         info = paste(fn, key, "is never read back when saving")
       )
     }
