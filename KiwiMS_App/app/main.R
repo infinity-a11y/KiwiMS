@@ -46,12 +46,14 @@ box::use(
       check_github_version,
       config_badge,
       config_icon,
+      example_config,
       get_kiwims_version,
       get_latest_release_url,
       normalize_colnames,
       normalize_config_units,
       read_config_file,
       validate_config,
+      write_example_config_xlsx,
     ],
   app / logic / ms_formats[has_ms_extension],
   app /
@@ -3440,27 +3442,19 @@ server <- function(id) {
 
     # Config Modal Window ----
 
-    # Download handler for example config file
+    # Download handlers for the example config file, as .csv and as a
+    # ready-formatted workbook (see write_example_config_xlsx)
     output$download_example_config <- shiny$downloadHandler(
       filename = "example_config.csv",
       content = function(file) {
-        example <- data.frame(
-          Sample = c("sample_1", "sample_2", "sample_3"),
-          Replicate = c("R1", "R1", "R2"),
-          Protein = c("RACA", "RACA", "RACA"),
-          Well = c("A1", "A2", "A3"),
-          Compound_Concentration = c(100, 200, 100),
-          Concentration_Unit = c("nM", "nM", "nM"),
-          Incubation_Time = c(120, 120, 60),
-          Time_Unit = c("s", "s", "s"),
-          Compound_1 = c("Cmp1", "Cmp1", "Cmp2"),
-          Compound_2 = c("Cmp2", "Cmp2", "Cmp3"),
-          Compound_3 = c("Cmp3", "Cmp3", "Cmp4"),
-          Compound_4 = c("Cmp4", "Cmp4", "Cmp5"),
-          Compound_5 = c("Cmp5", "Cmp5", "Cmp6"),
-          stringsAsFactors = FALSE
-        )
-        utils::write.csv2(example, file, row.names = FALSE)
+        utils::write.csv2(example_config(), file, row.names = FALSE)
+      }
+    )
+
+    output$download_example_config_xlsx <- shiny$downloadHandler(
+      filename = "example_config.xlsx",
+      content = function(file) {
+        write_example_config_xlsx(file)
       }
     )
 
@@ -3558,8 +3552,13 @@ server <- function(id) {
               accept = c(".csv", ".xlsx")
             ),
             shiny$downloadButton(
+              ns("download_example_config_xlsx"),
+              "Example .xlsx",
+              class = "btn-sm btn-default"
+            ),
+            shiny$downloadButton(
               ns("download_example_config"),
-              "Example Table",
+              "Example .csv",
               class = "btn-sm btn-default"
             )
           ),
