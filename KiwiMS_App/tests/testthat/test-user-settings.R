@@ -1,7 +1,12 @@
 # Unit tests for the persisted user settings.
 
 box::use(
-  app/logic/user_settings[get_default_user_settings, migrate_settings, sanitize_unidec_conf],
+  app/logic/user_settings[
+    get_default_user_settings,
+    migrate_settings,
+    sanitize_unidec_conf,
+    conf_run_copy
+  ],
   app/logic/conversion_constants[hit_preference_rules],
 )
 
@@ -147,6 +152,27 @@ test_that("a conf.dat keeps only the lines UniDec can act on", {
   )
 })
 
+test_that("doubledec is dropped along with the kernel file it needs", {
+  # run_unidec() returns without deconvolving when doubledec is set and the
+  # kernel file cannot be opened -- and the kernel line never survives.
+  expect_identical(
+    sanitize_unidec_conf(c("doubledec 1", "kernel C:/k.txt", "mzsig 0.85")),
+    "mzsig 0.85"
+  )
+})
+
 test_that("a file with nothing usable sanitises to nothing", {
   expect_length(sanitize_unidec_conf(c("", "hello world", "<html>")), 0)
+})
+
+test_that("a run copies the base configuration out of the settings folder", {
+  src <- withr::local_tempfile(lines = "mzsig 0.85")
+  run_dir <- withr::local_tempdir()
+  copied <- conf_run_copy(src, run_dir)
+  expect_identical(copied, file.path(run_dir, "unidec_base_conf.dat"))
+  # The run keeps its copy when the stored file is replaced or cleared
+  unlink(src)
+  expect_true(file.exists(copied))
+  expect_identical(conf_run_copy("", run_dir), "")
+  expect_identical(conf_run_copy(src, run_dir), "")
 })

@@ -155,6 +155,21 @@ process_single_dir <- function(
   # Derive sample base name up front so it is available in every error path
   sample_basename <- ms_sample_base(input_path)
 
+  # config_import() opens the path unconditionally, so a file that is gone
+  # (a re-run from an older config.rds, say) would surface as a raw Python
+  # traceback, twice, for every remaining sample. Say what is missing instead,
+  # rather than quietly deconvolving without it.
+  if (nzchar(conf_path) && !file.exists(conf_path)) {
+    write_sample_status(
+      db_path,
+      sample_basename,
+      "failed",
+      "conf_missing",
+      sprintf("Base configuration file not found: %s", conf_path)
+    )
+    return(invisible(FALSE))
+  }
+
   # When discarding raw output, route UniDec intermediates to a per-sample
   # temp dir so the target directory stays clean throughout the run.
   # The temp dir is deleted after the DB write regardless of success/failure.
@@ -3116,6 +3131,11 @@ decon_failure_detail <- function(db_path, sample) {
           "path limit. Shorten the sample's file name, choose a shorter",
           "destination folder, or move the destination closer to the drive",
           "root, then rerun this sample."
+        ),
+        conf_missing = paste(
+          "The base configuration this run was started with is gone.",
+          "Upload it again under Settings > Deconvolution Input Values,",
+          "or clear it, then rerun this sample."
         ),
         not_processed = paste(
           "This sample was never picked up by a worker",

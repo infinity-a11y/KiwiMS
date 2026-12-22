@@ -2809,6 +2809,11 @@ server <- function(id) {
         "settings_massbins",
         value = d$deconv_massbins
       )
+      # The base configuration lives in this section too, so resetting it has
+      # to drop the uploaded file as well -- otherwise it keeps applying to
+      # every run after the operator has reset back to UniDec's defaults.
+      clear_unidec_conf()
+      conf_changed(conf_changed() + 1L)
     }
 
     do_reset_conv <- function() {

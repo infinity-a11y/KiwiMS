@@ -562,8 +562,8 @@ decon_spectrum_page <- function() {
         "sample of a run. The parameters the app shows are then set on top of ",
         "it, so they win wherever both name the same parameter; a field left ",
         "blank keeps the imported value. Only one file is kept, it applies as ",
-        "soon as it is uploaded, and Clear returns every run to the UniDec ",
-        "defaults."
+        "soon as it is uploaded, and Clear — or resetting the section — ",
+        "returns every run to the UniDec defaults."
       ),
       shiny::p(
         "Lines whose parameter UniDec does not know, and lines naming a file ",

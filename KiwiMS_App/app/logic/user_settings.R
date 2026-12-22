@@ -162,7 +162,9 @@ unidec_conf_dir <- file.path(dirname(settings_path), "unidec_conf")
 # a conf.dat is untrusted input and UniDec would ignore them anyway.
 # Deliberately left out of the list are the keys that name files -- "input",
 # "output", "mfile", "manualfile", "kernel" -- since the app's own run layout
-# provides those paths.
+# provides those paths, and "doubledec", which is useless without the kernel
+# file it needs: run_unidec() returns without deconvolving when it cannot open
+# one, so a DoubleDec conf.dat would silently fail every sample.
 unidec_conf_keys <- c(
   "CDScanCompress", "CDScanEnd", "CDScanStart", "CDprethresh", "CDres",
   "CDslope", "CDzbins", "FTapodize", "FTend", "FTflatten", "FTsmooth",
@@ -170,7 +172,7 @@ unidec_conf_keys <- c(
   "HTmaskn", "HTmaxscans", "HToutlb", "HToutub", "HTtimepad", "HTtimeshift",
   "HTwin", "HTxaxis", "accvol", "adductmass", "aggressive", "baselineflag",
   "beta", "ccsbins", "ccslb", "ccsub", "cmap", "csig", "datanorm",
-  "demultiplexmode", "discreteplot", "doubledec", "dtsig", "endz",
+  "demultiplexmode", "discreteplot", "dtsig", "endz",
   "filterwidth", "htbit", "integratelb", "integrateub", "intthresh",
   "isotopemode", "linflag", "massbins", "masslb", "massub", "maxdt", "maxmz",
   "mindt", "minmz", "molig", "msig", "mtabsig", "mzbins", "mzsig",
@@ -234,6 +236,20 @@ save_unidec_conf <- function(src, name = basename(src)) {
   )
   writeLines(kept, dest)
   dest
+}
+
+# conf_run_copy(): Snapshot of the base configuration for one run ----
+# A run reads the file per sample, in a detached process, while the Settings
+# modal stays open -- and an upload or Clear there deletes the stored file.
+# Copying it into the run's own folder keeps the run on the configuration it
+# started with. Returns "" when there is none.
+#' @export
+conf_run_copy <- function(src, run_dir) {
+  if (!length(src) || !nzchar(src) || !file.exists(src)) {
+    return("")
+  }
+  dest <- file.path(run_dir, "unidec_base_conf.dat")
+  if (file.copy(src, dest, overwrite = TRUE)) dest else src
 }
 
 #' @export
