@@ -1160,6 +1160,26 @@ server <- function(
       declaration_vars$sample_table_status <- observe_sample_table(table)
     }
 
+    # The blocking overlay is a single page-wide element, so whoever hides it
+    # hides it for everyone. The protein and compound table status observers
+    # run on their own schedule — their table input arrives debounced, and the
+    # declaration re-render a samples upload causes sends it again — so they
+    # used to release the block a samples upload was still holding. That
+    # window let a click reach the Experiment Configuration button in the
+    # middle of the upload: the modal opened behind the overlay the rest of
+    # the upload put back up, and its file input could not be used any more.
+    # Only the samples upload itself (finish_sample_upload()) releases its own
+    # block now.
+    unblock_ui <- function() {
+      if (!is.null(shiny::isolate(sample_upload_pending()))) {
+        return(invisible(NULL))
+      }
+      shinyjs::runjs(paste0(
+        'document.getElementById("blocking-overlay").style.display ',
+        '= "none";'
+      ))
+    }
+
     # Completes a pending upload the Sample Table Status Observer has not
     # completed, i.e. when the rendered table came back unchanged
     finish_sample_upload <- function(upload_id) {
@@ -1168,13 +1188,11 @@ server <- function(
         return(invisible(NULL))
       }
       sample_upload_pending(NULL)
+      # Released on every way out, a failing table validation included
+      on.exit(unblock_ui(), add = TRUE)
 
       activate_sample_table_ui(clean_sample_table(
         shiny::isolate(sample_table_data())
-      ))
-      shinyjs::runjs(paste0(
-        'document.getElementById("blocking-overlay").style.display ',
-        '= "none";'
       ))
     }
 
@@ -1403,10 +1421,7 @@ server <- function(
         )
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       priority = 100,
       label = "Protein Table Status Observer"
@@ -1436,10 +1451,7 @@ server <- function(
         )
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       priority = 100,
       label = "Compound Table Status Observer"
@@ -1518,12 +1530,10 @@ server <- function(
           activate_sample_table_ui(clean_sample_table(samples_table_input))
         }
 
-        # Unblock UI
+        # Unblock UI — this observer completes the upload it was waiting for,
+        # so the pending mark goes first (see unblock_ui())
         sample_upload_pending(NULL)
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       priority = 100,
       label = "Sample Table Status Observer"
