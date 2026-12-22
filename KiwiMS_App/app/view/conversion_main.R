@@ -6487,14 +6487,25 @@ server <- function(
 
             output$pstat_max_stoich <- shiny::renderUI({
               val <- conversion_sidebar_vars$max_multiples()
+              cap <- if (is.null(val)) 5 else val
+              # Highest stoichiometry actually assigned, over the preferred
+              # readings only: a reading that is not preferred is a rival
+              # interpretation of a peak another reading already names
+              observed <- suppressWarnings(max(
+                as.numeric(hits_summary$`Bind. Stoich.`[
+                  is_complex_row(hits_summary) &
+                    hits_summary$Preferred %in% "TRUE"
+                ]),
+                na.rm = TRUE
+              ))
               shiny::div(
                 shiny::div(
                   class = "protocol-stat-value",
-                  if (is.null(val)) 5 else val
+                  if (is.finite(observed)) observed else "N/A"
                 ),
                 shiny::div(
                   class = "protocol-stat-sub",
-                  "maximum no. of compounds bound"
+                  sprintf("observed, of %s searched for", cap)
                 )
               )
             })
