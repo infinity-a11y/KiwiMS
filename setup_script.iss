@@ -60,8 +60,12 @@ Source: "KiwiMS_App\renv.lock"; DestDir: "{app}";
 Source: "KiwiMS_App\renv\*"; DestDir: "{app}\renv"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "KiwiMS_App\rhino.yml"; DestDir: "{app}";
 Source: "KiwiMS_App\R-Portable\*"; DestDir: "{app}\R-Portable"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Excludes: "report"; Flags: ignoreversion recursesubdirs createallsubdirs;
-Source: "KiwiMS_App\app\report\*"; DestDir: "{code:GetReportDir}"; Flags: ignoreversion recursesubdirs createallsubdirs uninsremovereadonly
+; app\report ships with the rest of app\ rather than into the user's Documents:
+; a folder there was created on every install even though nobody had asked for
+; a report, and it outlived the uninstall as soon as a render had left anything
+; behind it. The app copies the report files to a temp folder to render them,
+; so they no longer have to live somewhere writable.
+Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "KiwiMS_App\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "setup\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "setup\VC_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
@@ -87,6 +91,8 @@ Type: files;          Name: "{localappdata}\KiwiMS\last_cluster_log.txt"
 ; such a version does not leave a stray file that blocks the dirifempty below.
 Type: files;          Name: "{localappdata}\KiwiMS\volumes.txt"
 Type: dirifempty;     Name: "{localappdata}\KiwiMS"
+; Where installs up to 0.8.x put the report files; kept so such an install,
+; once uninstalled, does not leave the folders behind.
 Type: dirifempty;     Name: "{userdocs}\KiwiMS\report"
 Type: dirifempty;     Name: "{userdocs}\KiwiMS"
 Type: dirifempty;     Name: "{commondocs}\KiwiMS\report"
@@ -146,14 +152,6 @@ begin
   // an already-elevated shell silently register itself under HKLM instead of
   // HKCU, with nothing here able to tell.
   if IsAdminInstallMode then Result := 'allusers' else Result := 'currentuser';
-end;
-
-function GetReportDir(Param: string): string;
-begin
-  if GetInstallScope('') = 'allusers' then
-    Result := ExpandConstant('{commondocs}\KiwiMS\report')
-  else
-    Result := ExpandConstant('{userdocs}\KiwiMS\report');
 end;
 
 function GetLegacyUninstaller(): string;

@@ -3441,18 +3441,30 @@ server <- function(
               regexpr("id\\d+", basename(log_path))
             )
 
-            # Get path to the files needed for report generation. A per-user install
-            # puts them in the user's Documents, an all-users install in Public
-            # Documents, so fall back to the shared copy when the personal one is
-            # absent.
+            # The files needed for report generation ship in app/report (the
+            # working directory is the application root, in development as
+            # installed). Quarto renders next to the .qmd and the application
+            # root is not writable in an all-users install, so render in a copy
+            # under the session's temp folder; that also keeps Quarto's
+            # intermediates out of the user's folders. Installs up to 0.8.x put
+            # the files in the user's (or Public) Documents instead - fall back
+            # to those so an in-place update keeps working.
             script_dir <- local({
-              user_dir <- file.path(
-                Sys.getenv("USERPROFILE"), "Documents", "KiwiMS", "report"
+              src <- c(
+                file.path("app", "report"),
+                file.path(
+                  Sys.getenv("USERPROFILE"), "Documents", "KiwiMS", "report"
+                ),
+                file.path(Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report")
               )
-              public_dir <- file.path(
-                Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report"
-              )
-              if (dir.exists(user_dir)) user_dir else public_dir
+              src <- src[dir.exists(src)][1]
+              dest <- file.path(temp, "report")
+              unlink(dest, recursive = TRUE)
+              dir.create(dest, recursive = TRUE, showWarnings = FALSE)
+              if (!is.na(src)) {
+                file.copy(list.files(src, full.names = TRUE), dest)
+              }
+              dest
             })
 
             # Set html report output filename
