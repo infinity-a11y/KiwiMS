@@ -83,8 +83,12 @@ Source: "KiwiMS_App\renv.lock"; DestDir: "{app}";
 Source: "KiwiMS_App\renv\*"; DestDir: "{app}\renv"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "KiwiMS_App\rhino.yml"; DestDir: "{app}";
 Source: "KiwiMS_App\R-Portable\*"; DestDir: "{app}\R-Portable"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Excludes: "report"; Flags: ignoreversion recursesubdirs createallsubdirs;
-Source: "KiwiMS_App\app\report\*"; DestDir: "{code:GetReportDir}"; Flags: ignoreversion recursesubdirs createallsubdirs uninsremovereadonly
+; app\report ships with the rest of app\ rather than into the user's Documents:
+; a folder there was created on every install even though nobody had asked for
+; a report, and it outlived the uninstall as soon as a render had left anything
+; behind it. The app copies the report files to a temp folder to render them,
+; so they no longer have to live somewhere writable.
+Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "KiwiMS_App\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "setup\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "setup\VC_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
@@ -122,10 +126,11 @@ Type: files;          Name: "{localappdata}\KiwiMS\last_cluster_log.txt"
 ; such a version does not leave a stray file that blocks the directory removal.
 Type: files;          Name: "{localappdata}\KiwiMS\volumes.txt"
 ; No dirifempty entries here: the whole [UninstallDelete] section is processed
-; before the uninstaller deletes the files it installed (and in reverse script
-; order among itself), so a dirifempty on any of these folders would always run
-; while they still hold files - including the report templates installed into
-; Documents. The now-empty folders are removed in CurUninstallStepChanged.
+; before the uninstaller deletes the files it installed, and in reverse script
+; order among itself - so a dirifempty listed after the entries that empty a
+; folder still runs before them, and never fires. The now-empty folders,
+; including the Documents ones an install up to 0.8.x left behind, are removed
+; in CurUninstallStepChanged.
 
 [CustomMessages]
 Description_Launch=Launch KiwiMS
@@ -181,14 +186,6 @@ begin
   // an already-elevated shell silently register itself under HKLM instead of
   // HKCU, with nothing here able to tell.
   if IsAdminInstallMode then Result := 'allusers' else Result := 'currentuser';
-end;
-
-function GetReportDir(Param: string): string;
-begin
-  if GetInstallScope('') = 'allusers' then
-    Result := ExpandConstant('{commondocs}\KiwiMS\report')
-  else
-    Result := ExpandConstant('{userdocs}\KiwiMS\report');
 end;
 
 function GetLegacyUninstaller(): string;
@@ -574,6 +571,12 @@ begin
   // folders that only just became empty are removed here instead. With both
   // delete flags False, DelTree removes a directory only if it is empty, so
   // anything the user put there keeps its folder. Children before parents.
+  //
+  // The Documents folders are legacy: installs up to 0.8.x put the report
+  // files there, while the app now ships them under {app}\app\report. They
+  // are still swept so upgrading from such a version and uninstalling does
+  // not leave the empty tree behind. Reports and result files the user saved
+  // there keep their folder - that is the point of the empty-only flags.
   DelTree(UserDataDir, True, False, False);
   DelTree(ExpandConstant('{userdocs}\KiwiMS\report'), True, False, False);
   DelTree(ExpandConstant('{userdocs}\KiwiMS'), True, False, False);

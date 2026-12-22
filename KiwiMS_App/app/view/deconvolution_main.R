@@ -3539,18 +3539,33 @@ server <- function(
               regexpr("id\\d+", basename(log_path))
             )
 
-            # Get path to the files needed for report generation. A per-user install
-            # puts them in the user's Documents, an all-users install in Public
-            # Documents, so fall back to the shared copy when the personal one is
-            # absent.
+            # The files needed for report generation ship in app/report (the
+            # working directory is the application root, in development as
+            # installed). Quarto renders next to the .qmd and the application
+            # root is not writable in an all-users install, so render in a copy
+            # under the session's temp folder; that also keeps Quarto's
+            # intermediates out of the user's folders. Installs up to 0.8.x put
+            # the files in the user's (or Public) Documents instead - fall back
+            # to those so an in-place update keeps working.
             script_dir <- local({
-              user_dir <- file.path(
-                Sys.getenv("USERPROFILE"), "Documents", "KiwiMS", "report"
+              src <- c(
+                file.path("app", "report"),
+                file.path(
+                  Sys.getenv("USERPROFILE"), "Documents", "KiwiMS", "report"
+                ),
+                file.path(Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report")
               )
-              public_dir <- file.path(
-                Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report"
-              )
-              if (dir.exists(user_dir)) user_dir else public_dir
+              src <- src[dir.exists(src)][1]
+              # tempdir() is per R process, not per Shiny session, so the
+              # session id keeps a second tab's report from wiping the copy a
+              # render in flight is reading.
+              dest <- file.path(temp, paste0("report_", session_id))
+              unlink(dest, recursive = TRUE)
+              dir.create(dest, recursive = TRUE, showWarnings = FALSE)
+              if (!is.na(src)) {
+                file.copy(list.files(src, full.names = TRUE), dest)
+              }
+              dest
             })
 
             # Set html report output filename
@@ -3573,7 +3588,12 @@ server <- function(
               analysis_dest(),
               get_kiwims_version()["version"],
               get_kiwims_version()["date"],
-              temp
+              temp,
+              # The app root: the .qmd imports app/logic/conversion_functions,
+              # and box resolves that against box.path, which the render runs
+              # too far away from to find on its own (see
+              # deconvolution_execute.R for the same trap).
+              getwd()
             )
 
             # Start external report generation process
