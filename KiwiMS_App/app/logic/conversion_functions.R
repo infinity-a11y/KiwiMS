@@ -2950,6 +2950,27 @@ is_complex_row <- function(hits) {
   named & !is.na(cmp_mass) & cmp_mass != "N/A"
 }
 
+# Hits of each sample, counted as the Hits Detected card counts them: one per
+# protein species, compound and reading of a peak, so a peak read in two ways
+# (see Preferred Assignment) counts once per reading. Samples whose rows hold
+# no complex stay in, with a count of 0, so the distribution covers every
+# sample of the run. Named by sample, in the order the frame lists them.
+# Accepts the hits frame in its raw or its display column naming, as
+# is_complex_row() does.
+#' @export
+hits_per_sample <- function(hits) {
+  col <- if ("Sample" %in% names(hits)) "Sample" else "Sample ID"
+  if (is.null(hits) || !nrow(hits) || !col %in% names(hits)) {
+    return(integer(0))
+  }
+  samples <- as.character(hits[[col]])
+  vapply(
+    split(is_complex_row(hits), factor(samples, levels = unique(samples))),
+    sum,
+    integer(1)
+  )
+}
+
 # Highest stoichiometry actually assigned in a run, over the preferred
 # readings only: a reading that is not preferred is a rival interpretation of
 # a peak another reading already names. NA when no complex was assigned.

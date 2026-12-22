@@ -2328,6 +2328,24 @@ n_hits_page <- function() {
   )
 }
 
+hits_per_sample_page <- function() {
+  help_modal(
+    "Hits per Sample",
+    shiny::p(
+      "The highest number of complex assignments found in a single sample, ",
+      "counted as Hits Detected counts them: one per protein species, ",
+      "compound and reading of a peak (see Preferred Assignment). A sample ",
+      "without any complex counts 0."
+    ),
+    shiny::p(
+      "When the samples do not all carry the same number, the sub-line gives ",
+      "the range over the samples of the run; hover over the card to see the ",
+      "full distribution, each hit count with the number of samples that ",
+      "reached it."
+    )
+  )
+}
+
 n_proteins_page <- function() {
   help_modal(
     "Proteins Detected",
@@ -2556,6 +2574,7 @@ conversion_help <- list(
   pstat_warnings_help = warnings_page,
   pstat_n_samples_help = n_samples_page,
   pstat_n_hits_help = n_hits_page,
+  pstat_hits_per_sample_help = hits_per_sample_page,
   pstat_n_proteins_help = n_proteins_page,
   pstat_n_compounds_help = n_compounds_page,
   pstat_correct_help = run_quality_page,

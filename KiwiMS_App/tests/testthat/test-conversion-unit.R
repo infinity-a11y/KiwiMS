@@ -22,6 +22,7 @@ box::use(
     hits_view_table,
     sample_view_col_kind,
     is_complex_row,
+    hits_per_sample,
     key_colors,
     make_kobs_plot,
     mass_ambiguities,
@@ -2362,6 +2363,24 @@ test_that("a saved declaration table takes no row or column edits", {
   editing <- prot_comp_handsontable(tab, tolerance = 3)$x
   expect_false(isFALSE(editing$contextMenu))
   expect_true(editing$allowInsertRow)
+})
+
+test_that("hits per sample counts every reading and keeps empty samples", {
+  hits <- data.frame(
+    `Sample ID` = c("S1", "S1", "S1", "S2", "S3"),
+    `Cmp Name` = c("A", "A", NA, "A", NA),
+    `Theor. Cmp [Da]` = c("133", "266", "N/A", "133", "N/A"),
+    check.names = FALSE
+  )
+
+  # S1: two readings of its peaks count twice, its unbound row not at all;
+  # S3 has no complex but stays in the distribution
+  expect_equal(hits_per_sample(hits), c(S1 = 2L, S2 = 1L, S3 = 0L))
+  expect_equal(hits_per_sample(hits[0, ]), integer(0))
+
+  # the Summary card is fed the raw frame, before transform_hits() renames
+  raw <- stats::setNames(hits, c("Sample", "Compound", "Compound Mw [Da]"))
+  expect_equal(hits_per_sample(raw), c(S1 = 2L, S2 = 1L, S3 = 0L))
 })
 
 test_that("the observed maximum stoichiometry ignores non-preferred readings", {

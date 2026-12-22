@@ -1,16 +1,22 @@
 # app/logic/user_settings.R
 # Persistent key-value store for user preferences (LOCALAPPDATA/KiwiMS/settings/user_settings.rds)
+# Settings live in named profiles; one of them ("Default") is always present.
 
 box::use(
   app / logic / conversion_constants[kinetics_settings],
+  shiny[isolate, reactiveVal],
 )
 
-settings_path <- file.path(
-  Sys.getenv("LOCALAPPDATA"),
-  "KiwiMS",
-  "settings",
-  "user_settings.rds"
-)
+# Resolved per call, not once at load, so a test can point LOCALAPPDATA
+# somewhere else without reloading the module.
+settings_path <- function() {
+  file.path(
+    Sys.getenv("LOCALAPPDATA"),
+    "KiwiMS",
+    "settings",
+    "user_settings.rds"
+  )
+}
 
 #' @export
 get_default_user_settings <- function() {
@@ -147,18 +153,142 @@ migrate_settings <- function(stored) {
   stored
 }
 
+# Settings profiles ----
+# The RDS holds either a bare settings list (every release up to 0.8.x) or
+# list(profiles = <named settings lists>, active = <profile name>). A bare file
+# is read as the always-present default profile, so an existing installation
+# keeps its settings without a migration step of its own.
 #' @export
-read_user_settings <- function() {
+DEFAULT_SETTINGS_PROFILE <- "Default"
+
+# The forms that feed a run (deconvolution, conversion sidebar) are built from
+# read_user_settings(), a plain file read with no invalidation of its own, so
+# switching the active profile would otherwise only repaint the settings modal
+# and leave the next run on the old profile's values. Bumped whenever the
+# active profile changes; one counter for the process, which serves a single
+# local user.
+active_profile_revision <- reactiveVal(0L)
+
+#' Reactive dependency on the active profile. Call it inside a reactive context
+#' (renderUI) to have that output rebuilt when the profile switches.
+#' @export
+active_settings_profile_changed <- function() {
+  active_profile_revision()
+}
+
+bump_active_profile <- function() {
+  active_profile_revision(isolate(active_profile_revision()) + 1L)
+}
+
+read_settings_store <- function() {
   # Guard with file.exists(): readRDS() emits a "cannot open compressed file"
   # warning before it errors, and tryCatch(error=) swallows only the error - the
   # warning still reaches the log. The file is absent by definition until the
   # first setting is saved, so a fresh install would log it on every read.
-  stored <- if (file.exists(settings_path)) {
-    tryCatch(readRDS(settings_path), error = function(e) list())
+  path <- settings_path()
+  raw <- if (file.exists(path)) {
+    tryCatch(readRDS(path), error = function(e) list())
   } else {
     list()
   }
-  stored <- migrate_settings(stored)
+  store <- if (is.list(raw$profiles) && length(raw$profiles)) {
+    raw
+  } else {
+    p <- list(raw)
+    names(p) <- DEFAULT_SETTINGS_PROFILE
+    list(profiles = p, active = DEFAULT_SETTINGS_PROFILE)
+  }
+  # Every profile is a settings list of its own, so each needs migrating
+  store$profiles <- lapply(store$profiles, migrate_settings)
+  if (!DEFAULT_SETTINGS_PROFILE %in% names(store$profiles)) {
+    store$profiles[[DEFAULT_SETTINGS_PROFILE]] <- list()
+  }
+  if (!isTRUE(store$active %in% names(store$profiles))) {
+    store$active <- DEFAULT_SETTINGS_PROFILE
+  }
+  store
+}
+
+write_settings_store <- function(store) {
+  path <- settings_path()
+  if (!dir.exists(dirname(path))) {
+    dir.create(dirname(path), recursive = TRUE)
+  }
+  saveRDS(store, path)
+}
+
+#' @export
+list_settings_profiles <- function() {
+  names(read_settings_store()$profiles)
+}
+
+#' @export
+active_settings_profile <- function() {
+  read_settings_store()$active
+}
+
+#' @export
+set_active_settings_profile <- function(name) {
+  store <- read_settings_store()
+  if (name %in% names(store$profiles)) {
+    changed <- !identical(store$active, name)
+    store$active <- name
+    write_settings_store(store)
+    if (changed) {
+      bump_active_profile()
+    }
+  }
+}
+
+#' @export
+rename_settings_profile <- function(old, new) {
+  store <- read_settings_store()
+  new <- trimws(new)
+  bad <- identical(old, DEFAULT_SETTINGS_PROFILE) ||
+    !old %in% names(store$profiles) ||
+    !nzchar(new) ||
+    new %in% names(store$profiles)
+  if (bad) {
+    return(FALSE)
+  }
+  names(store$profiles)[match(old, names(store$profiles))] <- new
+  if (identical(store$active, old)) {
+    store$active <- new
+  }
+  write_settings_store(store)
+  TRUE
+}
+
+#' @export
+delete_settings_profile <- function(name) {
+  store <- read_settings_store()
+  # The default profile is the fallback every other one falls back to
+  if (
+    identical(name, DEFAULT_SETTINGS_PROFILE) ||
+      !name %in% names(store$profiles)
+  ) {
+    return(FALSE)
+  }
+  store$profiles[[name]] <- NULL
+  was_active <- identical(store$active, name)
+  if (was_active) {
+    store$active <- DEFAULT_SETTINGS_PROFILE
+  }
+  write_settings_store(store)
+  if (was_active) {
+    bump_active_profile()
+  }
+  TRUE
+}
+
+#' @export
+read_user_settings <- function(profile = NULL) {
+  store <- read_settings_store()
+  name <- if (is.null(profile)) store$active else profile
+  stored <- store$profiles[[name]]
+  if (is.null(stored)) {
+    stored <- list()
+  }
   # Drop any NA entries so they fall back to the built-in default rather than
   # overriding it (modifyList keeps NAs from stored, which would persist blanks).
   stored <- stored[
@@ -172,12 +302,17 @@ read_user_settings <- function() {
 }
 
 #' @export
-save_user_settings <- function(s) {
-  d <- dirname(settings_path)
-  if (!dir.exists(d)) {
-    dir.create(d, recursive = TRUE)
+save_user_settings <- function(s, profile = NULL) {
+  store <- read_settings_store()
+  name <- trimws(if (is.null(profile)) store$active else profile)
+  store$profiles[[name]] <- s
+  # Saving under a name makes that profile the active one
+  switched <- !identical(store$active, name)
+  store$active <- name
+  write_settings_store(store)
+  if (switched) {
+    bump_active_profile()
   }
-  saveRDS(s, settings_path)
 }
 
 #' @export
