@@ -112,6 +112,7 @@ box::use(
       convert_result_list_units,
       has_proteoforms,
       is_complex_row,
+      hits_per_sample,
       max_observed_stoichiometry,
       proteoform_binding,
       proteoform_limit_note,
@@ -2962,6 +2963,7 @@ server <- function(
               "pstat_n_proteins",
               "pstat_n_compounds",
               "pstat_n_hits",
+              "pstat_hits_per_sample",
               "pstat_correct",
               "pstat_correct_stat",
               "pstat_unmatched",
@@ -6257,6 +6259,60 @@ server <- function(
                   class = "protocol-stat-sub",
                   "binding compounds observed"
                 )
+              )
+            })
+
+            # Max. hits of a single sample. When the samples do not all carry
+            # the same number, the spread is named in the sub-line and the
+            # full distribution listed on hover, as the Alerts card lists
+            # its messages.
+            output$pstat_hits_per_sample <- shiny::renderUI({
+              rl <- conversion_sidebar_vars$result_list()
+              shiny::req(rl, rl$hits_summary)
+
+              per_sample <- hits_per_sample(rl$hits_summary)
+              shiny::req(length(per_sample) > 0)
+
+              value <- shiny::div(
+                class = "protocol-stat-value",
+                max(per_sample)
+              )
+              if (length(unique(per_sample)) == 1) {
+                return(shiny::div(
+                  value,
+                  shiny::div(
+                    class = "protocol-stat-sub",
+                    sprintf(
+                      "in each of %d samples",
+                      length(per_sample)
+                    )
+                  )
+                ))
+              }
+              bslib::tooltip(
+                shiny::div(
+                  class = "pstat-count-trigger",
+                  value,
+                  shiny::div(
+                    class = "protocol-stat-sub",
+                    shiny::icon("circle-info"),
+                    sprintf(
+                      "%d-%d over %d samples",
+                      min(per_sample),
+                      max(per_sample),
+                      length(per_sample)
+                    )
+                  )
+                ),
+                make_pstat_tooltip(
+                  sprintf(
+                    "%d hit%s",
+                    per_sample,
+                    ifelse(per_sample == 1, "", "s")
+                  ),
+                  "pstat-msg-warn"
+                ),
+                placement = "auto"
               )
             })
 

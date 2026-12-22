@@ -3123,9 +3123,14 @@ div[data-value="Conversion"] .tab-pane {
 .protocol-stats-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(4, 1fr);
+  // Nine stat cards, the last one spanning the row it starts
+  grid-template-rows: repeat(5, 1fr);
   gap: 1rem;
   min-height: 0;
+
+  > *:last-child:nth-child(odd) {
+    grid-column: span 2;
+  }
 }
 
 .protocol-stat-body {

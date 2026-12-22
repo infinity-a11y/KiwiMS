@@ -63,6 +63,7 @@ box::use(
   app /
     logic /
     user_settings[
+      active_settings_profile_changed,
       update_user_setting,
       read_user_settings,
       unidec_conf_file,
@@ -523,6 +524,9 @@ server <- function(
 
     ### Deconvolution interface (init or running, one output) ----
     output$deconvolution_ui <- shiny$renderUI({
+      # The form is built from the stored settings, so rebuild it when the
+      # active profile switches -- otherwise the run would use the old values.
+      active_settings_profile_changed()
       deconvolution_init_ui(
         ns,
         analysis_name_default = shiny$isolate(smart_analysis_name()),
@@ -3083,13 +3087,14 @@ server <- function(
         output$heatmap <- NULL
 
         # Switch back to initiation UI
-        output$deconvolution_ui <- shiny$renderUI(
+        output$deconvolution_ui <- shiny$renderUI({
+          active_settings_profile_changed()
           deconvolution_init_ui(
             ns,
             analysis_name_default = smart_analysis_name(),
             values = shiny$isolate(session_params())
           )
-        )
+        })
 
         # Unblock mouse pointer
         runjs(paste0(
