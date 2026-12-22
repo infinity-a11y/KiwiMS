@@ -1088,7 +1088,7 @@ server <- function(
         if (on) {
           list(output = ns("spectrum"), host = ns("spectrum_plot"), block = block)
         } else {
-          list()
+          list(output = ns("spectrum"), off = TRUE)
         }
       )
     }

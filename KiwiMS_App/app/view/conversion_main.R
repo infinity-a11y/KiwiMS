@@ -3820,20 +3820,6 @@ server <- function(
                 length(samples) < 30 || manual_render_spectrum() > 0L
               )
 
-              # Block UI. Lifted by static/js/deconvolution.js once plotly has
-              # drawn the figure, not when this reactive returns: a stacked
-              # spectrum of many samples is seconds on screen after the server
-              # is done with it, and releasing here let the user click into a
-              # page that was still drawing. A failed render (shiny:error)
-              # lifts it too, so the page cannot stay blocked.
-              session$sendCustomMessage(
-                "kiwi-plot-busy",
-                list(
-                  output = ns("overview_annotated_spectrum"),
-                  block = TRUE
-                )
-              )
-
               color_variable <- input$color_variable
               truncate_names <- input$truncate_names
 
@@ -3921,7 +3907,33 @@ server <- function(
               )
 
             output$overview_annotated_spectrum <- plotly::renderPlotly({
-              overview_spectrum_plot()
+              # Block the UI while the figure is built and drawn. Lifted by
+              # static/js/deconvolution.js once plotly has painted it, not when
+              # the server is done with it: a stacked spectrum of many samples
+              # is still seconds from the screen then, and releasing early let
+              # the user click into a page that was still drawing. Raised here
+              # rather than in the reactive above, so that a cache hit (the
+              # repeat view, where the server does no work at all but the
+              # browser still has to paint) is blocked too, and so a reactive
+              # read by the proxy observers never blocks without a render.
+              busy <- list(output = ns("overview_annotated_spectrum"))
+              session$sendCustomMessage(
+                "kiwi-plot-busy",
+                c(busy, list(block = TRUE))
+              )
+              # A render that ends without a figure (req()) never draws, and an
+              # errored one is lifted by shiny:error; neither may leave the
+              # page blocked.
+              drawn <- FALSE
+              on.exit(if (!drawn) {
+                session$sendCustomMessage(
+                  "kiwi-plot-busy",
+                  c(busy, list(off = TRUE))
+                )
+              })
+              figure <- overview_spectrum_plot()
+              drawn <- TRUE
+              figure
             })
 
             ####### View defaults of a new selection ----
