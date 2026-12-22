@@ -78,8 +78,19 @@ read_result <- function(out) {
   list(status = "ok", path = gsub("\\\\", "/", trimws(lines[2])))
 }
 
+#' Open the shell dialog.
+#'
+#' `filter` is a WinForms filter string (see ms_formats$ms_file_filter()). With
+#' one the dialog lists matching files as well as folders, so a single file can
+#' be chosen as the sample; without one it is the folder picker it has always
+#' been. Folders stay selectable either way.
+#'
 #' @export
-start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
+start_folder_dialog <- function(
+  initial_dir = NULL,
+  title = "Select folder",
+  filter = NULL
+) {
   out <- tempfile(pattern = "kiwims_folder_", fileext = ".txt")
   # A saved path can point at a share that has since gone away; the dialog
   # treats the start folder as advisory, so passing a stale one is harmless.
@@ -87,12 +98,16 @@ start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
     length(initial_dir) == 1L &&
     !is.na(initial_dir) &&
     nzchar(initial_dir)
+  has_filter <- length(filter) == 1L && !is.na(filter) && nzchar(filter)
 
   exe <- dialog_exe_path()
   if (nzchar(exe)) {
     args <- c("--out", out, "--title", title)
     if (has_initial) {
       args <- c(args, "--initial", initial_dir)
+    }
+    if (has_filter) {
+      args <- c(args, "--filter", filter)
     }
     proc <- tryCatch(
       process$new(exe, args),
@@ -138,6 +153,9 @@ start_folder_dialog <- function(initial_dir = NULL, title = "Select folder") {
 
   if (has_initial) {
     args <- c(args, "-InitialDir", initial_dir)
+  }
+  if (has_filter) {
+    args <- c(args, "-Filter", filter)
   }
 
   # Deliberately no windows_hide_window: that sets SW_HIDE in the child's
@@ -199,6 +217,7 @@ folder_picker <- function(
   id,
   title = "Select folder",
   initial_dir = function() NULL,
+  filter = NULL,
   on_unavailable = NULL
 ) {
   selected <- shiny::reactiveVal(character())
@@ -212,7 +231,7 @@ folder_picker <- function(
     }
 
     start <- tryCatch(initial_dir(), error = function(e) NULL)
-    handle <- start_folder_dialog(start, title)
+    handle <- start_folder_dialog(start, title, filter)
 
     if (is.null(handle)) {
       message("[WARN] Could not open the folder dialog.")

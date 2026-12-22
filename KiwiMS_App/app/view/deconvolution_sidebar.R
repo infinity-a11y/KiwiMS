@@ -30,6 +30,7 @@ box::use(
       describe_ms_inputs,
       is_ms_input,
       ms_duplicate_samples,
+      ms_file_filter,
       list_ms_inputs,
       ms_format_label,
       ms_formats_phrase
@@ -171,7 +172,10 @@ server <- function(
       session,
       "folder",
       title = "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML",
-      initial_dir = opening_dir(rootdir, default_input_path)
+      initial_dir = opening_dir(rootdir, default_input_path),
+      # Without a filter the shell dialog lists folders only, so a Thermo .raw,
+      # mzML or mzXML sample was invisible even though the app reads it.
+      filter = ms_file_filter()
     )
 
     target_path <- folder_picker(
@@ -237,8 +241,11 @@ server <- function(
               " sample."
             )
           )))
-        } else if (dir.exists(rd)) {
-          inputs <- list_ms_inputs(rd)
+        } else {
+          # Not a sample: a directory to scan, or -- since the picker can now
+          # return a file -- something unreadable, which still has to say so
+          # rather than leave the last message and its green border standing.
+          inputs <- if (dir.exists(rd)) list_ms_inputs(rd) else character(0)
           if (length(inputs)) {
             # Not blocking here: only the samples actually queued matter, and
             # deselecting one of a pair is enough. The start dialog enforces it.
@@ -276,7 +283,11 @@ server <- function(
             shiny::p(shiny::HTML(paste0(
               '<i class="fa-solid fa-circle-exclamation" style="font-size:1e',
               'm; color:black; margin-right: 10px;"></i>',
-              "<b>No</b> readable samples in directory."
+              if (dir.exists(rd)) {
+                "<b>No</b> readable samples in directory."
+              } else {
+                "<b>Not</b> a readable sample."
+              }
             )))
           }
         }
