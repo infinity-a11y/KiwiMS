@@ -1,8 +1,12 @@
 # Unit tests for the persisted user settings.
 
 box::use(
-  app/logic/user_settings[get_default_user_settings, migrate_settings],
-  app/logic/conversion_constants[hit_preference_rules],
+  app/logic/user_settings[
+    get_default_user_settings,
+    migrate_settings,
+    resolve_kinetics_settings,
+  ],
+  app/logic/conversion_constants[hit_preference_rules, kinetics_settings],
 )
 
 # merged(): What read_user_settings() returns for a stored file ----
@@ -32,7 +36,7 @@ test_that("the preferred assignment defaults to the first rule", {
 })
 
 test_that("the defaults carry the current settings version", {
-  expect_identical(get_default_user_settings()$settings_version, 2L)
+  expect_identical(get_default_user_settings()$settings_version, 3L)
   # So a file saved now is not migrated again
   d <- get_default_user_settings()
   expect_equal(migrate_settings(d), d)
@@ -121,6 +125,49 @@ test_that("a migrated file saved again keeps the new defaults", {
   # update_user_setting() writes the merged list back; reading that again must
   # not migrate anything a second time.
   once <- merged(list(deconv_endz = 50, deconv_peakthresh = 0.07, deconv_time_start = 0.5, deconv_time_end = 1.5))
-  expect_identical(once$settings_version, 2L)
+  expect_identical(once$settings_version, 3L)
   expect_equal(merged(once), once)
+})
+
+# ---- Step 3: kinetics thresholds --------------------------------------------
+
+test_that("the kinetics thresholds keep the values they were fitted with", {
+  d <- get_default_user_settings()
+  expect_equal(d$kinetics_curvature_alpha, 0.05)
+  expect_equal(d$kinetics_plateau_min_reached, 0.7)
+  expect_equal(d$kinetics_plateau_max_spread, 10)
+  expect_equal(d$kinetics_ki_max_rel_se, 0.5)
+  expect_equal(d$kinetics_ki_max_over_conc, 2)
+  expect_equal(d$kinetics_bootstrap_n, 999)
+  expect_equal(d$kinetics_bootstrap_min_success, 0.8)
+})
+
+test_that("settings from before the thresholds existed pick up the defaults", {
+  # Step 3 drops nothing: a file written by an older release carries no
+  # kinetics_ key at all, so merging fills every one of them in.
+  out <- merged(list(deconv_endz = 50, settings_version = 2L))
+  d <- get_default_user_settings()
+  for (key in grep("^kinetics_", names(d), value = TRUE)) {
+    expect_equal(out[[key]], d[[key]])
+  }
+})
+
+test_that("resolve_kinetics_settings applies the analyst's thresholds", {
+  s <- merged(list(kinetics_curvature_alpha = 0.01, kinetics_bootstrap_n = 1999))
+  ks <- resolve_kinetics_settings(s)
+  expect_equal(ks$curvature_alpha, 0.01)
+  expect_equal(ks$bootstrap_n, 1999)
+  # Untouched thresholds keep their default, the fixed entries their constant
+  expect_equal(ks$plateau_min_reached, 0.7)
+  expect_identical(ks$bootstrap_seed, kinetics_settings$bootstrap_seed)
+  expect_identical(ks$curve_points, kinetics_settings$curve_points)
+})
+
+test_that("an unusable stored threshold falls back to the built-in value", {
+  # A hand-edited or truncated settings file must not break the fit
+  ks <- resolve_kinetics_settings(
+    list(kinetics_curvature_alpha = "x", kinetics_ki_max_rel_se = NA_real_)
+  )
+  expect_equal(ks$curvature_alpha, 0.05)
+  expect_equal(ks$ki_max_rel_se, 0.5)
 })
