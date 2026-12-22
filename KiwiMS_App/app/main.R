@@ -2170,6 +2170,10 @@ server <- function(id) {
     reset_button <- shiny$reactiveVal(0)
     configfile <- shiny$reactiveVal(restored$main$configfile)
     pending_config <- shiny$reactiveVal(NULL)
+    # Kept beside the pending table: the file input that carried it is part of
+    # the modal body and can be re-created before Confirm is clicked, which
+    # would leave input$experiment_config empty (KIWI-130)
+    pending_config_name <- shiny$reactiveVal(NULL)
     config_modal_state <- shiny$reactiveVal("upload")
     config_filename <- shiny$reactiveVal(restored$main$config_filename)
     # Modal opened from the Conversion module — offers applying the
@@ -3785,6 +3789,7 @@ server <- function(id) {
       # Clear pending first, switch UI (flush 1 → DOM element created with spinner),
       # then set data in the next flush so the spinner is visible.
       pending_config(NULL)
+      pending_config_name(input$experiment_config$name)
       config_modal_state("preview")
       df_captured <- df
       session$onFlushed(
@@ -3798,8 +3803,9 @@ server <- function(id) {
     # Confirm — write to configfile, store filename, close modal, toast
     commit_pending_config <- function() {
       configfile(pending_config())
-      config_filename(input$experiment_config$name)
+      config_filename(pending_config_name())
       pending_config(NULL)
+      pending_config_name(NULL)
       shiny$removeModal()
     }
 
@@ -3847,6 +3853,7 @@ server <- function(id) {
     # Cancel — discard pending, close modal
     shiny$observeEvent(input$cancel_config, {
       pending_config(NULL)
+      pending_config_name(NULL)
       shiny$removeModal()
     })
 
@@ -3855,6 +3862,7 @@ server <- function(id) {
       configfile(NULL)
       config_filename(NULL)
       pending_config(NULL)
+      pending_config_name(NULL)
       output$config_check <- shiny$renderUI(NULL)
       config_modal_state("upload")
       show_toast(
@@ -3870,6 +3878,7 @@ server <- function(id) {
     open_config_modal <- function(force_upload = FALSE, from_conversion = FALSE) {
       config_modal_from_conversion(from_conversion)
       pending_config(NULL)
+      pending_config_name(NULL)
       output$config_check <- shiny$renderUI(NULL)
       if (!force_upload && !is.null(configfile())) {
         config_modal_state("confirmed")
