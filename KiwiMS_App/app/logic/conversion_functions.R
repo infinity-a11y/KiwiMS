@@ -15844,7 +15844,10 @@ stats_violin <- function(
     col <- hex_to_rgba(color_map[[grp]], 1)
     col_f <- hex_to_rgba(color_map[[grp]], 0.2)
     grp_sd <- stats::sd(sub_df[[metric_col]], na.rm = TRUE)
-    is_degenerate <- is.na(grp_sd) || grp_sd < 0.005
+    # Under three samples there are no quartiles to show: Plotly would
+    # interpolate a box body between the two values, over a range that holds
+    # no sample at all (90 % and 112 % give a box from 95.5 % to 106.5 %)
+    is_degenerate <- nrow(sub_df) < 3 || is.na(grp_sd) || grp_sd < 0.005
     hover_tmpl_v <- paste0(
       "<b>%{text}</b><br>",
       hover_label,
@@ -15890,17 +15893,39 @@ stats_violin <- function(
         fillcolor = col_f,
         line = list(color = col, width = 1),
         boxmean = show_box,
-        # Without the point overlay the outliers are the only thing drawing
-        # far-off values, so keep them rather than hiding them past a whisker
-        boxpoints = if (show_points) FALSE else "outliers",
-        marker = list(
-          color = col,
-          size = 7,
-          opacity = 0.9,
-          line = list(color = dot_border_color, width = 1)
-        ),
+        # Outliers come as their own scatter trace below: a box point would
+        # inherit this trace's hoverinfo = "skip" and be dead to hover/click
+        boxpoints = FALSE,
         showlegend = FALSE
       ))
+      if (!show_points) {
+        # Without the point overlay these are the only thing left drawing a
+        # far-off value; same fences Plotly ends the whiskers at
+        v <- sub_df[[metric_col]]
+        q <- unname(stats::quantile(v, c(0.25, 0.75), na.rm = TRUE))
+        fence <- 1.5 * (q[[2]] - q[[1]])
+        out <- which(v < q[[1]] - fence | v > q[[2]] + fence)
+        if (length(out) > 0) {
+          p <- plotly::add_trace(
+            p,
+            type = "scatter",
+            mode = "markers",
+            x = rep(cat_idx, length(out)),
+            y = v[out],
+            text = I(sub_df$Sample[out]),
+            customdata = I(sub_df$Sample[out]),
+            hovertemplate = hover_tmpl_v,
+            name = grp,
+            showlegend = FALSE,
+            marker = list(
+              color = col,
+              size = 8,
+              opacity = 0.9,
+              line = list(color = dot_border_color, width = 1)
+            )
+          )
+        }
+      }
       if (show_points) {
         # Scatter: manually jittered — visual AND hit targets
         x_jit <- cat_idx + stats::runif(nrow(sub_df), -0.25, 0.25)

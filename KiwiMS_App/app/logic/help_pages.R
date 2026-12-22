@@ -2409,9 +2409,10 @@ stats_violin_page <- function() {
       "Group By). A box spans the quartiles of a group, the whiskers its ",
       "remaining samples; Inner draws the box with its mean (Box) or with ",
       "every sample on it (Points). Samples far outside the box are drawn ",
-      "singly. Groups with one sample, or with samples that all share a ",
-      "value, are drawn as points instead of a box. Groups that stand out ",
-      "point at a protein or compound whose declaration misses a species."
+      "singly. Groups with under three samples, or with samples that all ",
+      "share a value, are drawn as points instead of a box. Groups that ",
+      "stand out point at a protein or compound whose declaration misses ",
+      "a species."
     ),
     click_note("Click a point to open its sample in the Sample View."),
     stats_controls()
