@@ -991,18 +991,21 @@ input[type="number"]::-webkit-inner-spin-button {
 
 /* A checkbox is toggled by its box or by its label, so both show the pointer.
    Covers Shiny checkboxes (input nested in the label) and material switches
-   (label next to the input). Disabled ones keep the plain arrow for the
-   disabled UI narrative; the runtime .disabled / .checkbox-disable markers
-   are handled where those classes are styled. */
+   (a .material-switch holds the input, the empty switch track label and the
+   text label; with right = FALSE the text label comes before the input, so
+   the whole switch is matched rather than a sibling of the input). Disabled
+   ones keep the plain arrow for the disabled UI narrative; the runtime
+   .disabled / .checkbox-disable markers are handled where those classes are
+   styled. */
 input[type="checkbox"],
 .checkbox label,
-input[type="checkbox"] + label {
+.material-switch label {
   cursor: pointer;
 }
 
 input[type="checkbox"]:disabled,
 .checkbox label:has(input[type="checkbox"]:disabled),
-input[type="checkbox"]:disabled + label {
+.material-switch:has(input[type="checkbox"]:disabled) label {
   cursor: default;
 }
 
@@ -2647,8 +2650,7 @@ div[data-value="Conversion"] .tab-pane {
   margin: 0;
 }
 
-.checkbox-disable label,
-.checkbox-disable input[type="checkbox"] {
+.checkbox-disable label {
   cursor: auto !important;
 }
 
@@ -5013,8 +5015,7 @@ table.dataTable tr.dtrg-group.dtrg-level-0 th {
   max-width: 195px !important;
 }
 
-.disabled label,
-.disabled input[type="checkbox"] {
+.disabled label {
   cursor: auto !important;
 }
 
