@@ -1067,10 +1067,7 @@ server <- function(
           validate_decon_db(file_path)
         }
         if (!is.null(db_err)) {
-          shinyjs::runjs(paste0(
-            'document.getElementById("blocking-overlay").style.display ',
-            '= "none";'
-          ))
+          unblock_ui()
           shinyjs::enable("samples_fileinput")
           shinyjs::removeClass(
             selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
@@ -1161,15 +1158,16 @@ server <- function(
     }
 
     # The blocking overlay is a single page-wide element, so whoever hides it
-    # hides it for everyone. The protein and compound table status observers
-    # run on their own schedule — their table input arrives debounced, and the
-    # declaration re-render a samples upload causes sends it again — so they
-    # used to release the block a samples upload was still holding. That
-    # window let a click reach the Experiment Configuration button in the
-    # middle of the upload: the modal opened behind the overlay the rest of
-    # the upload put back up, and its file input could not be used any more.
-    # Only the samples upload itself (finish_sample_upload()) releases its own
-    # block now.
+    # hides it for everyone. Several observers end with a hide although they
+    # did not raise the overlay themselves — the protein and compound table
+    # status observers for instance run on their own schedule (their table
+    # input arrives debounced, and the declaration re-render a samples upload
+    # causes sends it again), so they released the block a samples upload was
+    # still holding. Every control on the page, the Experiment Configuration
+    # button included, was clickable again while the sample table was still
+    # half-built. Every release in this module goes through here, so only the
+    # samples upload itself (finish_sample_upload() / the Sample Table Status
+    # Observer) can lift its own block. (KIWI-130)
     unblock_ui <- function() {
       if (!is.null(shiny::isolate(sample_upload_pending()))) {
         return(invisible(NULL))
@@ -1879,10 +1877,7 @@ server <- function(
                 timerProgressBar = TRUE
               )
               # Release the overlay the handler put up before bailing out
-              shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "none";'
-              ))
+              unblock_ui()
               return()
             }
           }
@@ -1890,10 +1885,7 @@ server <- function(
           # The checked table can lag the last click on an Include box by the
           # debounce; never hand on a table without samples
           if (!any(sample_inclusion(raw_input))) {
-            shinyjs::runjs(paste0(
-              'document.getElementById("blocking-overlay").style.display ',
-              '= "none";'
-            ))
+            unblock_ui()
             return()
           }
 
@@ -1954,10 +1946,7 @@ server <- function(
         }
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       ignoreInit = TRUE,
       label = "Confirm Table Event"
@@ -2049,10 +2038,7 @@ server <- function(
           db_path <- deconvolution_main_vars$continue_conversion()
           db_err <- validate_decon_db(db_path)
           if (!is.null(db_err)) {
-            shinyjs::runjs(paste0(
-              'document.getElementById("blocking-overlay").style.display ',
-              '= "none";'
-            ))
+            unblock_ui()
             shinyWidgets::show_toast(db_err, type = "info", timer = 6000)
             return()
           }
@@ -2088,10 +2074,7 @@ server <- function(
         }
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       ignoreInit = TRUE,
       label = "Deconvolution Results Transfer"
@@ -2235,10 +2218,7 @@ server <- function(
             shiny::removeModal()
 
             # Unblock UI
-            shinyjs::runjs(paste0(
-              'document.getElementById("blocking-overlay").style.display ',
-              '= "none";'
-            ))
+            unblock_ui()
           },
           once = TRUE
         )
@@ -2310,10 +2290,7 @@ server <- function(
         result_list <- conversion_vars$modified_results
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       }
 
       return(result_list$kinact_ki_result)
@@ -2929,10 +2906,7 @@ server <- function(
           restore_declaration_state(TRUE, TRUE, TRUE)
 
           # Unblock UI
-          shinyjs::runjs(paste0(
-            'document.getElementById("blocking-overlay").style.display ',
-            '= "none";'
-          ))
+          unblock_ui()
         } else if (!is.null(result_list)) {
           shiny::req(!is.null(iface))
 
@@ -3835,10 +3809,7 @@ server <- function(
                 'document.getElementById("blocking-overlay").style.display ',
                 '= "block";'
               ))
-              on.exit(shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "none";'
-              )))
+              on.exit(unblock_ui())
 
               color_variable <- input$color_variable
               truncate_names <- input$truncate_names
@@ -4192,10 +4163,7 @@ server <- function(
                   )
                 )
               )
-              shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "none";'
-              ))
+              unblock_ui()
               return(invisible(NULL))
             }
 
@@ -6969,10 +6937,7 @@ server <- function(
         }
 
         # Unblock UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        unblock_ui()
       },
       suspended = TRUE,
       label = "Conditional Results Rendering"
