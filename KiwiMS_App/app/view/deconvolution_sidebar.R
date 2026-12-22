@@ -21,7 +21,7 @@ box::use(
 
 box::use(
   app / logic / folder_picker[folder_picker],
-  app / logic / helper_functions[config_badge, config_icon],
+  app / logic / helper_functions[config_badge, config_icon, config_mass_range],
   app / logic / logging[get_log],
   app /
     logic /
@@ -30,6 +30,7 @@ box::use(
       describe_ms_inputs,
       is_ms_input,
       ms_duplicate_samples,
+      ms_file_filter,
       list_ms_inputs,
       ms_format_label,
       ms_formats_phrase
@@ -171,7 +172,10 @@ server <- function(
       session,
       "folder",
       title = "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML",
-      initial_dir = opening_dir(rootdir, default_input_path)
+      initial_dir = opening_dir(rootdir, default_input_path),
+      # Without a filter the shell dialog lists folders only, so a Thermo .raw,
+      # mzML or mzXML sample was invisible even though the app reads it.
+      filter = ms_file_filter()
     )
 
     target_path <- folder_picker(
@@ -237,8 +241,11 @@ server <- function(
               " sample."
             )
           )))
-        } else if (dir.exists(rd)) {
-          inputs <- list_ms_inputs(rd)
+        } else {
+          # Not a sample: a directory to scan, or -- since the picker can now
+          # return a file -- something unreadable, which still has to say so
+          # rather than leave the last message and its green border standing.
+          inputs <- if (dir.exists(rd)) list_ms_inputs(rd) else character(0)
           if (length(inputs)) {
             # Not blocking here: only the samples actually queued matter, and
             # deselecting one of a pair is enough. The start dialog enforces it.
@@ -276,7 +283,11 @@ server <- function(
             shiny::p(shiny::HTML(paste0(
               '<i class="fa-solid fa-circle-exclamation" style="font-size:1e',
               'm; color:black; margin-right: 10px;"></i>',
-              "<b>No</b> readable samples in directory."
+              if (dir.exists(rd)) {
+                "<b>No</b> readable samples in directory."
+              } else {
+                "<b>Not</b> a readable sample."
+              }
             )))
           }
         }
@@ -367,6 +378,15 @@ server <- function(
         value = active && !isFALSE(use_config_once)
       )
       use_config_once <<- NULL
+      # Only offered when the config actually carries masses to derive the
+      # range from
+      has_masses <- !is.null(config_mass_range(config_file()))
+      fill_btn <- actionButton(
+        ns("magic_fill_btn"),
+        "Mass Range from Config",
+        icon = icon("wand-magic-sparkles"),
+        class = "btn btn-sm btn-default"
+      )
       div(
         class = "sidebar-config-status",
         shiny::tags$p(
@@ -379,6 +399,20 @@ server <- function(
           "Configuration",
           icon = config_icon(),
           class = "btn btn-sm btn-default"
+        ),
+        tooltip(
+          div(
+            if (has_masses) {
+              fill_btn
+            } else {
+              shinyjs::disabled(fill_btn)
+            }
+          ),
+          paste(
+            "Sets the deconvolution mass range from the Protein_Mass and",
+            "Compound_*_Mass columns of the config."
+          ),
+          placement = "top"
         ),
         if (active) chk else shinyjs::disabled(chk)
       )
@@ -411,6 +445,7 @@ server <- function(
         isTRUE(input$use_config) && !is.null(config_file())
       ),
       open_config_clicked = shiny::reactive(input$open_config_btn),
+      magic_fill_clicked = shiny::reactive(input$magic_fill_btn),
       open_settings_clicked = shiny::reactive(input$save_output_dir),
       save_input_dir_clicked = shiny::reactive(input$save_input_dir)
     )
