@@ -2798,7 +2798,10 @@ conversion_declaration_ui <- function(
                   icon = shiny::icon("file-import"),
                   class = "custom-disable"
                 )
-              )
+              ),
+              # The button has no text box, so the name of the loaded result
+              # file would otherwise be nowhere in the UI.
+              shiny::uiOutput(ns("samples_file_name"))
             )
           ),
           shiny::column(

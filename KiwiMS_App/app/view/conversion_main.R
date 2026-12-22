@@ -1014,6 +1014,21 @@ server <- function(
       }
     )
 
+    # Name of the loaded result file, for every route that sets it (file pick
+    # and transfer from a deconvolution run); clears itself when the result is
+    # cleared. The full path is the tooltip.
+    output$samples_file_name <- shiny::renderUI({
+      path <- declaration_vars$result$.db_path
+      if (is.null(path) || !nzchar(path)) {
+        return(NULL)
+      }
+      shiny::span(
+        class = "samples-file-name",
+        title = path,
+        basename(path)
+      )
+    })
+
     ### Sample file upload ----
     shiny::observeEvent(
       samples_file(),
