@@ -65,6 +65,14 @@ box::use(
   app/logic/deconvolution_functions[spectrum_plot],
   app/logic/plot_download[apply_trace_visibility, prepare_hits_export],
   app/logic/palette[status_colors],
+  app/logic/helper_functions[
+    config_declarations,
+    config_mass_range,
+    fill_declaration_table,
+    match_declared_in_sample,
+    normalize_config_units,
+    validate_config
+  ],
 )
 
 # fake_session(): Stand-in for the Shiny session the progress bar writes to ----
@@ -2331,4 +2339,127 @@ test_that("concentrations in molar units read as powers of ten on screen", {
     c("8×10⁻⁵", "2.5×10⁻⁶", "1×10⁻⁴", "2.5", "937.5", NA)
   )
   expect_equal(conc_display(c(8e-05, 40)), c("8×10⁻⁵", "40"))
+})
+
+# ---- Experiment config conveniences (KIWI-113) --------------------------------
+
+cfg_min <- function(...) {
+  data.frame(
+    Sample = c("s1", "s2"),
+    Protein = c("RACA", "RACA"),
+    Compound_1 = c("Cmp1", "Cmp2"),
+    ...,
+    stringsAsFactors = FALSE
+  )
+}
+
+test_that("a config without the new columns is left exactly as it was", {
+  cfg <- cfg_min(Compound_Concentration = c(10, 20), Incubation_Time = c(5, 5))
+  expect_identical(normalize_config_units(cfg), cfg)
+  expect_length(validate_config(normalize_config_units(cfg)), 0)
+  expect_null(config_mass_range(cfg))
+})
+
+test_that("units written into the value cells move into the unit columns", {
+  cfg <- normalize_config_units(cfg_min(
+    Compound_Concentration = c("10 uM", "5 \u00b5M"),
+    Incubation_Time = c("5 min", "0.5 h")
+  ))
+  expect_equal(cfg$Compound_Concentration, c(10, 5))
+  expect_equal(cfg$Concentration_Unit, rep("\u03bcM", 2))
+  # Hours have no picker entry, so they arrive as minutes
+  expect_equal(cfg$Incubation_Time, c(5, 30))
+  expect_equal(cfg$Time_Unit, rep("min", 2))
+  expect_length(validate_config(cfg), 0)
+})
+
+test_that("an explicitly declared unit wins and the cells convert to it", {
+  cfg <- normalize_config_units(cfg_min(
+    Compound_Concentration = c("10 nM", "1 uM"),
+    Concentration_Unit = c("nM", "nM")
+  ))
+  expect_equal(cfg$Compound_Concentration, c(10, 1000))
+  expect_equal(cfg$Concentration_Unit, rep("nM", 2))
+})
+
+test_that("a cell the unit reader cannot place leaves the column alone", {
+  cfg <- cfg_min(Compound_Concentration = c("10 uM", "lots"))
+  expect_identical(normalize_config_units(cfg), cfg)
+})
+
+test_that("mass columns feed the declarations and the mass range", {
+  cfg <- cfg_min(
+    Protein_Mass = c("50000/50120", "50000"),
+    Compound_1_Mass = c(133, 200)
+  )
+  decl <- config_declarations(cfg)
+  expect_equal(decl$Protein$RACA, c(50000, 50120))
+  expect_equal(decl$Compound$Cmp2, 200)
+  expect_length(validate_config(cfg), 0)
+
+  rng <- config_mass_range(cfg, max_multiples = 2)
+  expect_equal(rng$low, 45000)
+  # 50120 + 2 * 200, plus 10 % headroom, rounded up to 100 Da
+  expect_equal(rng$high, 55600)
+
+  cfg$Protein_Mass <- c("-1", "50000")
+  expect_match(validate_config(cfg)[1], "^'Protein_Mass'")
+})
+
+test_that("magic fill adds declarations without touching filled rows", {
+  tbl <- data.frame(
+    Protein = c("Mine", NA, NA),
+    `Mass 1` = c(1234, NA, NA),
+    `Mass 2` = NA_real_,
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+  res <- fill_declaration_table(
+    tbl, list(Mine = 999, RACA = c(50000, 50120)), "Protein"
+  )
+  expect_equal(res$filled, "RACA")
+  expect_equal(res$table$Protein, c("Mine", "RACA", NA))
+  expect_equal(res$table$`Mass 1`, c(1234, 50000, NA))
+  expect_equal(res$table$`Mass 2`, c(NA, 50120, NA))
+})
+
+test_that("sample names only match a declared name spelled out in full", {
+  declared <- c("RACA", "RAC", "P2-11", "P2")
+  expect_equal(
+    match_declared_in_sample("2025-08-12_RACA+P2-11_50_3h.raw", declared),
+    c("RACA", "P2-11")
+  )
+  expect_length(match_declared_in_sample("blank_run.raw", declared), 0)
+})
+
+test_that("two names spelled out separately both count, however they nest", {
+  # "RAC" is a substring of "RACA" but stands on its own here: the sample is
+  # ambiguous and must stay so rather than collapse to one hit
+  expect_equal(
+    match_declared_in_sample("RAC_RACA_1.raw", c("RAC", "RACA")),
+    c("RAC", "RACA")
+  )
+  expect_equal(
+    match_declared_in_sample("x_AB_B_y.raw", c("AB", "B")),
+    c("AB", "B")
+  )
+})
+
+test_that("unit spellings are accepted in the unit column too", {
+  cfg <- normalize_config_units(cfg_min(
+    Compound_Concentration = c("10 uM", "5 uM"),
+    Concentration_Unit = c("uM", "uM")
+  ))
+  expect_equal(cfg$Compound_Concentration, c(10, 5))
+  expect_equal(cfg$Concentration_Unit, rep("\u03bcM", 2))
+  expect_length(validate_config(cfg), 0)
+
+  # Hours declared in the unit column convert like hours in a cell
+  cfg <- normalize_config_units(cfg_min(
+    Incubation_Time = c(1, 2),
+    Time_Unit = c("hrs", "hrs")
+  ))
+  expect_equal(cfg$Incubation_Time, c(60, 120))
+  expect_equal(cfg$Time_Unit, rep("min", 2))
+  expect_length(validate_config(cfg), 0)
 })
