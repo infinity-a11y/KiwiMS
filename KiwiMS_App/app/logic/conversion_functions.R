@@ -28,6 +28,7 @@ box::use(
       shift_multiple_limits
     ],
   app / logic / ms_formats[ms_sample_base],
+  app / logic / user_settings[resolve_kinetics_settings],
   app /
     logic /
     palette[
@@ -2949,6 +2950,20 @@ is_complex_row <- function(hits) {
   named & !is.na(cmp_mass) & cmp_mass != "N/A"
 }
 
+# Highest stoichiometry actually assigned in a run, over the preferred
+# readings only: a reading that is not preferred is a rival interpretation of
+# a peak another reading already names. NA when no complex was assigned.
+#' @export
+max_observed_stoichiometry <- function(hits) {
+  observed <- suppressWarnings(max(
+    as.numeric(hits$`Bind. Stoich.`[
+      is_complex_row(hits) & hits$Preferred %in% "TRUE"
+    ]),
+    na.rm = TRUE
+  ))
+  if (is.finite(observed)) observed else NA_real_
+}
+
 # Format a protein species mass for use in a label
 #' @export
 fmt_species_mass <- function(x) {
@@ -3607,13 +3622,17 @@ main_proteoform <- function(binding) {
 # binding of one species at a time, over the same concentrations, so each fit
 # compares like for like with the pooled one. Expects the raw hits summary the
 # pooled kinetics were fitted on. NULL when there is only one species.
+# `settings` are the kinetics thresholds the pooled fit used (its $Settings);
+# NULL falls back to the ones in force.
 #' @export
 proteoform_kinetics <- function(
   hits_summary,
   units,
   conc_time,
-  concentrations_select = NULL
+  concentrations_select = NULL,
+  settings = NULL
 ) {
+  settings <- settings %||% resolve_kinetics_settings()
   binding <- proteoform_binding(hits_summary)
 
   if (!has_proteoforms(binding)) {
@@ -3680,7 +3699,8 @@ proteoform_kinetics <- function(
       tryCatch(
         suppressWarnings(suppressMessages(compute_kinact_ki(
           kobs,
-          units = units
+          units = units,
+          settings = settings
         ))),
         error = function(e) NULL
       )
@@ -5106,6 +5126,8 @@ log_kinact_ki_analysis <- function() {
 # Log kinact/KI results
 log_kinact_ki_results <- function(results, units) {
   fit <- results$Fit
+  # Thresholds the result was fitted with (older stored results carry none)
+  ks <- results$Settings %||% resolve_kinetics_settings()
   model_label <- if (results$Model == "hyperbolic") {
     "hyperbolic"
   } else {
@@ -5131,7 +5153,20 @@ log_kinact_ki_results <- function(results, units) {
     ),
     sprintf(
       "     │  └─ own plateau where ≥ %d %% of it is reached",
-      round(100 * kinetics_settings$plateau_min_reached)
+      round(100 * ks$plateau_min_reached)
+    ),
+    # The remaining thresholds in force for this fit, so the log keeps the
+    # settings it was produced with (Settings → Kinetics can change them)
+    sprintf(
+      paste(
+        "     ├─ Limits: curvature p < %s, plateau spread ≤ %s %% points,",
+        "KI ± ≤ %s %%, KI ≤ %s × highest conc., ≥ %s %% of refits"
+      ),
+      ks$curvature_alpha,
+      ks$plateau_max_spread,
+      ks$ki_max_rel_se * 100,
+      ks$ki_max_over_conc,
+      ks$bootstrap_min_success * 100
     ),
     sprintf(
       "     ├─ Model: %s (curvature p = %s)",
@@ -5528,14 +5563,19 @@ add_kobs_binding_result <- function(
 
 # Function to add kinact/KI results to result list
 #' @export
-add_kinact_ki_result <- function(result_list, units) {
+add_kinact_ki_result <- function(
+  result_list,
+  units,
+  settings = resolve_kinetics_settings()
+) {
   # Log (kinact/KI) analysis initiation
   log_kinact_ki_analysis()
 
   # Calculcate kinact/KI from binding/kobs result
   kinact_ki_result <- compute_kinact_ki(
     result_list[["binding_kobs_result"]],
-    units = units
+    units = units,
+    settings = settings
   )
 
   # Log kinact/KI results
@@ -8820,7 +8860,13 @@ nested_f_test <- function(simple, complex) {
 # one: hyperbolic only when it fits significantly better (F-test) and its KI is
 # not below the lowest concentration — such a KI would mean every
 # concentration is saturated, which a rising kobs contradicts
-fit_global_models <- function(points, groups, plateau_start, k2_start) {
+fit_global_models <- function(
+  points,
+  groups,
+  plateau_start,
+  k2_start,
+  settings
+) {
   linear <- fit_global_best(points, "linear", groups, plateau_start, k2_start)
   if (is.null(linear)) {
     return(NULL)
@@ -8838,7 +8884,7 @@ fit_global_models <- function(points, groups, plateau_start, k2_start) {
   } else {
     unname(hyperbolic$par[hyperbolic$np + 2])
   }
-  significant <- isTRUE(p_curvature < kinetics_settings$curvature_alpha)
+  significant <- isTRUE(p_curvature < settings$curvature_alpha)
   ki_in_range <- isTRUE(ki_n >= min(points$conc_n))
 
   list(
@@ -8901,8 +8947,14 @@ global_fitted <- function(points, fit) {
 # concentration x time cell: with two replicates per cell, resampling within
 # the cell loses about half of the scatter and gives intervals that are too
 # narrow. They are centred and rescaled for the fitted parameters.
-bootstrap_global_kinetics <- function(points, fit, conc_max, time_max) {
-  n_boot <- kinetics_settings$bootstrap_n
+bootstrap_global_kinetics <- function(
+  points,
+  fit,
+  conc_max,
+  time_max,
+  settings
+) {
+  n_boot <- settings$bootstrap_n
   fitted <- global_fitted(points, fit)
   residuals <- points$binding - fitted
   residuals <- (residuals - mean(residuals)) *
@@ -9038,7 +9090,11 @@ classic_two_step <- function(kobs_result) {
   )
 }
 
-compute_kinact_ki <- function(kobs_result, units = units) {
+compute_kinact_ki <- function(
+  kobs_result,
+  units = units,
+  settings = resolve_kinetics_settings()
+) {
   conc_names <- setdiff(
     names(kobs_result),
     c(
@@ -9128,13 +9184,14 @@ compute_kinact_ki <- function(kobs_result, units = units) {
   #    then give every concentration whose curve reaches at least
   #    plateau_min_reached of its plateau by the last time point a plateau of
   #    its own; all others keep sharing one.
-  alpha <- kinetics_settings$curvature_alpha
+  alpha <- settings$curvature_alpha
   nc <- length(conc_levels)
   shared_models <- fit_global_models(
     points,
     rep(1L, nc),
     plateau_start,
-    k2_start
+    k2_start,
+    settings
   )
   if (is.null(shared_models)) {
     log_kinact_ki_warning("Fit failed: the global model did not converge")
@@ -9148,7 +9205,7 @@ compute_kinact_ki <- function(kobs_result, units = units) {
     shared_est$ratio * conc_levels
   }
   reached <- 1 - exp(-kobs_shared * time_max)
-  resolved <- reached >= kinetics_settings$plateau_min_reached
+  resolved <- reached >= settings$plateau_min_reached
   groups <- if (any(resolved)) {
     # Unresolved concentrations share group 1 (when there are any), resolved
     # ones get consecutive groups of their own. (Tying the unresolved ones to
@@ -9167,7 +9224,7 @@ compute_kinact_ki <- function(kobs_result, units = units) {
   models <- if (max(groups) == 1L) {
     shared_models
   } else {
-    fit_global_models(points, groups, plateau_start, k2_start)
+    fit_global_models(points, groups, plateau_start, k2_start, settings)
   }
   if (is.null(models)) {
     models <- shared_models
@@ -9193,8 +9250,8 @@ compute_kinact_ki <- function(kobs_result, units = units) {
     ki_rel_se <- est$KI_se / est$KI
     determinable <- !isTRUE(est$KI_at_bound) &&
       is.finite(ki_rel_se) &&
-      ki_rel_se <= kinetics_settings$ki_max_rel_se &&
-      est$KI_n <= kinetics_settings$ki_max_over_conc
+      ki_rel_se <= settings$ki_max_rel_se &&
+      est$KI_n <= settings$ki_max_over_conc
   }
 
   status <- if (determinable) {
@@ -9253,7 +9310,7 @@ compute_kinact_ki <- function(kobs_result, units = units) {
         conc_unit,
         if (isTRUE(est$KI_at_bound)) {
           "at the edge of the search range"
-        } else if (est$KI_n > kinetics_settings$ki_max_over_conc) {
+        } else if (est$KI_n > settings$ki_max_over_conc) {
           sprintf(
             "%s× the highest concentration",
             fmt_log(est$KI_n, 2)
@@ -9266,14 +9323,16 @@ compute_kinact_ki <- function(kobs_result, units = units) {
   }
 
   # Bootstrap confidence intervals
-  boot <- bootstrap_global_kinetics(points, selected, conc_max, time_max)
+  boot <- bootstrap_global_kinetics(
+    points,
+    selected,
+    conc_max,
+    time_max,
+    settings
+  )
   n_boot_ok <- if (is.null(boot)) 0L else nrow(boot)
   ci <- function(x) {
-    if (
-      n_boot_ok <
-        kinetics_settings$bootstrap_min_success *
-          kinetics_settings$bootstrap_n
-    ) {
+    if (n_boot_ok < settings$bootstrap_min_success * settings$bootstrap_n) {
       return(c(NA_real_, NA_real_))
     }
     # Type 6 takes the (B + 1) p-th ordered refit: with 999 refits exactly
@@ -9288,7 +9347,7 @@ compute_kinact_ki <- function(kobs_result, units = units) {
       sprintf(
         "only %d of %d bootstrap refits converged",
         n_boot_ok,
-        kinetics_settings$bootstrap_n
+        settings$bootstrap_n
       )
     ))
   }
@@ -9300,7 +9359,7 @@ compute_kinact_ki <- function(kobs_result, units = units) {
   group_plateaus <- tapply(unname(est$plateaus), groups, mean)
   if (
     length(group_plateaus) >= 2 &&
-      diff(range(group_plateaus)) > kinetics_settings$plateau_max_spread
+      diff(range(group_plateaus)) > settings$plateau_max_spread
   ) {
     add_warning(kinact_ki_warning(
       "plateau_spread",
@@ -9513,7 +9572,7 @@ compute_kinact_ki <- function(kobs_result, units = units) {
         hyperbolic_fit$deviance
       },
       plateaus = est$plateaus,
-      bootstrap_n = kinetics_settings$bootstrap_n,
+      bootstrap_n = settings$bootstrap_n,
       bootstrap_ok = n_boot_ok,
       # Multi-start of the selected fit: starts run, converged, and ending in
       # the best minimum
@@ -9521,6 +9580,9 @@ compute_kinact_ki <- function(kobs_result, units = units) {
       starts_converged = selected$starts_converged,
       starts_at_best = selected$starts_at_best
     ),
+    # The thresholds this result was produced with travel with it: a stored
+    # result stays readable even after the analyst changes the settings
+    Settings = settings,
     Series = series,
     Two_Step = two_step,
     Warnings = warnings,

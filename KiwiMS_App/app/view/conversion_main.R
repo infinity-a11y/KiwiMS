@@ -112,6 +112,7 @@ box::use(
       convert_result_list_units,
       has_proteoforms,
       is_complex_row,
+      max_observed_stoichiometry,
       proteoform_binding,
       proteoform_limit_note,
       proteoform_kinetics,
@@ -147,7 +148,9 @@ box::use(
       plot_dl_popover,
       card_settings_popover
     ],
+  app / logic / folder_picker[folder_picker],
   app / logic / logging[get_session_prefix, write_log],
+  app / logic / user_settings[read_user_settings],
   app / logic / palette[tint],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[conversion_help],
@@ -362,21 +365,6 @@ server <- function(
     # fall back to their first choice instead of what was analysed.
     conc_unit_selected <- shiny::reactiveVal(NULL)
     time_unit_selected <- shiny::reactiveVal(NULL)
-
-    # Apply initial disabled styling for samples_fileinput after DOM is ready
-    session$onFlushed(
-      function() {
-        shinyjs::addClass(
-          selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-          class = "custom-disable"
-        )
-        shinyjs::addClass(
-          selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-          class = "custom-disable"
-        )
-      },
-      once = TRUE
-    )
 
     # Prepare waiter spinner object
     w <- waiter::Waiter$new(
@@ -690,14 +678,7 @@ server <- function(
 
       session$onFlushed(
         function() {
-          shinyjs::addClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::addClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
+          shinyjs::addClass("samples_fileinput", "custom-disable")
           shinyjs::disable("conc_unit")
           shinyjs::addClass(
             selector = ".shiny-input-container:has(#app-conversion_main-conc_unit) .bootstrap-select",
@@ -887,43 +868,6 @@ server <- function(
 
     ## Table loading special events ----
 
-    ### Result file input loading feedback ----
-    shinyjs::onevent(
-      "change",
-      "samples_fileinput",
-      {
-        # Block UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "block";'
-        ))
-
-        # Disable result file input
-        shinyjs::disable("samples_fileinput")
-        shinyjs::addClass(
-          selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-          class = "custom-disable"
-        )
-        shinyjs::addClass(
-          selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-          class = "custom-disable"
-        )
-
-        # Update info text
-        shinyjs::removeClass(
-          "samples_table_info",
-          "table-info-green"
-        )
-        shinyjs::removeClass(
-          "samples_table_info",
-          "table-info-red"
-        )
-        output$samples_table_info <- shiny::renderText(
-          "Loading ..."
-        )
-      }
-    )
-
     ### Table pasting feedback ----
     shiny::observeEvent(
       input$table_paste_instant,
@@ -1052,58 +996,94 @@ server <- function(
       label = "Compound Table File Upload"
     )
 
+    ### Sample file selection ----
+    # The native dialog of folder_picker.R rather than shiny::fileInput(): the
+    # browser decides where a file input opens, so it could not be made to
+    # start in the configured default input folder (Settings). Same mechanism
+    # as the deconvolution sidebar.
+    samples_file <- folder_picker(
+      input,
+      session,
+      "samples_fileinput",
+      title = "Select a deconvolution result file",
+      filter = "Deconvolution results|*.db;*.sqlite;*.sqlite3",
+      initial_dir = function() {
+        # Deliberately not checked with dir.exists(): that is a stat, and a
+        # stat on a disconnected share is the multi-second block
+        # folder_picker.R exists to avoid. A start folder that no longer
+        # exists is advisory, so the dialog then opens where it last did -
+        # exactly the behaviour before this setting was honoured.
+        p <- read_user_settings()$deconv_input_dir
+        if (length(p) == 1L && !is.na(p) && nzchar(p)) p else NULL
+      }
+    )
+
+    # Name of the loaded result file, for every route that sets it (file pick
+    # and transfer from a deconvolution run); clears itself when the result is
+    # cleared. The full path is the tooltip.
+    output$samples_file_name <- shiny::renderUI({
+      path <- declaration_vars$result$.db_path
+      if (is.null(path) || !nzchar(path)) {
+        return(NULL)
+      }
+      shiny::span(
+        class = "samples-file-name",
+        title = path,
+        basename(path)
+      )
+    })
+
     ### Sample file upload ----
     shiny::observeEvent(
-      input$samples_fileinput,
+      samples_file(),
       {
         shiny::req(
           declaration_vars$protein_table,
           declaration_vars$compound_table
         )
+        file_path <- samples_file()
+        shiny::req(length(file_path) == 1L, nzchar(file_path))
+
+        # Block UI until the new table has been rendered; the picker has kept
+        # the button disabled since the dialog was opened
+        shinyjs::runjs(paste0(
+          'document.getElementById("blocking-overlay").style.display ',
+          '= "block";'
+        ))
+        shinyjs::disable("samples_fileinput")
+        shinyjs::addClass("samples_fileinput", "custom-disable")
+        shinyjs::removeClass("samples_table_info", "table-info-green")
+        shinyjs::removeClass("samples_table_info", "table-info-red")
+        output$samples_table_info <- shiny::renderText("Loading ...")
 
         # Read metadata from selected result DB (fast — sample names only)
-        file_path <- file.path(input$samples_fileinput$datapath)
-        file_ext <- tolower(tools::file_ext(input$samples_fileinput$name))
+        file_name <- basename(file_path)
+        file_ext <- tolower(tools::file_ext(file_name))
         db_err <- if (!file_ext %in% c("db", "sqlite", "sqlite3")) {
-          "Invalid file type: please upload a .db or .sqlite result file."
+          "Invalid file type: please select a .db or .sqlite result file."
         } else {
           validate_decon_db(file_path)
         }
         if (!is.null(db_err)) {
           unblock_ui()
           shinyjs::enable("samples_fileinput")
-          shinyjs::removeClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::removeClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
+          shinyjs::removeClass("samples_fileinput", "custom-disable")
           output$samples_table_info <- shiny::renderText(
             "Add Deconvoluted Samples"
           )
           shinyWidgets::show_toast(db_err, type = "info", timer = 6000)
           return()
         }
-        # Moved out of the upload folder, which Shiny deletes when the session
-        # ends: a page reloaded after a dropped connection keeps the results
-        # (session_restore.R), and the conversion reads them from here
-        kept_dir <- file.path(tempdir(), "kiwims_uploads")
-        dir.create(kept_dir, showWarnings = FALSE)
-        kept_path <- file.path(
-          kept_dir,
-          paste0(basename(tempfile("result_")), ".", file_ext)
-        )
-        if (file.rename(file_path, kept_path) ||
-          file.copy(file_path, kept_path)) {
-          file_path <- kept_path
-        }
+        # Read where the user keeps it. The file used to be copied out of
+        # Shiny's upload folder, which is deleted when the session ends; the
+        # dialog hands back the original path, which outlives the session, so
+        # a page reloaded after a dropped connection still finds it
+        # (session_restore.R).
         meta <- read_decon_metadata(file_path)
         declaration_vars$result <- c(meta, list(.db_path = file_path))
         write_log(paste(
           "Deconvolution results loaded from file:",
-          input$samples_fileinput$name,
+          file_name,
           "—",
           length(meta$samples),
           "sample(s)"
@@ -1143,14 +1123,7 @@ server <- function(
     # Enable the sample table controls and validate the table
     activate_sample_table_ui <- function(table) {
       shinyjs::enable("samples_fileinput")
-      shinyjs::removeClass(
-        selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-        class = "custom-disable"
-      )
-      shinyjs::removeClass(
-        selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-        class = "custom-disable"
-      )
+      shinyjs::removeClass("samples_fileinput", "custom-disable")
 
       # Enable clear button and unit selectors while table is active
       shinyjs::enable("clear_samples")
@@ -1612,14 +1585,7 @@ server <- function(
 
           # Disable file upload
           shinyjs::disable("samples_fileinput")
-          shinyjs::addClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::addClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
+          shinyjs::addClass("samples_fileinput", "custom-disable")
 
           # Disable confirm button, clear button, and unit selectors
           shinyjs::disable("confirm_samples")
@@ -1635,14 +1601,7 @@ server <- function(
 
           # Enable file upload
           shinyjs::enable("samples_fileinput")
-          shinyjs::removeClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::removeClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
+          shinyjs::removeClass("samples_fileinput", "custom-disable")
 
           # Disable confirm button, clear button, and unit selectors
           shinyjs::disable("confirm_samples")
@@ -2295,14 +2254,7 @@ server <- function(
 
             # Enable file upload
             shinyjs::enable("samples_fileinput")
-            shinyjs::removeClass(
-              selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-              class = "custom-disable"
-            )
-            shinyjs::removeClass(
-              selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-              class = "custom-disable"
-            )
+            shinyjs::removeClass("samples_fileinput", "custom-disable")
 
             # Adapt table status tab indicator
             shinyjs::delay(
@@ -3936,13 +3888,6 @@ server <- function(
                 length(samples) < 30 || manual_render_spectrum() > 0L
               )
 
-              # Block UI
-              shinyjs::runjs(paste0(
-                'document.getElementById("blocking-overlay").style.display ',
-                '= "block";'
-              ))
-              on.exit(unblock_ui())
-
               color_variable <- input$color_variable
               truncate_names <- input$truncate_names
 
@@ -4030,7 +3975,33 @@ server <- function(
               )
 
             output$overview_annotated_spectrum <- plotly::renderPlotly({
-              overview_spectrum_plot()
+              # Block the UI while the figure is built and drawn. Lifted by
+              # static/js/deconvolution.js once plotly has painted it, not when
+              # the server is done with it: a stacked spectrum of many samples
+              # is still seconds from the screen then, and releasing early let
+              # the user click into a page that was still drawing. Raised here
+              # rather than in the reactive above, so that a cache hit (the
+              # repeat view, where the server does no work at all but the
+              # browser still has to paint) is blocked too, and so a reactive
+              # read by the proxy observers never blocks without a render.
+              busy <- list(output = ns("overview_annotated_spectrum"))
+              session$sendCustomMessage(
+                "kiwi-plot-busy",
+                c(busy, list(block = TRUE))
+              )
+              # A render that ends without a figure (req()) never draws, and an
+              # errored one is lifted by shiny:error; neither may leave the
+              # page blocked.
+              drawn <- FALSE
+              on.exit(if (!drawn) {
+                session$sendCustomMessage(
+                  "kiwi-plot-busy",
+                  c(busy, list(off = TRUE))
+                )
+              })
+              figure <- overview_spectrum_plot()
+              drawn <- TRUE
+              figure
             })
 
             ####### View defaults of a new selection ----
@@ -5133,7 +5104,10 @@ server <- function(
                   conc_time = units,
                   concentrations_select = if (!is.null(select)) {
                     names(select)[which(select)]
-                  }
+                  },
+                  # The thresholds the pooled fit used, not the ones in force:
+                  # the settings may have changed since it ran
+                  settings = view_results()$kinact_ki_result$Settings
                 )
               })
 
@@ -6602,15 +6576,22 @@ server <- function(
             })
 
             output$pstat_max_stoich <- shiny::renderUI({
-              val <- conversion_sidebar_vars$max_multiples()
+              # The cap the displayed run was executed with, not the current
+              # sidebar value (which may have been changed since the run)
+              cap <- result_list$max_multiples
+              observed <- max_observed_stoichiometry(hits_summary)
               shiny::div(
                 shiny::div(
                   class = "protocol-stat-value",
-                  if (is.null(val)) 5 else val
+                  if (is.na(observed)) "N/A" else observed
                 ),
                 shiny::div(
                   class = "protocol-stat-sub",
-                  "maximum no. of compounds bound"
+                  if (is.null(cap)) {
+                    "highest stoichiometry assigned in the run"
+                  } else {
+                    sprintf("of %s searched for", cap)
+                  }
                 )
               )
             })

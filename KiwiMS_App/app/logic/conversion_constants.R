@@ -280,15 +280,13 @@ empty_protein_table <- data.frame(
 # makes its ends whole order statistics, (999 + 1) x 0.025 = 25 and 975
 # (Davison & Hinkley 1997), and keeps their Monte Carlo error near 2 % of
 # the interval width.
+# All of those thresholds are heuristic defaults rather than constants of the
+# method, so they live in the user settings (kinetics_* in user_settings.R);
+# resolve_kinetics_settings() adds them to the two entries below, which are
+# not analytical thresholds: the seed only makes the bootstrap reproducible,
+# and curve_points only smooths the drawn curves.
 #' @export
 kinetics_settings <- list(
-  curvature_alpha = 0.05,
-  plateau_min_reached = 0.7,
-  plateau_max_spread = 10,
-  ki_max_rel_se = 0.5,
-  ki_max_over_conc = 2,
-  bootstrap_n = 999,
-  bootstrap_min_success = 0.8,
   bootstrap_seed = 20260917L,
   curve_points = 500
 )

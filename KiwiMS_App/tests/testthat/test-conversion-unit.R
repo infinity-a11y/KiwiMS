@@ -27,6 +27,7 @@ box::use(
     mass_ambiguities,
     mass_shift_card,
     mass_shift_label,
+    max_observed_stoichiometry,
     multiple_spectra,
     nest_log_block,
     overview_choices,
@@ -2361,6 +2362,19 @@ test_that("a saved declaration table takes no row or column edits", {
   editing <- prot_comp_handsontable(tab, tolerance = 3)$x
   expect_false(isFALSE(editing$contextMenu))
   expect_true(editing$allowInsertRow)
+})
+
+test_that("the observed maximum stoichiometry ignores non-preferred readings", {
+  hits <- data.frame(
+    `Cmp Name` = c("A", "A", "A", NA),
+    `Theor. Cmp [Da]` = c("100", "100", "100", "N/A"),
+    `Bind. Stoich.` = c("1", "2", "3", "N/A"),
+    Preferred = c("TRUE", "TRUE", "FALSE", "TRUE"),
+    check.names = FALSE
+  )
+  expect_equal(max_observed_stoichiometry(hits), 2)
+  # A run that assigned no complex at all has no observed maximum
+  expect_true(is.na(max_observed_stoichiometry(hits[4, ])))
 })
 
 # ---- Experiment config conveniences (KIWI-113) --------------------------------
