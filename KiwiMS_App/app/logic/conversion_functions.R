@@ -2939,6 +2939,20 @@ is_complex_row <- function(hits) {
   named & !is.na(cmp_mass) & cmp_mass != "N/A"
 }
 
+# Highest stoichiometry actually assigned in a run, over the preferred
+# readings only: a reading that is not preferred is a rival interpretation of
+# a peak another reading already names. NA when no complex was assigned.
+#' @export
+max_observed_stoichiometry <- function(hits) {
+  observed <- suppressWarnings(max(
+    as.numeric(hits$`Bind. Stoich.`[
+      is_complex_row(hits) & hits$Preferred %in% "TRUE"
+    ]),
+    na.rm = TRUE
+  ))
+  if (is.finite(observed)) observed else NA_real_
+}
+
 # Format a protein species mass for use in a label
 #' @export
 fmt_species_mass <- function(x) {

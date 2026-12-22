@@ -675,6 +675,12 @@ max_stoichiometry_page <- function() {
       "that an unrelated peak matches by coincidence. Choose the highest ",
       "stoichiometry that is chemically plausible, and make sure the mass ",
       "range of the deconvolution reaches the heaviest complex."
+    ),
+    shiny::p(
+      "The Max. Stoichiometry Observed card in the Summary shows the highest ",
+      "stoichiometry the run actually assigned, over the preferred readings ",
+      "of all samples, against the setting it was searched with. An observed ",
+      "value well below the setting means the cap was never approached."
     )
   )
 }
