@@ -337,6 +337,13 @@ mass_range_page <- function() {
         "30,000 – 40,000 Da."
       )
     ),
+    shiny::p(
+      shiny::strong("Mass Range from Config"),
+      " (sidebar) computes both bounds this way from an experiment ",
+      "configuration carrying Protein_Mass and Compound_*_Mass columns, ",
+      "using the current Max. Stoichiometry and 10 % headroom on each side. ",
+      "It is a starting point, not a lock: both fields stay editable."
+    ),
     help_link(
       paste0(unidec_wiki, "Deconvolution-Parameters#mass-range"),
       "UniDec Wiki – Mass Range"
@@ -800,6 +807,15 @@ samples_declaration_page <- function() {
         "experiment configuration (Configuration in the sidebar), which maps ",
         "the samples to their protein, compounds, concentration, time, well ",
         "and replicate."
+      ),
+      shiny::p(
+        shiny::strong("Magic Fill"),
+        " (sidebar) fills what is still empty and changes nothing else: the ",
+        "protein and compounds of a sample from names found in the sample ",
+        "name itself, and the Proteins and Compounds tables from the ",
+        "optional mass columns of the configuration. A name is only taken ",
+        "when the sample name spells it out exactly; nothing is guessed, and ",
+        "a sample naming two proteins is left for you to decide."
       )
     ),
     help_section(
@@ -894,7 +910,10 @@ proteins_declaration_page <- function() {
       "The proteins screened for: one row per protein with its name in the ",
       "first column and its mass in Da in the next. Fill the table by typing, ",
       "by pasting from a spreadsheet, or by uploading a table (.csv, .tsv, ",
-      ".txt, .xlsx, .xls); headers are optional."
+      ".txt, .xlsx, .xls); headers are optional. An experiment configuration ",
+      "with a Protein_Mass column fills the table through Magic Fill in the ",
+      "sidebar: it adds the proteins it does not find in the table yet and ",
+      "leaves the rows you have already filled in untouched."
     ),
     shiny::p(
       "A protein can carry up to nine masses (Mass 1 – Mass 9), one per ",
@@ -926,7 +945,10 @@ compounds_declaration_page <- function() {
       "The compounds screened for: one row per compound with its name in the ",
       "first column and up to nine mass shifts in Da (Mass 1 – Mass 9). Fill ",
       "the table by typing, by pasting from a spreadsheet, or by uploading a ",
-      "table (.csv, .tsv, .txt, .xlsx, .xls); headers are optional."
+      "table (.csv, .tsv, .txt, .xlsx, .xls); headers are optional. An ",
+      "experiment configuration with Compound_1_Mass – Compound_5_Mass ",
+      "columns fills the table through Magic Fill in the sidebar, adding only ",
+      "the compounds the table does not hold yet."
     ),
     shiny::p(
       "A mass shift is the mass the protein gains when one molecule binds: ",
@@ -2406,9 +2428,12 @@ stats_violin_page <- function() {
     "Hit Rate Distribution by Group",
     shiny::p(
       "The hit rate of the samples of each protein or compound (Settings → ",
-      "Group By). The width of a violin shows how many samples have a value; ",
-      "Inner draws a box plot (Box) or every sample (Points) inside it. Groups ",
-      "that stand out point at a protein or compound whose declaration misses ",
+      "Group By). A box spans the quartiles of a group, the whiskers its ",
+      "remaining samples; Inner draws the box with its mean (Box) or with ",
+      "every sample on it (Points). Samples far outside the box are drawn ",
+      "singly. Groups with under three samples, or with samples that all ",
+      "share a value, are drawn as points instead of a box. Groups that ",
+      "stand out point at a protein or compound whose declaration misses ",
       "a species."
     ),
     click_note("Click a point to open its sample in the Sample View."),
