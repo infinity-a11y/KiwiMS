@@ -471,12 +471,21 @@ server <- function(
     shiny$observe({
       # Only while the card is on screen: during a run its inputs are gone
       shiny$req(!is.null(input$startz))
-      values <- lapply(names(deconv_param_settings), function(id) {
+      defaults <- deconv_param_defaults()
+      values <- list()
+      for (id in names(deconv_param_settings)) {
         value <- input[[id]]
         # A blank numeric input reads as NA; NULL would drop the entry
-        if (is.null(value)) NA else value
-      })
-      names(values) <- names(deconv_param_settings)
+        if (is.null(value)) value <- NA
+        # Only what differs from the stored setting is kept, so a parameter the
+        # user never touched still follows a later change in the Settings
+        # modal instead of being pinned to the value read at card startup.
+        if (
+          !identical(as.character(value), as.character(defaults[[id]]))
+        ) {
+          values[[id]] <- value
+        }
+      }
       session_params(values)
     })
 
