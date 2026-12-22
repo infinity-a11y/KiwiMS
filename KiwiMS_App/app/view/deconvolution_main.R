@@ -912,7 +912,7 @@ server <- function(
           shinyWidgets::show_toast(
             paste0(
               "Default peak threshold set to ",
-              input$peaknorm
+              input$peakthresh
             ),
             text = NULL,
             type = "success",
@@ -929,6 +929,17 @@ server <- function(
       {
         if (!is.null(input$massbins) && !is.na(input$massbins)) {
           update_user_setting("deconv_massbins", input$massbins)
+          shinyWidgets::show_toast(
+            paste0(
+              "Default sample rate set to ",
+              input$massbins,
+              " [Da]"
+            ),
+            text = NULL,
+            type = "success",
+            timer = 3000,
+            timerProgressBar = TRUE
+          )
         }
       },
       ignoreNULL = TRUE,
