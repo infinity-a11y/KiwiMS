@@ -5134,7 +5134,10 @@ server <- function(
                   conc_time = units,
                   concentrations_select = if (!is.null(select)) {
                     names(select)[which(select)]
-                  }
+                  },
+                  # The thresholds the pooled fit used, not the ones in force:
+                  # the settings may have changed since it ran
+                  settings = view_results()$kinact_ki_result$Settings
                 )
               })
 
