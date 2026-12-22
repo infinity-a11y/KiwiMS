@@ -1172,6 +1172,38 @@ summary_results_ui <- function(ns, batch_control) {
             bslib::card(
               bslib::card_header(
                 class = "bg-dark help-header d-flex justify-content-between",
+                "Hits per Sample",
+                shiny::div(
+                  class = "box-header-settings-help",
+                  bslib::tooltip(
+                    shiny::div(
+                      class = "tooltip-bttn",
+                      shiny::actionButton(
+                        ns("pstat_hits_per_sample_help"),
+                        NULL,
+                        icon = shiny::icon("circle-question")
+                      )
+                    ),
+                    "Help",
+                    placement = "top"
+                  )
+                )
+              ),
+              bslib::card_body(
+                class = "protocol-stat-body",
+                shinycssloaders::withSpinner(
+                  shiny::uiOutput(ns("pstat_hits_per_sample")),
+                  type = 1,
+                  color = "#7777f9"
+                )
+              )
+            )
+          ),
+          shiny::div(
+            class = "card-custom",
+            bslib::card(
+              bslib::card_header(
+                class = "bg-dark help-header d-flex justify-content-between",
                 "Proteins Detected",
                 shiny::div(
                   class = "box-header-settings-help",
