@@ -1,7 +1,18 @@
 # Unit tests for the persisted user settings.
 
 box::use(
-  app/logic/user_settings[get_default_user_settings, migrate_settings],
+  app/logic/user_settings[
+    DEFAULT_SETTINGS_PROFILE,
+    active_settings_profile,
+    delete_settings_profile,
+    get_default_user_settings,
+    list_settings_profiles,
+    migrate_settings,
+    read_user_settings,
+    rename_settings_profile,
+    save_user_settings,
+    set_active_settings_profile,
+  ],
   app/logic/conversion_constants[hit_preference_rules],
 )
 
@@ -123,4 +134,85 @@ test_that("a migrated file saved again keeps the new defaults", {
   once <- merged(list(deconv_endz = 50, deconv_peakthresh = 0.07, deconv_time_start = 0.5, deconv_time_end = 1.5))
   expect_identical(once$settings_version, 2L)
   expect_equal(merged(once), once)
+})
+
+# ---- Profiles ---------------------------------------------------------------
+
+# write_legacy_settings(): a settings file as releases before profiles wrote it
+write_legacy_settings <- function(stored) {
+  d <- file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings")
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  saveRDS(stored, file.path(d, "user_settings.rds"))
+}
+
+test_that("a settings file written before profiles loads as the default", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  write_legacy_settings(list(peak_tolerance = 7, deconv_minmz = 500))
+
+  expect_identical(list_settings_profiles(), DEFAULT_SETTINGS_PROFILE)
+  expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
+  expect_equal(read_user_settings()$peak_tolerance, 7)
+  expect_equal(read_user_settings()$deconv_minmz, 500)
+})
+
+test_that("each profile is migrated on its own", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  # A pre-profile file is migrated as the default profile ...
+  write_legacy_settings(list(deconv_endz = 50, deconv_peakthresh = 0.07))
+  expect_equal(read_user_settings()$deconv_endz, 100)
+
+  # ... and so is a profile written straight into the new store
+  save_user_settings(list(deconv_endz = 50, deconv_peakthresh = 0.07), "Old")
+  expect_equal(read_user_settings("Old")$deconv_peakthresh, 0.05)
+})
+
+test_that("a fresh install starts with just the default profile", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  expect_identical(list_settings_profiles(), DEFAULT_SETTINGS_PROFILE)
+  expect_equal(read_user_settings(), get_default_user_settings())
+})
+
+test_that("profiles round-trip and switching changes what is read", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  s <- get_default_user_settings()
+  save_user_settings(utils::modifyList(s, list(peak_tolerance = 1)))
+  save_user_settings(utils::modifyList(s, list(peak_tolerance = 9)), "Intact")
+
+  # Saving under a name creates that profile and makes it active
+  expect_setequal(
+    list_settings_profiles(),
+    c(DEFAULT_SETTINGS_PROFILE, "Intact")
+  )
+  expect_identical(active_settings_profile(), "Intact")
+  expect_equal(read_user_settings()$peak_tolerance, 9)
+
+  set_active_settings_profile(DEFAULT_SETTINGS_PROFILE)
+  expect_equal(read_user_settings()$peak_tolerance, 1)
+  # The other profile is untouched by the switch
+  expect_equal(read_user_settings("Intact")$peak_tolerance, 9)
+})
+
+test_that("profiles are renamed and deleted, the default never", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  save_user_settings(list(peak_tolerance = 9), "Intact")
+
+  expect_false(rename_settings_profile(DEFAULT_SETTINGS_PROFILE, "Other"))
+  expect_false(rename_settings_profile("Intact", "  "))
+  expect_false(rename_settings_profile("Intact", DEFAULT_SETTINGS_PROFILE))
+  expect_false(delete_settings_profile(DEFAULT_SETTINGS_PROFILE))
+  expect_false(delete_settings_profile("Missing"))
+  expect_setequal(
+    list_settings_profiles(),
+    c(DEFAULT_SETTINGS_PROFILE, "Intact")
+  )
+
+  # Renaming the active profile keeps it active and keeps its values
+  expect_true(rename_settings_profile("Intact", "Denatured"))
+  expect_identical(active_settings_profile(), "Denatured")
+  expect_equal(read_user_settings()$peak_tolerance, 9)
+
+  # Deleting the active profile falls back to the default
+  expect_true(delete_settings_profile("Denatured"))
+  expect_identical(list_settings_profiles(), DEFAULT_SETTINGS_PROFILE)
+  expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
 })
