@@ -317,6 +317,27 @@ test_that("the hits table pools the proteoforms in its binding columns", {
   expect_equal(unique(view$`Tot. Binding [%]`), 100 * 20 / 100)
 })
 
+test_that("the percentage columns of the hits table stay numeric", {
+  # Two proteoforms, only one of them bound: the row of the unbound one
+  # carries no complex intensity, so the column holds an NA next to a number
+  multi <- screen(
+    mass = c(1000, 1010, 1100),
+    intensity = c(50, 30, 20),
+    protein_masses = c(1000, 1010)
+  )
+  view <- transform_hits(multi)
+
+  # Written as the string "N/A" the whole column reads as text in DataTables
+  # and sorts alphabetically (KIWI-122)
+  expect_type(view$`Int. Prot. [%]`, "double")
+  expect_type(view$`Int. Cmp [%]`, "double")
+  expect_true(any(is.na(view$`Int. Cmp [%]`)))
+
+  # Same column family, same table, same defect
+  expect_type(view$`Unmatched [%]`, "double")
+  expect_type(view$`Correct [%]`, "double")
+})
+
 test_that("every percentage of the hits table is drawn as a bar", {
   multi <- screen(
     mass = c(1000, 1010, 1100, 1110),
