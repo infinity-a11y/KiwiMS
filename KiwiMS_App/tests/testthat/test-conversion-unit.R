@@ -40,6 +40,7 @@ box::use(
     overview_status_note,
     overview_subset,
     predict_peaks,
+    prot_comp_handsontable,
     proteoform_binding,
     proteoform_limit_note,
     classic_two_step,
@@ -2341,6 +2342,27 @@ test_that("concentrations in molar units read as powers of ten on screen", {
     c("8×10⁻⁵", "2.5×10⁻⁶", "1×10⁻⁴", "2.5", "937.5", NA)
   )
   expect_equal(conc_display(c(8e-05, 40)), c("8×10⁻⁵", "40"))
+})
+
+test_that("a saved declaration table takes no row or column edits", {
+  tab <- data.frame(
+    Protein = c("P1", "P2"),
+    Mass = c(21638.8, 25000.1),
+    stringsAsFactors = FALSE
+  )
+
+  saved <- prot_comp_handsontable(tab, tolerance = 3, disabled = TRUE)$x
+  expect_false(saved$contextMenu)
+  expect_false(saved$allowInsertRow)
+  expect_false(saved$allowRemoveRow)
+  expect_false(saved$allowInsertColumn)
+  expect_false(saved$allowRemoveColumn)
+  expect_true(all(vapply(saved$columns, `[[`, logical(1), "readOnly")))
+
+  # Editing is unchanged: rows can still be inserted from the context menu
+  editing <- prot_comp_handsontable(tab, tolerance = 3)$x
+  expect_false(isFALSE(editing$contextMenu))
+  expect_true(editing$allowInsertRow)
 })
 
 test_that("hits per sample counts every reading and keeps empty samples", {

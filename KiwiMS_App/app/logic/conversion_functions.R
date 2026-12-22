@@ -864,22 +864,32 @@ prot_comp_handsontable <- function(
       allowInvalid = TRUE
     ) |>
     rhandsontable::hot_table(
-      contextMenu = TRUE,
+      # A saved table must stay in step with the saved declaration, so its
+      # rows are not only read-only but also fixed in number
+      contextMenu = !disabled,
+      allowInsertRow = !disabled,
+      allowRemoveRow = !disabled,
+      allowInsertColumn = FALSE,
+      allowRemoveColumn = FALSE,
       highlightCol = TRUE,
       highlightRow = TRUE,
       stretchH = ifelse(disabled, "none", "all")
     ) |>
-    htmlwidgets::onRender(paste_hook_js) |>
-    htmlwidgets::onRender(
+    htmlwidgets::onRender(paste_hook_js)
+
+  if (disabled) {
+    table <- rhandsontable::hot_cols(table, readOnly = TRUE)
+  } else {
+    # Only row insertion is offered; the default menu also removes rows and
+    # columns
+    table <- htmlwidgets::onRender(
+      table,
       "function(el, x) {
         this.hot.updateSettings({
           contextMenu: { items: { row_above: {}, row_below: {} } }
         });
       }"
     )
-
-  if (disabled) {
-    table <- rhandsontable::hot_cols(table, readOnly = TRUE)
   }
 
   return(table)
