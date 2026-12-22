@@ -11,6 +11,8 @@ box::use(
     migrate_settings,
     read_user_settings,
     rename_settings_profile,
+    sanitize_unidec_conf,
+    conf_run_copy,
     resolve_kinetics_settings,
     save_user_settings,
     set_active_settings_profile,
@@ -136,6 +138,53 @@ test_that("a migrated file saved again keeps the new defaults", {
   once <- merged(list(deconv_endz = 50, deconv_peakthresh = 0.07, deconv_time_start = 0.5, deconv_time_end = 1.5))
   expect_identical(once$settings_version, 3L)
   expect_equal(merged(once), once)
+})
+
+# Base UniDec configuration ----
+
+test_that("a conf.dat keeps only the lines UniDec can act on", {
+  kept <- sanitize_unidec_conf(c(
+    "version 6.0.5",
+    "mzsig 0.85",
+    "zzsig 1",
+    "",
+    "   peakwindow 40  ",
+    "notaunidec key",      # unknown parameter
+    "input C:/data/x.txt", # names a file
+    "mfile C:/masses.txt", # names a file
+    "cmap nipy_spectral; rm -rf", # value is not a plain token
+    "kernel C:/k.txt",
+    "smooth"               # no value
+  ))
+  expect_identical(
+    kept,
+    c("version 6.0.5", "mzsig 0.85", "zzsig 1", "peakwindow 40")
+  )
+})
+
+test_that("doubledec is dropped along with the kernel file it needs", {
+  # run_unidec() returns without deconvolving when doubledec is set and the
+  # kernel file cannot be opened -- and the kernel line never survives.
+  expect_identical(
+    sanitize_unidec_conf(c("doubledec 1", "kernel C:/k.txt", "mzsig 0.85")),
+    "mzsig 0.85"
+  )
+})
+
+test_that("a file with nothing usable sanitises to nothing", {
+  expect_length(sanitize_unidec_conf(c("", "hello world", "<html>")), 0)
+})
+
+test_that("a run copies the base configuration out of the settings folder", {
+  src <- withr::local_tempfile(lines = "mzsig 0.85")
+  run_dir <- withr::local_tempdir()
+  copied <- conf_run_copy(src, run_dir)
+  expect_identical(copied, file.path(run_dir, "unidec_base_conf.dat"))
+  # The run keeps its copy when the stored file is replaced or cleared
+  unlink(src)
+  expect_true(file.exists(copied))
+  expect_identical(conf_run_copy("", run_dir), "")
+  expect_identical(conf_run_copy(src, run_dir), "")
 })
 
 # ---- Step 3: kinetics thresholds --------------------------------------------

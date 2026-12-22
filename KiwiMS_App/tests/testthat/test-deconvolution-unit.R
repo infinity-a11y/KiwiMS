@@ -617,6 +617,18 @@ test_that("decon_param_rows labels the run's settings like the start form", {
     "Whole run"
   )
   expect_equal(nrow(decon_param_rows(NULL)), 0L)
+
+  # A run that imported a base configuration names its file; one without it
+  # (and a run from before the setting existed) keeps the eight rows above.
+  params$conf_file <- ""
+  expect_equal(nrow(decon_param_rows(params)), 8L)
+  params$conf_file <- "C:/Users/x/KiwiMS/settings/unidec_conf/native_conf.dat"
+  named <- decon_param_rows(params)
+  expect_equal(nrow(named), 9L)
+  expect_equal(
+    named$Value[named$Parameter == "Base Configuration"],
+    "native_conf.dat"
+  )
 })
 
 test_that("spectrum_plot draws at display resolution: 1 Da, or 0.1 m/z raw", {
@@ -801,17 +813,21 @@ test_that("every deconvolution parameter is assigned before UniDec runs", {
 
   run_at <- regexpr("engine.run_unidec()", src, fixed = TRUE)
   expect_gt(run_at, 0)
+  # KIWI-110 replaced the per-key assignments with one loop over params, so
+  # every key of the params string reaches engine.config by construction --
+  # what is left to check is that each key is in that string, and that the
+  # loop still runs before the config UniDec exports is written.
+  assign_at <- regexpr(
+    "setattr(engine.config, key, value)",
+    src,
+    fixed = TRUE
+  )
+  expect_gt(assign_at, 0)
+  expect_lt(assign_at, run_at)
   for (key in keys) {
     expect_true(
       grepl(paste0('"', key, '":'), src, fixed = TRUE),
       info = paste(key, "is missing from the Python params string")
     )
-    assign_at <- regexpr(
-      paste0('engine.config.', key, ' = params["', key, '"]'),
-      src,
-      fixed = TRUE
-    )
-    expect_gt(assign_at, 0)
-    expect_lt(assign_at, run_at) # must land in the config UniDec exports
   }
 })

@@ -139,14 +139,36 @@ process_single_dir <- function(
   time_start,
   time_end,
   db_path,
+  conf_file = "",
   keep_raw_output = FALSE,
   max_attempts = 2L
 ) {
   input_path <- gsub("\\\\", "/", waters_dir)
   result_dir <- gsub("\\\\", "/", result_dir)
+  # Optional UniDec base configuration (user_settings.R); "" when none
+  conf_path <- if (length(conf_file) == 1L && !is.na(conf_file)) {
+    gsub("\\\\", "/", conf_file)
+  } else {
+    ""
+  }
 
   # Derive sample base name up front so it is available in every error path
   sample_basename <- ms_sample_base(input_path)
+
+  # config_import() opens the path unconditionally, so a file that is gone
+  # (a re-run from an older config.rds, say) would surface as a raw Python
+  # traceback, twice, for every remaining sample. Say what is missing instead,
+  # rather than quietly deconvolving without it.
+  if (nzchar(conf_path) && !file.exists(conf_path)) {
+    write_sample_status(
+      db_path,
+      sample_basename,
+      "failed",
+      "conf_missing",
+      sprintf("Base configuration file not found: %s", conf_path)
+    )
+    return(invisible(FALSE))
+  }
 
   # When discarding raw output, route UniDec intermediates to a per-sample
   # temp dir so the target directory stays clean throughout the run.
@@ -235,6 +257,7 @@ input_file = r"%s"
 result_dir = r"%s"
 out_stub = r"%s"
 keep_raw = %s
+conf_file = r"%s"
 
 # Vendor-agnostic read. get_importer() resolves a .raw *directory* to the Waters
 # reader and a .raw *file* to the Thermo reader -- the extension is identical,
@@ -300,6 +323,14 @@ engine = unidec.UniDec()
 engine.pks = peakstructure.Peaks()
 engine.data = unidecstructure.DataContainer()
 cfg = engine.config
+# Base configuration the operator supplied, if any: every UniDec parameter the
+# app does not expose comes from here. config_import() reads key/value lines
+# and nothing else -- no code, no file paths (the keys naming files are already
+# dropped on upload, see sanitize_unidec_conf()). The parameters the app does
+# expose are set after it, so they win; what is imported is also what
+# export_config() records in _conf.dat.
+if conf_file:
+    cfg.config_import(conf_file)
 cfg.dirname = result_dir
 cfg.filename = os.path.join(result_dir, out_stub + "_rawdata.txt")
 cfg.udir = os.path.join(result_dir, out_stub + "_rawdata_unidecfiles")
@@ -322,19 +353,13 @@ if keep_raw:
     np.savetxt(cfg.filename, engine.data.rawdata)
     np.savetxt(cfg.outfname + "_rawdata.txt", engine.data.rawdata)
 
-# Set configuration parameters
-engine.config.startz = params["startz"]
-engine.config.endz = params["endz"]
-engine.config.minmz = params["minmz"]
-engine.config.maxmz = params["maxmz"]
-engine.config.masslb = params["masslb"]
-engine.config.massub = params["massub"]
-engine.config.massbins = params["massbins"]
-engine.config.peakthresh = params["peakthresh"]
-engine.config.peakwindow = params["peakwindow"]
-engine.config.peaknorm = params["peaknorm"]
-engine.config.time_start = params["time_start"]
-engine.config.time_end = params["time_end"]
+# Set configuration parameters. A blank field is left alone rather than
+# assigned an empty string: that is the UniDec value for unset, so with no
+# imported configuration this is what the engine already holds, and with one
+# the imported value survives instead of being wiped by an empty form field.
+for key, value in params.items():
+    if value != "":
+        setattr(engine.config, key, value)
 
 # Process and deconvolve the data
 engine.process_data()
@@ -345,7 +370,8 @@ engine.pick_peaks()
           input_path,
           work_dir,
           raw_stub,
-          if (isTRUE(keep_raw_output)) "True" else "False"
+          if (isTRUE(keep_raw_output)) "True" else "False",
+          conf_path
         ))
         timing$engine <- proc.time()[["elapsed"]] - t_engine
 
@@ -1194,7 +1220,8 @@ deconvolute <- function(
   peakwindow = 500,
   peaknorm = 1,
   time_start = "",
-  time_end = ""
+  time_end = "",
+  conf_file = ""
 ) {
   python_exe <- decon_python_exe()
 
@@ -1217,7 +1244,8 @@ deconvolute <- function(
     peakwindow = peakwindow,
     peaknorm = peaknorm,
     time_start = time_start,
-    time_end = time_end
+    time_end = time_end,
+    conf_file = conf_file
   )
 
   run_sequential <- function(dirs) {
@@ -3104,6 +3132,11 @@ decon_failure_detail <- function(db_path, sample) {
           "destination folder, or move the destination closer to the drive",
           "root, then rerun this sample."
         ),
+        conf_missing = paste(
+          "The base configuration this run was started with is gone.",
+          "Upload it again under Settings > Deconvolution Input Values,",
+          "or clear it, then rerun this sample."
+        ),
         not_processed = paste(
           "This sample was never picked up by a worker",
           "(the worker pool broke down before reaching it)."
@@ -3408,7 +3441,7 @@ decon_param_rows <- function(params) {
     "2" = "Normalization to Sum"
   )[as.character(num("peaknorm"))]
 
-  data.frame(
+  rows <- data.frame(
     Parameter = c(
       "Charge State [z]",
       "Deconvolution Range [m/z]",
@@ -3431,6 +3464,22 @@ decon_param_rows <- function(params) {
     ),
     stringsAsFactors = FALSE
   )
+
+  # The rest of UniDec's parameters came from a base configuration, if the run
+  # had one; name it so the table says where the values not listed above are
+  # from (user_settings.R).
+  conf <- as.character(params[["conf_file"]][1])
+  if (length(conf) == 1L && !is.na(conf) && nzchar(conf)) {
+    rows <- rbind(
+      rows,
+      data.frame(
+        Parameter = "Base Configuration",
+        Value = basename(conf),
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+  rows
 }
 
 # add_side_tables(): Tables beside a spectrum ----

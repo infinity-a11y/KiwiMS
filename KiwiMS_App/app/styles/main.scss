@@ -1860,6 +1860,16 @@ td.listbox.htDimmed.current.highlight {
   color: white;
 }
 
+// The file picker sits in a settings table row: drop the form-group margin
+// and the progress bar Shiny leaves behind, which would stretch the row.
+.settings-conf-file .form-group {
+  margin-bottom: 0;
+}
+
+.settings-conf-file .progress {
+  display: none;
+}
+
 .settings-peaknorm .selectize-input,
 .settings-select .selectize-input {
   border: 1px solid #e5e5e5 !important;

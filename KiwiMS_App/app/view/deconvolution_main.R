@@ -65,7 +65,9 @@ box::use(
     user_settings[
       active_settings_profile_changed,
       update_user_setting,
-      read_user_settings
+      read_user_settings,
+      unidec_conf_file,
+      conf_run_copy
     ],
   app / logic / conversion_functions[read_decon_metadata, multiple_spectra],
   app / logic / palette[sample_colors],
@@ -2769,7 +2771,13 @@ server <- function(
           peaknorm = input$peaknorm,
           # Blank bounds stay NA (open window); NULL would break data.frame().
           time_start = input$time_start %||% NA_real_,
-          time_end = input$time_end %||% NA_real_
+          time_end = input$time_end %||% NA_real_,
+          # Base UniDec configuration this run imports, "" when none is set
+          # (Settings > Deconvolution Input Values). Copied next to config.rds
+          # first: the run reads it per sample in a detached process, while an
+          # upload or Clear in the still-open Settings modal deletes the
+          # original out from under it.
+          conf_file = conf_run_copy(unidec_conf_file(), temp)
         ),
         dirs = raw_dirs,
         selected = run_selected
