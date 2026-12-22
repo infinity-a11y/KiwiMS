@@ -66,6 +66,14 @@ box::use(
   app/logic/deconvolution_functions[spectrum_plot],
   app/logic/plot_download[apply_trace_visibility, prepare_hits_export],
   app/logic/palette[status_colors],
+  app/logic/helper_functions[
+    config_declarations,
+    config_mass_range,
+    fill_declaration_table,
+    match_declared_in_sample,
+    normalize_config_units,
+    validate_config
+  ],
 )
 
 # fake_session(): Stand-in for the Shiny session the progress bar writes to ----
@@ -316,6 +324,27 @@ test_that("the hits table pools the proteoforms in its binding columns", {
   expect_false(any(grepl("Prot. Binding", names(view), fixed = TRUE)))
   expect_false("Prot. Binding [%]" %in% hits_col_choices(view, character())$choices)
   expect_equal(unique(view$`Tot. Binding [%]`), 100 * 20 / 100)
+})
+
+test_that("the percentage columns of the hits table stay numeric", {
+  # Two proteoforms, only one of them bound: the row of the unbound one
+  # carries no complex intensity, so the column holds an NA next to a number
+  multi <- screen(
+    mass = c(1000, 1010, 1100),
+    intensity = c(50, 30, 20),
+    protein_masses = c(1000, 1010)
+  )
+  view <- transform_hits(multi)
+
+  # Written as the string "N/A" the whole column reads as text in DataTables
+  # and sorts alphabetically (KIWI-122)
+  expect_type(view$`Int. Prot. [%]`, "double")
+  expect_type(view$`Int. Cmp [%]`, "double")
+  expect_true(any(is.na(view$`Int. Cmp [%]`)))
+
+  # Same column family, same table, same defect
+  expect_type(view$`Unmatched [%]`, "double")
+  expect_type(view$`Correct [%]`, "double")
 })
 
 test_that("every percentage of the hits table is drawn as a bar", {
@@ -2220,6 +2249,39 @@ test_that("the statistics plots leave out a sample without a value, without a wa
   }
 })
 
+test_that("the hit rate distribution draws boxes, and points where a box would lie", {
+  # P spreads and one of its samples runs past 100 %, Q holds two samples
+  # (no quartiles to interpolate between), R three identical ones - a violin
+  # smoothed all of those into a range the data has not got
+  hs <- data.frame(
+    Sample = paste0("S", 1:9),
+    Protein = c("P", "P", "P", "P", "P", "Q", "Q", "R", "R"),
+    `% Correct` = c(90, 88, 86, 84, 112, 55, 70, 40, 40),
+    `% Unmatched` = c(10, 12, 14, 16, 0, 45, 30, 60, 60),
+    check.names = FALSE
+  )
+  for (inner in c("Box", "Points")) {
+    built <- plotly::plotly_build(stats_violin(hs, inner = inner))$x$data
+    types <- vapply(built, function(t) t$type, "")
+    expect_false("violin" %in% types)
+    of <- function(nm) Filter(function(t) identical(t$name, nm), built)
+    # A box only where there are quartiles to show, with its mean on it
+    expect_equal(of("P")[[1]]$type, "box")
+    expect_equal(isTRUE(of("P")[[1]]$boxmean), inner != "Points")
+    expect_false(isTRUE(of("P")[[1]]$boxpoints))
+    expect_equal(of("Q")[[1]]$type, "scatter")
+    expect_equal(of("R")[[1]]$type, "scatter")
+    # The far-off value is drawn by a trace that hovers and clicks through
+    far <- Filter(
+      function(t) identical(t$type, "scatter") && 112 %in% unlist(t$y),
+      built
+    )
+    expect_length(far, 1)
+    expect_true("S5" %in% unlist(far[[1]]$customdata))
+    expect_equal(max(unlist(lapply(built, `[[`, "y"))), 112)
+  }
+})
+
 test_that("the hit rate scatter draws a sample without a protein peak at 0 %, open", {
   # S3 has no protein or complex peak: no binding, but all of its spectrum
   # unmatched - an unexpected mass shift
@@ -2296,4 +2358,127 @@ test_that("hits per sample counts every reading and keeps empty samples", {
   # the Summary card is fed the raw frame, before transform_hits() renames
   raw <- stats::setNames(hits, c("Sample", "Compound", "Compound Mw [Da]"))
   expect_equal(hits_per_sample(raw), c(S1 = 2L, S2 = 1L, S3 = 0L))
+})
+
+# ---- Experiment config conveniences (KIWI-113) --------------------------------
+
+cfg_min <- function(...) {
+  data.frame(
+    Sample = c("s1", "s2"),
+    Protein = c("RACA", "RACA"),
+    Compound_1 = c("Cmp1", "Cmp2"),
+    ...,
+    stringsAsFactors = FALSE
+  )
+}
+
+test_that("a config without the new columns is left exactly as it was", {
+  cfg <- cfg_min(Compound_Concentration = c(10, 20), Incubation_Time = c(5, 5))
+  expect_identical(normalize_config_units(cfg), cfg)
+  expect_length(validate_config(normalize_config_units(cfg)), 0)
+  expect_null(config_mass_range(cfg))
+})
+
+test_that("units written into the value cells move into the unit columns", {
+  cfg <- normalize_config_units(cfg_min(
+    Compound_Concentration = c("10 uM", "5 \u00b5M"),
+    Incubation_Time = c("5 min", "0.5 h")
+  ))
+  expect_equal(cfg$Compound_Concentration, c(10, 5))
+  expect_equal(cfg$Concentration_Unit, rep("\u03bcM", 2))
+  # Hours have no picker entry, so they arrive as minutes
+  expect_equal(cfg$Incubation_Time, c(5, 30))
+  expect_equal(cfg$Time_Unit, rep("min", 2))
+  expect_length(validate_config(cfg), 0)
+})
+
+test_that("an explicitly declared unit wins and the cells convert to it", {
+  cfg <- normalize_config_units(cfg_min(
+    Compound_Concentration = c("10 nM", "1 uM"),
+    Concentration_Unit = c("nM", "nM")
+  ))
+  expect_equal(cfg$Compound_Concentration, c(10, 1000))
+  expect_equal(cfg$Concentration_Unit, rep("nM", 2))
+})
+
+test_that("a cell the unit reader cannot place leaves the column alone", {
+  cfg <- cfg_min(Compound_Concentration = c("10 uM", "lots"))
+  expect_identical(normalize_config_units(cfg), cfg)
+})
+
+test_that("mass columns feed the declarations and the mass range", {
+  cfg <- cfg_min(
+    Protein_Mass = c("50000/50120", "50000"),
+    Compound_1_Mass = c(133, 200)
+  )
+  decl <- config_declarations(cfg)
+  expect_equal(decl$Protein$RACA, c(50000, 50120))
+  expect_equal(decl$Compound$Cmp2, 200)
+  expect_length(validate_config(cfg), 0)
+
+  rng <- config_mass_range(cfg, max_multiples = 2)
+  expect_equal(rng$low, 45000)
+  # 50120 + 2 * 200, plus 10 % headroom, rounded up to 100 Da
+  expect_equal(rng$high, 55600)
+
+  cfg$Protein_Mass <- c("-1", "50000")
+  expect_match(validate_config(cfg)[1], "^'Protein_Mass'")
+})
+
+test_that("magic fill adds declarations without touching filled rows", {
+  tbl <- data.frame(
+    Protein = c("Mine", NA, NA),
+    `Mass 1` = c(1234, NA, NA),
+    `Mass 2` = NA_real_,
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+  res <- fill_declaration_table(
+    tbl, list(Mine = 999, RACA = c(50000, 50120)), "Protein"
+  )
+  expect_equal(res$filled, "RACA")
+  expect_equal(res$table$Protein, c("Mine", "RACA", NA))
+  expect_equal(res$table$`Mass 1`, c(1234, 50000, NA))
+  expect_equal(res$table$`Mass 2`, c(NA, 50120, NA))
+})
+
+test_that("sample names only match a declared name spelled out in full", {
+  declared <- c("RACA", "RAC", "P2-11", "P2")
+  expect_equal(
+    match_declared_in_sample("2025-08-12_RACA+P2-11_50_3h.raw", declared),
+    c("RACA", "P2-11")
+  )
+  expect_length(match_declared_in_sample("blank_run.raw", declared), 0)
+})
+
+test_that("two names spelled out separately both count, however they nest", {
+  # "RAC" is a substring of "RACA" but stands on its own here: the sample is
+  # ambiguous and must stay so rather than collapse to one hit
+  expect_equal(
+    match_declared_in_sample("RAC_RACA_1.raw", c("RAC", "RACA")),
+    c("RAC", "RACA")
+  )
+  expect_equal(
+    match_declared_in_sample("x_AB_B_y.raw", c("AB", "B")),
+    c("AB", "B")
+  )
+})
+
+test_that("unit spellings are accepted in the unit column too", {
+  cfg <- normalize_config_units(cfg_min(
+    Compound_Concentration = c("10 uM", "5 uM"),
+    Concentration_Unit = c("uM", "uM")
+  ))
+  expect_equal(cfg$Compound_Concentration, c(10, 5))
+  expect_equal(cfg$Concentration_Unit, rep("\u03bcM", 2))
+  expect_length(validate_config(cfg), 0)
+
+  # Hours declared in the unit column convert like hours in a cell
+  cfg <- normalize_config_units(cfg_min(
+    Incubation_Time = c(1, 2),
+    Time_Unit = c("hrs", "hrs")
+  ))
+  expect_equal(cfg$Incubation_Time, c(60, 120))
+  expect_equal(cfg$Time_Unit, rep("min", 2))
+  expect_length(validate_config(cfg), 0)
 })
