@@ -3598,13 +3598,17 @@ main_proteoform <- function(binding) {
 # binding of one species at a time, over the same concentrations, so each fit
 # compares like for like with the pooled one. Expects the raw hits summary the
 # pooled kinetics were fitted on. NULL when there is only one species.
+# `settings` are the kinetics thresholds the pooled fit used (its $Settings);
+# NULL falls back to the ones in force.
 #' @export
 proteoform_kinetics <- function(
   hits_summary,
   units,
   conc_time,
-  concentrations_select = NULL
+  concentrations_select = NULL,
+  settings = NULL
 ) {
+  settings <- settings %||% resolve_kinetics_settings()
   binding <- proteoform_binding(hits_summary)
 
   if (!has_proteoforms(binding)) {
@@ -3671,7 +3675,8 @@ proteoform_kinetics <- function(
       tryCatch(
         suppressWarnings(suppressMessages(compute_kinact_ki(
           kobs,
-          units = units
+          units = units,
+          settings = settings
         ))),
         error = function(e) NULL
       )
@@ -5125,6 +5130,19 @@ log_kinact_ki_results <- function(results, units) {
     sprintf(
       "     │  └─ own plateau where ≥ %d %% of it is reached",
       round(100 * ks$plateau_min_reached)
+    ),
+    # The remaining thresholds in force for this fit, so the log keeps the
+    # settings it was produced with (Settings → Kinetics can change them)
+    sprintf(
+      paste(
+        "     ├─ Limits: curvature p < %s, plateau spread ≤ %s %% points,",
+        "KI ± ≤ %s %%, KI ≤ %s × highest conc., ≥ %s %% of refits"
+      ),
+      ks$curvature_alpha,
+      ks$plateau_max_spread,
+      ks$ki_max_rel_se * 100,
+      ks$ki_max_over_conc,
+      ks$bootstrap_min_success * 100
     ),
     sprintf(
       "     ├─ Model: %s (curvature p = %s)",

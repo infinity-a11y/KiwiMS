@@ -128,9 +128,11 @@ global_error_note <- function(symbol) {
     " in the global fit: how precisely the fit determines the parameter, ",
     "not the spread of the measurements. The bracketed ",
     shiny::strong("95 % CI"),
-    " is a bootstrap interval from ",
+    " is a bootstrap interval from repeated refits of the same fit with ",
+    "resampled residuals (currently ",
     ks$bootstrap_n,
-    " refits of the same fit with resampled residuals. It is the more ",
+    "; Settings → Kinetics, and the fit log records what a result was ",
+    "fitted with). It is the more ",
     "reliable range of the two, because it does not assume the estimate is ",
     "normally distributed."
   )
@@ -142,6 +144,17 @@ replicate_note <- function() {
     "Repeated injections of one incubation declared as replicates make them ",
     "too narrow; the Samples Declaration help explains how to declare ",
     "replicates."
+  )
+}
+
+# The kinetics pages quote the thresholds in force, which need not be the ones
+# the result on screen was fitted with: a result keeps the thresholds of its
+# run (compute_kinact_ki() stores them) until it is fitted again.
+kinetics_settings_note <- function() {
+  help_note(
+    "The limits quoted here are the current settings (Settings → Kinetics). ",
+    "A fit made before they were changed keeps the limits it ran with; the ",
+    "protocol log of that run records them."
   )
 }
 
@@ -1556,10 +1569,9 @@ kinact_page <- function() {
         k_inact(),
         "/",
         K_i(),
-        " is reported; higher concentrations are needed to separate them. ",
-        "The three limits are conservative defaults; they can be changed ",
-        "under Kinetics in the app settings."
-      )
+        " is reported; higher concentrations are needed to separate them."
+      ),
+      kinetics_settings_note()
     ),
     replicate_note()
   )
@@ -1755,9 +1767,9 @@ diag_plateaus_page <- function() {
       "model assumes one maximum occupancy. Plateaus differing by more than ",
       ks$plateau_max_spread,
       " percentage points raise a warning; they can point at compound ",
-      "depletion or instability. Both limits can be changed under Kinetics ",
-      "in the app settings."
+      "depletion or instability."
     ),
+    kinetics_settings_note(),
     shiny::p(
       "Settings → Fit Binding Axis to Values (on by default) limits the ",
       "binding axis to the values shown, with a margin of at least 5 ",
@@ -2004,7 +2016,8 @@ completion_page <- function() {
       "/",
       K_i(),
       "."
-    )
+    ),
+    kinetics_settings_note()
   )
 }
 
