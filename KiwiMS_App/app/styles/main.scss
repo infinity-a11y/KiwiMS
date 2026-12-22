@@ -5237,9 +5237,11 @@ table.dataTable tr.dtrg-group.dtrg-level-0 th {
     display: flex;
     align-items: center;
     white-space: nowrap;
-    margin-left: 40px;
+    /* two example downloads sit next to the file input, so the buttons take
+       only the room their label needs */
+    margin-left: 20px;
     min-width: fit-content;
-    width: 25%;
+    flex: 0 0 auto;
     justify-content: center;
   }
 }
