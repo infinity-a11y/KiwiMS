@@ -67,7 +67,9 @@ box::use(
     logic /
     deconvolution_ui[
       deconvolution_results_ui,
-      deconvolution_init_ui
+      deconvolution_init_ui,
+      deconv_param_defaults,
+      deconv_param_settings
     ],
   app /
     logic /
@@ -460,11 +462,64 @@ server <- function(
       }
     )
 
+    ### Deconvolution parameters, kept for the session ----
+    # The initiation card is torn down and re-rendered whenever the interface
+    # switches to a run and back, which used to drop the entered parameters
+    # back to the stored defaults. The last values are kept here and handed to
+    # the card on every re-render; a new session starts from the settings
+    # again, and "Reset to default" clears them (KIWI-108).
+    session_params <- shiny$reactiveVal(NULL)
+
+    shiny$observe({
+      # Only while the card is on screen: during a run its inputs are gone
+      shiny$req(!is.null(input$startz))
+      defaults <- deconv_param_defaults()
+      values <- list()
+      for (id in names(deconv_param_settings)) {
+        value <- input[[id]]
+        # A blank numeric input reads as NA; NULL would drop the entry
+        if (is.null(value)) value <- NA
+        # Only what differs from the stored setting is kept, so a parameter the
+        # user never touched still follows a later change in the Settings
+        # modal instead of being pinned to the value read at card startup.
+        if (
+          !identical(as.character(value), as.character(defaults[[id]]))
+        ) {
+          values[[id]] <- value
+        }
+      }
+      session_params(values)
+    })
+
+    shiny$observeEvent(input$reset_params, {
+      defaults <- deconv_param_defaults()
+      for (id in names(defaults)) {
+        if (id == "peaknorm") {
+          shiny$updateSelectInput(
+            session,
+            id,
+            selected = as.character(defaults[[id]])
+          )
+        } else {
+          shiny$updateNumericInput(session, id, value = defaults[[id]])
+        }
+      }
+      session_params(NULL)
+      shinyWidgets::show_toast(
+        "Parameters reset to their defaults",
+        text = NULL,
+        type = "success",
+        timer = 3000,
+        timerProgressBar = TRUE
+      )
+    })
+
     ### Deconvolution interface (init or running, one output) ----
     output$deconvolution_ui <- shiny$renderUI({
       deconvolution_init_ui(
         ns,
-        analysis_name_default = shiny$isolate(smart_analysis_name())
+        analysis_name_default = shiny$isolate(smart_analysis_name()),
+        values = shiny$isolate(session_params())
       )
     })
 
@@ -3018,7 +3073,8 @@ server <- function(
         output$deconvolution_ui <- shiny$renderUI(
           deconvolution_init_ui(
             ns,
-            analysis_name_default = smart_analysis_name()
+            analysis_name_default = smart_analysis_name(),
+            values = shiny$isolate(session_params())
           )
         )
 
