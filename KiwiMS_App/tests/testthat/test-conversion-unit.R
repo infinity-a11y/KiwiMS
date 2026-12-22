@@ -2377,3 +2377,35 @@ test_that("sample names only match a declared name spelled out in full", {
   )
   expect_length(match_declared_in_sample("blank_run.raw", declared), 0)
 })
+
+test_that("two names spelled out separately both count, however they nest", {
+  # "RAC" is a substring of "RACA" but stands on its own here: the sample is
+  # ambiguous and must stay so rather than collapse to one hit
+  expect_equal(
+    match_declared_in_sample("RAC_RACA_1.raw", c("RAC", "RACA")),
+    c("RAC", "RACA")
+  )
+  expect_equal(
+    match_declared_in_sample("x_AB_B_y.raw", c("AB", "B")),
+    c("AB", "B")
+  )
+})
+
+test_that("unit spellings are accepted in the unit column too", {
+  cfg <- normalize_config_units(cfg_min(
+    Compound_Concentration = c("10 uM", "5 uM"),
+    Concentration_Unit = c("uM", "uM")
+  ))
+  expect_equal(cfg$Compound_Concentration, c(10, 5))
+  expect_equal(cfg$Concentration_Unit, rep("\u03bcM", 2))
+  expect_length(validate_config(cfg), 0)
+
+  # Hours declared in the unit column convert like hours in a cell
+  cfg <- normalize_config_units(cfg_min(
+    Incubation_Time = c(1, 2),
+    Time_Unit = c("hrs", "hrs")
+  ))
+  expect_equal(cfg$Incubation_Time, c(60, 120))
+  expect_equal(cfg$Time_Unit, rep("min", 2))
+  expect_length(validate_config(cfg), 0)
+})

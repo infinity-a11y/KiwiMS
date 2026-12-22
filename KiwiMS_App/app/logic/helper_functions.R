@@ -810,7 +810,7 @@ normalize_colnames <- function(df) {
 normalize_config_units <- function(df) {
   for (col in c("Concentration_Unit", "Time_Unit")) {
     if (col %in% names(df)) {
-      df[[col]] <- gsub("µ", "μ", as.character(df[[col]]))
+      df[[col]] <- canonical_unit(df[[col]], col)
     }
   }
   for (col in names(config_value_columns)) {
@@ -861,6 +861,16 @@ config_unit_synonyms <- list(
     "hours" = "h"
   )
 )
+
+# The same spellings are accepted in the unit column itself, so "uM" or "hrs"
+# typed there is read exactly like "10 uM" in a value cell. Anything that is
+# not a known spelling is left untouched for validate_config() to report.
+canonical_unit <- function(x, unit_col) {
+  txt <- gsub("µ", "μ", trimws(as.character(x)))
+  syn <- config_unit_synonyms[[unit_col]]
+  hit <- syn[match(tolower(txt), tolower(names(syn)))]
+  ifelse(is.na(hit), as.character(x), unname(hit))
+}
 
 # Factor to the base of each column (molar, seconds) — only used to put a
 # column written in mixed units onto one scale. "h" is recognised in a cell
@@ -915,7 +925,7 @@ adopt_cell_units <- function(df, value_col, unit_col) {
     return(df)
   }
   parsed <- parse_value_unit(df[[value_col]], unit_col)
-  if (is.null(parsed) || all(is.na(parsed$unit))) {
+  if (is.null(parsed)) {
     return(df)
   }
 
@@ -927,27 +937,33 @@ adopt_cell_units <- function(df, value_col, unit_col) {
     vals <- trimws(as.character(df[[unit_col]]))
     vals <- unique(vals[!is.na(vals) & vals != ""])
     if (length(vals) > 0) {
-      # Anything but one valid declared unit is the user's problem to see, not
+      # Anything but one known declared unit is the user's problem to see, not
       # ours to silently fix
-      if (length(vals) != 1 || !vals %in% allowed) {
+      if (length(vals) != 1 || !vals %in% names(factors)) {
         return(df)
       }
       declared <- vals
     }
   }
 
+  # Nothing to adopt: plain numbers under a unit the picker already offers
+  if (all(is.na(parsed$unit)) && (is.null(declared) || declared %in% allowed)) {
+    return(df)
+  }
+
   target <- declared
   if (is.null(target)) {
     seen <- parsed$unit[!is.na(parsed$unit)]
     target <- names(sort(table(seen), decreasing = TRUE))[1]
-    # Hours have no picker entry; express them in the coarsest unit offered
-    if (!target %in% allowed) {
-      target <- allowed[which.max(factors[allowed])]
-    }
+  }
+  # Hours have no picker entry; express them in the coarsest unit offered
+  if (!target %in% allowed) {
+    target <- allowed[which.max(factors[allowed])]
   }
 
-  # A cell without a unit is taken to be in the target unit already
-  from <- ifelse(is.na(parsed$unit), target, parsed$unit)
+  # A cell without a unit is taken to be in the declared unit, or in the
+  # target unit when the config declares none
+  from <- ifelse(is.na(parsed$unit), if (is.null(declared)) target else declared, parsed$unit)
   df[[value_col]] <- unname(parsed$value * factors[from] / factors[target])
   df[[unit_col]] <- ifelse(is.na(parsed$value), NA_character_, target)
   df
@@ -1273,13 +1289,28 @@ match_declared_in_sample <- function(sample_name, declared) {
     logical(1)
   )
   hits <- declared[hit]
+  if (length(hits) < 2) {
+    return(hits)
+  }
   # "P2" and "P2-11" both match "RACA+P2-11": keep only the longest, the one
-  # the sample name actually spells out
-  hits[!vapply(
-    hits,
-    function(h) any(nchar(hits) > nchar(h) & grepl(h, hits, fixed = TRUE)),
-    logical(1)
-  )]
+  # the sample name actually spells out. Compare positions, not strings — a
+  # name spelling out two different declared species ("RAC_RACA_1") must keep
+  # both hits so the caller sees it as ambiguous and leaves the cell empty.
+  spans <- lapply(hits, function(h) {
+    m <- gregexpr(
+      paste0("(?<![[:alnum:]])\\Q", h, "\\E(?![[:alnum:]])"),
+      sample_name,
+      perl = TRUE
+    )[[1]]
+    if (m[1] == -1) list() else Map(function(s, l) c(s, s + l - 1), m, attr(m, "match.length"))
+  })
+  covered <- function(i) {
+    others <- unlist(spans[nchar(hits) > nchar(hits[i])], recursive = FALSE)
+    length(spans[[i]]) > 0 && all(vapply(spans[[i]], function(sp) {
+      any(vapply(others, function(o) o[1] <= sp[1] && o[2] >= sp[2], logical(1)))
+    }, logical(1)))
+  }
+  hits[!vapply(seq_along(hits), covered, logical(1))]
 }
 
 #' @export
