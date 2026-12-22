@@ -3,6 +3,7 @@
 # Settings live in named profiles; one of them ("Default") is always present.
 
 box::use(
+  app / logic / conversion_constants[kinetics_settings],
   shiny[isolate, reactiveVal],
 )
 
@@ -57,9 +58,51 @@ get_default_user_settings <- function() {
     deconv_massbins = 0.5,
     deconv_keep_raw_output = FALSE,
     deconv_input_dir = "",
+    # Kinetics fitting thresholds (conversion_constants.R documents what each
+    # one does). They are heuristic but conservative defaults, not constants of
+    # the method, so the analyst can change them; resolve_kinetics_settings()
+    # turns them back into the list the fit reads.
+    kinetics_curvature_alpha = 0.05,
+    kinetics_plateau_min_reached = 0.7,
+    kinetics_plateau_max_spread = 10,
+    kinetics_ki_max_rel_se = 0.5,
+    kinetics_ki_max_over_conc = 2,
+    kinetics_bootstrap_n = 999,
+    kinetics_bootstrap_min_success = 0.8,
     # Version of the stored defaults; see migrate_settings().
-    settings_version = 2L
+    settings_version = 3L
   )
+}
+
+# The thresholds of kinetics_settings the analyst may change, without the
+# kinetics_ prefix they carry in the settings file
+kinetics_setting_names <- c(
+  "curvature_alpha",
+  "plateau_min_reached",
+  "plateau_max_spread",
+  "ki_max_rel_se",
+  "ki_max_over_conc",
+  "bootstrap_n",
+  "bootstrap_min_success"
+)
+
+# The kinetics settings in force: the built-in list with the analyst's
+# thresholds applied. Non-numeric or missing entries (a settings file written
+# by hand, or one too old to carry the key) keep the built-in value.
+#' @export
+resolve_kinetics_settings <- function(s = read_user_settings()) {
+  defaults <- get_default_user_settings()
+  out <- kinetics_settings
+  for (nm in kinetics_setting_names) {
+    key <- paste0("kinetics_", nm)
+    v <- s[[key]]
+    out[[nm]] <- if (length(v) == 1L && is.numeric(v) && is.finite(v)) {
+      v
+    } else {
+      defaults[[key]]
+    }
+  }
+  out
 }
 
 # migrate_settings(): Bring settings saved by an older release up to date ----
@@ -74,6 +117,9 @@ get_default_user_settings <- function() {
 #   1. 0.7.5: the elution window takes effect. The never-applied 0.5-1.5 min
 #      default is dropped (blank = the whole acquisition, as before).
 #   2. Max charge 50 -> 100, peak threshold 0.07 -> 0.05.
+#   3. The kinetics thresholds became settings. Older files carry no
+#      kinetics_ key at all, so they pick the defaults up on merging; there is
+#      nothing to drop, and the step only marks where they appeared.
 #' @export
 migrate_settings <- function(stored) {
   version <- suppressWarnings(as.integer(stored$settings_version))

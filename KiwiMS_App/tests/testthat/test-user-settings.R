@@ -11,10 +11,11 @@ box::use(
     migrate_settings,
     read_user_settings,
     rename_settings_profile,
+    resolve_kinetics_settings,
     save_user_settings,
     set_active_settings_profile,
   ],
-  app/logic/conversion_constants[hit_preference_rules],
+  app/logic/conversion_constants[hit_preference_rules, kinetics_settings],
 )
 
 # merged(): What read_user_settings() returns for a stored file ----
@@ -44,7 +45,7 @@ test_that("the preferred assignment defaults to the first rule", {
 })
 
 test_that("the defaults carry the current settings version", {
-  expect_identical(get_default_user_settings()$settings_version, 2L)
+  expect_identical(get_default_user_settings()$settings_version, 3L)
   # So a file saved now is not migrated again
   d <- get_default_user_settings()
   expect_equal(migrate_settings(d), d)
@@ -133,8 +134,51 @@ test_that("a migrated file saved again keeps the new defaults", {
   # update_user_setting() writes the merged list back; reading that again must
   # not migrate anything a second time.
   once <- merged(list(deconv_endz = 50, deconv_peakthresh = 0.07, deconv_time_start = 0.5, deconv_time_end = 1.5))
-  expect_identical(once$settings_version, 2L)
+  expect_identical(once$settings_version, 3L)
   expect_equal(merged(once), once)
+})
+
+# ---- Step 3: kinetics thresholds --------------------------------------------
+
+test_that("the kinetics thresholds keep the values they were fitted with", {
+  d <- get_default_user_settings()
+  expect_equal(d$kinetics_curvature_alpha, 0.05)
+  expect_equal(d$kinetics_plateau_min_reached, 0.7)
+  expect_equal(d$kinetics_plateau_max_spread, 10)
+  expect_equal(d$kinetics_ki_max_rel_se, 0.5)
+  expect_equal(d$kinetics_ki_max_over_conc, 2)
+  expect_equal(d$kinetics_bootstrap_n, 999)
+  expect_equal(d$kinetics_bootstrap_min_success, 0.8)
+})
+
+test_that("settings from before the thresholds existed pick up the defaults", {
+  # Step 3 drops nothing: a file written by an older release carries no
+  # kinetics_ key at all, so merging fills every one of them in.
+  out <- merged(list(deconv_endz = 50, settings_version = 2L))
+  d <- get_default_user_settings()
+  for (key in grep("^kinetics_", names(d), value = TRUE)) {
+    expect_equal(out[[key]], d[[key]])
+  }
+})
+
+test_that("resolve_kinetics_settings applies the analyst's thresholds", {
+  s <- merged(list(kinetics_curvature_alpha = 0.01, kinetics_bootstrap_n = 1999))
+  ks <- resolve_kinetics_settings(s)
+  expect_equal(ks$curvature_alpha, 0.01)
+  expect_equal(ks$bootstrap_n, 1999)
+  # Untouched thresholds keep their default, the fixed entries their constant
+  expect_equal(ks$plateau_min_reached, 0.7)
+  expect_identical(ks$bootstrap_seed, kinetics_settings$bootstrap_seed)
+  expect_identical(ks$curve_points, kinetics_settings$curve_points)
+})
+
+test_that("an unusable stored threshold falls back to the built-in value", {
+  # A hand-edited or truncated settings file must not break the fit
+  ks <- resolve_kinetics_settings(
+    list(kinetics_curvature_alpha = "x", kinetics_ki_max_rel_se = NA_real_)
+  )
+  expect_equal(ks$curvature_alpha, 0.05)
+  expect_equal(ks$ki_max_rel_se, 0.5)
 })
 
 # ---- Profiles ---------------------------------------------------------------
@@ -154,6 +198,37 @@ test_that("a settings file written before profiles loads as the default", {
   expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
   expect_equal(read_user_settings()$peak_tolerance, 7)
   expect_equal(read_user_settings()$deconv_minmz, 500)
+  # A pre-profile file is still carried up to the current version
+  expect_identical(read_user_settings()$settings_version, 3L)
+})
+
+test_that("every profile is migrated, not just the active one", {
+  # The store is migrated profile by profile, so a step that only ran for the
+  # active profile would leave the others on their old values with no error --
+  # silently, since nothing else checks a non-active profile.
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  old <- list(deconv_endz = 50, deconv_peakthresh = 0.07, settings_version = 1L)
+  write_legacy_settings(
+    list(
+      profiles = list(Default = old, Other = old),
+      active = DEFAULT_SETTINGS_PROFILE
+    )
+  )
+
+  d <- get_default_user_settings()
+  for (name in c(DEFAULT_SETTINGS_PROFILE, "Other")) {
+    s <- read_user_settings(name)
+    # Step 2 ran for this profile
+    expect_equal(s$deconv_endz, 100)
+    expect_equal(s$deconv_peakthresh, 0.05)
+    # Step 3: no kinetics_ key was stored, so every one is the current default
+    for (key in grep("^kinetics_", names(d), value = TRUE)) {
+      expect_equal(s[[key]], d[[key]])
+    }
+    # The stored version is only rewritten on the next save, so it still reads
+    # back as written -- the same for the active profile and the others
+    expect_identical(s$settings_version, 1L)
+  }
 })
 
 test_that("each profile is migrated on its own", {

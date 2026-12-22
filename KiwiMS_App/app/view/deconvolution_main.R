@@ -73,7 +73,9 @@ box::use(
     logic /
     deconvolution_ui[
       deconvolution_results_ui,
-      deconvolution_init_ui
+      deconvolution_init_ui,
+      deconv_param_defaults,
+      deconv_param_settings
     ],
   app /
     logic /
@@ -466,6 +468,58 @@ server <- function(
       }
     )
 
+    ### Deconvolution parameters, kept for the session ----
+    # The initiation card is torn down and re-rendered whenever the interface
+    # switches to a run and back, which used to drop the entered parameters
+    # back to the stored defaults. The last values are kept here and handed to
+    # the card on every re-render; a new session starts from the settings
+    # again, and "Reset to default" clears them (KIWI-108).
+    session_params <- shiny$reactiveVal(NULL)
+
+    shiny$observe({
+      # Only while the card is on screen: during a run its inputs are gone
+      shiny$req(!is.null(input$startz))
+      defaults <- deconv_param_defaults()
+      values <- list()
+      for (id in names(deconv_param_settings)) {
+        value <- input[[id]]
+        # A blank numeric input reads as NA; NULL would drop the entry
+        if (is.null(value)) value <- NA
+        # Only what differs from the stored setting is kept, so a parameter the
+        # user never touched still follows a later change in the Settings
+        # modal instead of being pinned to the value read at card startup.
+        if (
+          !identical(as.character(value), as.character(defaults[[id]]))
+        ) {
+          values[[id]] <- value
+        }
+      }
+      session_params(values)
+    })
+
+    shiny$observeEvent(input$reset_params, {
+      defaults <- deconv_param_defaults()
+      for (id in names(defaults)) {
+        if (id == "peaknorm") {
+          shiny$updateSelectInput(
+            session,
+            id,
+            selected = as.character(defaults[[id]])
+          )
+        } else {
+          shiny$updateNumericInput(session, id, value = defaults[[id]])
+        }
+      }
+      session_params(NULL)
+      shinyWidgets::show_toast(
+        "Parameters reset to their defaults",
+        text = NULL,
+        type = "success",
+        timer = 3000,
+        timerProgressBar = TRUE
+      )
+    })
+
     ### Deconvolution interface (init or running, one output) ----
     output$deconvolution_ui <- shiny$renderUI({
       # The form is built from the stored settings, so rebuild it when the
@@ -473,7 +527,8 @@ server <- function(
       active_settings_profile_changed()
       deconvolution_init_ui(
         ns,
-        analysis_name_default = shiny$isolate(smart_analysis_name())
+        analysis_name_default = shiny$isolate(smart_analysis_name()),
+        values = shiny$isolate(session_params())
       )
     })
 
@@ -1135,11 +1190,11 @@ server <- function(
     # it right away.
     spectrum_busy <- function(on = TRUE, block = FALSE) {
       session$sendCustomMessage(
-        "decon-spectrum-busy",
+        "kiwi-plot-busy",
         if (on) {
           list(output = ns("spectrum"), host = ns("spectrum_plot"), block = block)
         } else {
-          list()
+          list(output = ns("spectrum"), off = TRUE)
         }
       )
     }
@@ -3028,7 +3083,8 @@ server <- function(
           active_settings_profile_changed()
           deconvolution_init_ui(
             ns,
-            analysis_name_default = smart_analysis_name()
+            analysis_name_default = smart_analysis_name(),
+            values = shiny$isolate(session_params())
           )
         })
 
@@ -3493,18 +3549,33 @@ server <- function(
               regexpr("id\\d+", basename(log_path))
             )
 
-            # Get path to the files needed for report generation. A per-user install
-            # puts them in the user's Documents, an all-users install in Public
-            # Documents, so fall back to the shared copy when the personal one is
-            # absent.
+            # The files needed for report generation ship in app/report (the
+            # working directory is the application root, in development as
+            # installed). Quarto renders next to the .qmd and the application
+            # root is not writable in an all-users install, so render in a copy
+            # under the session's temp folder; that also keeps Quarto's
+            # intermediates out of the user's folders. Installs up to 0.8.x put
+            # the files in the user's (or Public) Documents instead - fall back
+            # to those so an in-place update keeps working.
             script_dir <- local({
-              user_dir <- file.path(
-                Sys.getenv("USERPROFILE"), "Documents", "KiwiMS", "report"
+              src <- c(
+                file.path("app", "report"),
+                file.path(
+                  Sys.getenv("USERPROFILE"), "Documents", "KiwiMS", "report"
+                ),
+                file.path(Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report")
               )
-              public_dir <- file.path(
-                Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report"
-              )
-              if (dir.exists(user_dir)) user_dir else public_dir
+              src <- src[dir.exists(src)][1]
+              # tempdir() is per R process, not per Shiny session, so the
+              # session id keeps a second tab's report from wiping the copy a
+              # render in flight is reading.
+              dest <- file.path(temp, paste0("report_", session_id))
+              unlink(dest, recursive = TRUE)
+              dir.create(dest, recursive = TRUE, showWarnings = FALSE)
+              if (!is.na(src)) {
+                file.copy(list.files(src, full.names = TRUE), dest)
+              }
+              dest
             })
 
             # Set html report output filename
@@ -3527,7 +3598,12 @@ server <- function(
               analysis_dest(),
               get_kiwims_version()["version"],
               get_kiwims_version()["date"],
-              temp
+              temp,
+              # The app root: the .qmd imports app/logic/conversion_functions,
+              # and box resolves that against box.path, which the render runs
+              # too far away from to find on its own (see
+              # deconvolution_execute.R for the same trap).
+              getwd()
             )
 
             # Start external report generation process

@@ -23,6 +23,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -123,28 +125,42 @@ namespace KiwiMS
             if (!headless)
             {
                 bool created = true;
+                // The installer keys off this same mutex (setup_script.iss,
+                // AppMutex) to refuse an install while KiwiMS is running. The
+                // default DACL grants only the creating user and SYSTEM, so a
+                // Setup elevated with a *different* administrator account gets
+                // ACCESS_DENIED from OpenMutex and reads it as "not running";
+                // granting Users the synchronize right makes it readable.
+                MutexSecurity acl = new MutexSecurity();
+                acl.AddAccessRule(new MutexAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                    MutexRights.Synchronize | MutexRights.ReadPermissions,
+                    AccessControlType.Allow));
+                acl.AddAccessRule(new MutexAccessRule(
+                    WindowsIdentity.GetCurrent().User,
+                    MutexRights.FullControl,
+                    AccessControlType.Allow));
                 try
                 {
-                    instanceMutex = new Mutex(true, @"Local\KiwiMS_Launcher", out created);
+                    instanceMutex = new Mutex(true, @"Local\KiwiMS_Launcher", out created, acl);
                 }
                 catch (Exception ex)
                 {
-                    // Only the two ways an *existing* lock keeps us out: a
-                    // holder at a different privilege level (an elevated start
-                    // keeps a standard user out of its objects), or a kernel
-                    // object of that name that is not a mutex. Both mean a
-                    // second launch, so say so instead of throwing. Anything
-                    // else is a real fault and must stay visible - swallowing
-                    // it would tell the user to close a window that is not
-                    // there, with no way to ever start.
+                    // Only the two ways an *existing* lock keeps us out: an
+                    // instance of an older build holding it with the default
+                    // DACL, or a holder at a different privilege level (an
+                    // elevated start keeps a standard user out of its
+                    // objects); or a kernel object of that name that is not a
+                    // mutex. All mean a second launch, so fall through to the
+                    // report below instead of throwing. Anything else is a
+                    // real fault and must stay visible - swallowing it would
+                    // tell the user to close a window that is not there, with
+                    // no way to ever start.
                     if (!(ex is UnauthorizedAccessException ||
                           ex is WaitHandleCannotBeOpenedException)) throw;
                     LaunchLog("INFO: Instance lock not accessible (" + ex.Message + ").");
-                    Host("");
-                    Host("KiwiMS is already running in another window.", ConsoleColor.Yellow);
-                    Host("Close that window before starting KiwiMS again.", ConsoleColor.Yellow);
-                    Thread.Sleep(4000);
-                    return 0;
+                    created = false;
+                    instanceMutex = null;
                 }
                 if (!created)
                 {
@@ -202,7 +218,7 @@ namespace KiwiMS
                         Host("Give it a moment - the browser will open by itself.", ConsoleColor.Yellow);
                     }
 
-                    instanceMutex.Dispose();
+                    if (instanceMutex != null) instanceMutex.Dispose();
                     instanceMutex = null;
                     Thread.Sleep(4000);
                     return 0;
