@@ -13332,11 +13332,12 @@ transform_hits <- function(hits_summary) {
         )
       ),
       # Global NA cleanup (convert to character, exclude compound and binding
-      # cols). The intensity columns (Int. Prot. [%], Int. Cmp [%]) stay
-      # numeric as well: a missing value written as the string "N/A" makes
-      # DataTables read the whole column as text, so it no longer sorts by
-      # value. Their NAs reach the browser as null and are drawn as "N/A" by
-      # the table's rowCallback, exactly as the binding columns are.
+      # cols). The percentage columns (Int. Prot. [%], Int. Cmp [%],
+      # Unmatched [%], Correct [%]) stay numeric as well: a missing value
+      # written as the string "N/A" makes DataTables read the whole column as
+      # text, so it no longer sorts by value. Their NAs reach the browser as
+      # null and are drawn as "N/A" by the table's rowCallback, exactly as the
+      # binding columns are.
       dplyr::across(
         !dplyr::any_of(c(
           "Compound",
@@ -13344,7 +13345,9 @@ transform_hits <- function(hits_summary) {
           "Total % Binding",
           "Mw Protein [Da]",
           "Protein Intensity",
-          "Intensity"
+          "Intensity",
+          "% Unmatched",
+          "% Correct"
         )),
         ~ tidyr::replace_na(as.character(.x), "N/A")
       )

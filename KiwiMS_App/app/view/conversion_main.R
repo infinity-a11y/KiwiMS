@@ -4803,6 +4803,12 @@ server <- function(
                   options = list(
                     dom = "t",
                     paging = FALSE,
+                    # The rows already read in ascending concentration, and
+                    # half the columns are display strings ("8×10⁻⁵", "N/A",
+                    # an en-dash) that a click would order alphabetically
+                    # (KIWI-122), so the headers do not sort at all - like
+                    # the other result tables of the app
+                    ordering = FALSE,
                     scrollX = TRUE,
                     scrollY = TRUE,
                     scrollCollapse = TRUE,
