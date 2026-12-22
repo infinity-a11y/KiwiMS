@@ -343,12 +343,10 @@ document.addEventListener('DOMContentLoaded', function () {
     return t && t.closest && t.closest(CARD) && t.matches(FIELD) ? t : null;
   }
 
-  document.addEventListener('input', function (e) {
-    var f = fieldOf(e);
-    if (f) gate(f);
-  });
-
-  document.addEventListener('change', function (e) {
+  // jQuery, not addEventListener: selectize (the peaknorm select) and Shiny's
+  // update*Input fire change/input with jQuery .trigger() on the hidden
+  // control, which never reaches a native listener.
+  $(document).on('input change', function (e) {
     var f = fieldOf(e);
     if (f) gate(f);
   });
