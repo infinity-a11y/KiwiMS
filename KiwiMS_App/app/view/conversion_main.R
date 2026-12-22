@@ -6295,7 +6295,6 @@ server <- function(
                   value,
                   shiny::div(
                     class = "protocol-stat-sub",
-                    shiny::icon("circle-info"),
                     sprintf(
                       "%d-%d over %d samples",
                       min(per_sample),
