@@ -14,7 +14,7 @@
 // before a build).
 //
 // Usage:  KiwiMS.FolderDialog.exe --out <file> [--initial <dir>] [--title <text>]
-//                                 [--filter <WinForms filter>]
+//                                 [--filter <WinForms filter> [--files-only]]
 //         KiwiMS.FolderDialog.exe --selftest
 //
 // Protocol (unchanged from the script): writes two lines to <file> - "OK" plus
@@ -47,10 +47,10 @@ namespace KiwiMS {
    InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   public interface IFileOpenDialog {
     [PreserveSig] int Show(IntPtr parent);
-    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
+    void SetFileTypes(uint cFileTypes, [MarshalAs(UnmanagedType.LPArray)] FilterSpec[] rgFilterSpec);
     void SetFileTypeIndex(uint iFileType);
     void GetFileTypeIndex(out uint piFileType);
-    void Advise(IntPtr pfde, out uint pdwCookie);
+    void Advise(IFileDialogEvents pfde, out uint pdwCookie);
     void Unadvise(uint dwCookie);
     void SetOptions(uint fos);
     void GetOptions(out uint pfos);
@@ -74,16 +74,114 @@ namespace KiwiMS {
     void GetSelectedItems(out IntPtr ppsai);
   }
 
+  // Adds our own button to the dialog. Declared only as far as it is used.
+  [ComImport, Guid("E6FDD21A-163F-4975-9C8C-A69F1BA37034"),
+   InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IFileDialogCustomize {
+    void EnableOpenDropDown(uint id);
+    void AddMenu(uint id, [MarshalAs(UnmanagedType.LPWStr)] string label);
+    void AddPushButton(uint id, [MarshalAs(UnmanagedType.LPWStr)] string label);
+    void AddComboBox(uint id);
+    void AddRadioButtonList(uint id);
+    void AddCheckButton(uint id, [MarshalAs(UnmanagedType.LPWStr)] string label, bool isChecked);
+    void AddEditBox(uint id, [MarshalAs(UnmanagedType.LPWStr)] string text);
+    void AddSeparator(uint id);
+    void AddText(uint id, [MarshalAs(UnmanagedType.LPWStr)] string text);
+    void SetControlLabel(uint id, [MarshalAs(UnmanagedType.LPWStr)] string label);
+    void GetControlState(uint id, out uint state);
+  }
+
+  [ComImport, Guid("973510DB-7D7F-452B-8975-74A85828D354"),
+   InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IFileDialogEvents {
+    void OnFileOk(IntPtr pfd);
+    void OnFolderChanging(IntPtr pfd, IntPtr psiFolder);
+    void OnFolderChange(IntPtr pfd);
+    void OnSelectionChange(IntPtr pfd);
+    void OnShareViolation(IntPtr pfd, IntPtr psi, out uint response);
+    void OnTypeChange(IntPtr pfd);
+    void OnOverwrite(IntPtr pfd, IntPtr psi, out uint response);
+  }
+
+  // Queried by the dialog from the object passed to Advise().
+  [ComImport, Guid("36116642-D713-4B97-9B83-7484A9D00433"),
+   InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IFileDialogControlEvents {
+    void OnItemSelected(IntPtr pfdc, uint idCtl, uint idItem);
+    void OnButtonClicked(IntPtr pfdc, uint idCtl);
+    void OnCheckButtonToggled(IntPtr pfdc, uint idCtl, bool isChecked);
+    void OnControlActivating(IntPtr pfdc, uint idCtl);
+  }
+
+  // Hands out the dialog's file list.
+  [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"),
+   InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IComServiceProvider {
+    void QueryService(ref Guid service, ref Guid riid, out IFolderView view);
+  }
+
+  // That list. Declared only as far as it is used.
+  [ComImport, Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"),
+   InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IFolderView {
+    void GetCurrentViewMode(out uint mode);
+    void SetCurrentViewMode(uint mode);
+    void GetFolder(ref Guid riid, out IntPtr ppv);
+    void Item(int index, out IntPtr ppidl);
+    void ItemCount(uint flags, out int count);
+  }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct FilterSpec {
+    [MarshalAs(UnmanagedType.LPWStr)] public string Name;
+    [MarshalAs(UnmanagedType.LPWStr)] public string Spec;
+  }
+
   [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]
   public class FileOpenDialogRCW { }
+
+  // The "Select Folder" button. A file dialog has no way to choose a folder:
+  // Open on a highlighted folder navigates into it.
+  public class SelectFolderButton : IFileDialogEvents, IFileDialogControlEvents {
+    public const uint Id = 1;
+    readonly IFileOpenDialog dlg;
+    public string Folder;   // the chosen folder, null until the button is used
+
+    public SelectFolderButton(IFileOpenDialog dialog) { dlg = dialog; }
+
+    public void OnButtonClicked(IntPtr pfdc, uint idCtl) {
+      if (idCtl != Id) return;
+      try { Folder = FolderDialog.FolderToSelect(dlg); } catch { }
+      if (Folder != null) { dlg.Close(0); return; }
+      // Never a guess: another folder would queue other samples than asked for
+      System.Windows.Forms.MessageBox.Show(
+        "No folder on a drive or network share is selected. Open the folder and try again.",
+        "Select Folder");
+    }
+
+    public void OnFileOk(IntPtr pfd) { }
+    public void OnFolderChanging(IntPtr pfd, IntPtr psiFolder) { }
+    public void OnFolderChange(IntPtr pfd) { }
+    public void OnSelectionChange(IntPtr pfd) { }
+    public void OnShareViolation(IntPtr pfd, IntPtr psi, out uint response) { response = 0; }
+    public void OnTypeChange(IntPtr pfd) { }
+    public void OnOverwrite(IntPtr pfd, IntPtr psi, out uint response) { response = 0; }
+    public void OnItemSelected(IntPtr pfdc, uint idCtl, uint idItem) { }
+    public void OnCheckButtonToggled(IntPtr pfdc, uint idCtl, bool isChecked) { }
+    public void OnControlActivating(IntPtr pfdc, uint idCtl) { }
+  }
 
   public static class FolderDialog {
 
     const uint FOS_PICKFOLDERS      = 0x00000020;
     const uint FOS_FORCEFILESYSTEM  = 0x00000040;
     const uint FOS_PATHMUSTEXIST    = 0x00000800;
+    const uint FOS_FILEMUSTEXIST    = 0x00001000;
     const uint FOS_DONTADDTORECENT  = 0x02000000;
     const uint SIGDN_FILESYSPATH    = 0x80058000;
+    const uint SFGAO_LINK           = 0x00010000;
+    const uint SFGAO_FOLDER         = 0x20000000;
+    const uint SVGIO_SELECTION      = 1;
     const int  ERROR_CANCELLED      = unchecked((int)0x800704C7);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
@@ -124,16 +222,25 @@ namespace KiwiMS {
                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    static IFileOpenDialog Create(string initialDir, string title) {
+    // With a `filter` ("<label>|<patterns>") the dialog lists matching files as
+    // well as folders; without one it is the shell's folders-only picker.
+    static IFileOpenDialog Create(string initialDir, string title, string filter) {
       var dlg = (IFileOpenDialog)(new FileOpenDialogRCW());
-      dlg.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
-                     FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT);
+      bool files = !String.IsNullOrEmpty(filter);
+      dlg.SetOptions((files ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) |
+                     FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT);
+      if (files) {
+        string[] f = filter.Split('|');
+        dlg.SetFileTypes(1, new[] { new FilterSpec { Name = f[0], Spec = f[1] } });
+      }
       if (!String.IsNullOrEmpty(title)) dlg.SetTitle(title);
 
       // A starting folder is a convenience, never a reason to fail: a saved
       // path may sit on a share that is gone since it was saved.
       if (!String.IsNullOrEmpty(initialDir)) {
         try {
+          // The last pick may have been a single file
+          if (File.Exists(initialDir)) initialDir = Path.GetDirectoryName(initialDir);
           var iid = typeof(IShellItem).GUID;
           object item;
           SHCreateItemFromParsingName(initialDir, IntPtr.Zero, ref iid, out item);
@@ -143,85 +250,85 @@ namespace KiwiMS {
       return dlg;
     }
 
-    // Checks the vtable layout without opening a window.
+    static SelectFolderButton AddSelectFolder(IFileOpenDialog dlg, out uint cookie) {
+      ((IFileDialogCustomize)dlg).AddPushButton(SelectFolderButton.Id, "Select Folder");
+      var button = new SelectFolderButton(dlg);
+      dlg.Advise(button, out cookie);
+      return button;
+    }
+
+    static string PathOf(IShellItem item) {
+      IntPtr pszPath;
+      item.GetDisplayName(SIGDN_FILESYSPATH, out pszPath);
+      try { return Marshal.PtrToStringUni(pszPath); }
+      finally { Marshal.FreeCoTaskMem(pszPath); }
+    }
+
+    // The highlighted (or typed) folder, else the one that is open. Null when
+    // that is not a folder on disk, or something else was clearly meant.
+    public static string FolderToSelect(IFileOpenDialog dlg) {
+      IShellItem item = null;
+      string typed;
+      IFolderView view;
+      int highlighted;
+      try { dlg.GetCurrentSelection(out item); } catch { }
+      dlg.GetFileName(out typed);
+      Guid iid = typeof(IFolderView).GUID;
+      ((IComServiceProvider)dlg).QueryService(ref iid, ref iid, out view);
+      view.ItemCount(SVGIO_SELECTION, out highlighted);
+
+      // GetCurrentSelection() goes on returning a folder after it is deselected,
+      // so with nothing highlighted it only counts if it is what was typed.
+      if (item != null && (highlighted > 0 || !String.IsNullOrEmpty(typed) &&
+          PathOf(item).TrimEnd('\\').EndsWith(typed.TrimEnd('\\'),
+                                              StringComparison.OrdinalIgnoreCase))) {
+        uint attribs;
+        item.GetAttributes(SFGAO_FOLDER | SFGAO_LINK, out attribs);
+        if ((attribs & SFGAO_FOLDER) != 0) return PathOf(item);
+        if ((attribs & SFGAO_LINK) != 0) return null;   // a shortcut
+      } else if (typed != null && typed.IndexOfAny(new[] { '\\', '/' }) >= 0) {
+        return null;   // a typed path that does not exist
+      }
+      dlg.GetFolder(out item);
+      return PathOf(item);
+    }
+
+    // Checks the vtable layouts without opening a window.
     public static bool SelfTest() {
-      var dlg = Create(null, "selftest");
-      uint opts;
+      uint opts, state, cookie;
+      var dlg = Create(null, "selftest", null);
       dlg.GetOptions(out opts);
       Marshal.ReleaseComObject(dlg);
-      return (opts & FOS_PICKFOLDERS) != 0;
+      if ((opts & FOS_PICKFOLDERS) == 0) return false;
+
+      dlg = Create(null, "selftest", "Test|*.a;*.b");
+      dlg.GetOptions(out opts);
+      AddSelectFolder(dlg, out cookie);
+      ((IFileDialogCustomize)dlg).GetControlState(SelectFolderButton.Id, out state);
+      dlg.Unadvise(cookie);
+      return (opts & FOS_PICKFOLDERS) == 0 && state == 3 &&   // enabled | visible
+             dlg is IComServiceProvider;
     }
 
-    // What stands in the file-name box of the file-and-folder dialog below.
-    // The common item dialog has no "files or folders" mode: either it picks
-    // folders and shows no files at all, or it picks files. So the file dialog
-    // is opened with a name that cannot exist, and accepting it in a folder
-    // means "this folder" - the name is stripped back to its directory in
-    // ShowFilesAndFolders(). Nothing is ever created.
-    const string FolderSentinel = "Select this folder";
-
-    // Files matching `filter` plus folders, for picking a single sample.
-    // Returns an existing file, the folder the user accepted, or null.
-    public static string ShowFilesAndFolders(
-        string initialDir, string title, string filter, IWin32Window owner) {
-      using (var ofd = new OpenFileDialog()) {
-        ofd.Title = title;
-        ofd.Filter = filter;
-        ofd.Multiselect = false;
-        // The sentinel is not a file, so neither check may run; the directory
-        // it sits in is still required to exist.
-        ofd.CheckFileExists = false;
-        ofd.ValidateNames = false;
-        ofd.CheckPathExists = true;
-        ofd.FileName = FolderSentinel;
-        ofd.RestoreDirectory = true;
-        if (!String.IsNullOrEmpty(initialDir)) {
-          try {
-            if (Directory.Exists(initialDir)) ofd.InitialDirectory = initialDir;
-          } catch { }
-        }
-
-        if (ofd.ShowDialog(owner) != DialogResult.OK) return null;
-
-        string picked = ofd.FileName;
-        if (String.IsNullOrEmpty(picked)) return null;
-        if (File.Exists(picked)) return picked;
-        // A folder named outright - typed, or left in the box by the shell.
-        if (Directory.Exists(picked)) return picked;
-
-        // Only the placeholder means "this folder". Anything else that does
-        // not exist is a typo or a file that moved; falling back to its
-        // directory would silently queue every sample in that directory
-        // instead of the one asked for, so cancel and let the user retry.
-        string dir;
-        try {
-          if (!String.Equals(Path.GetFileName(picked), FolderSentinel,
-                             StringComparison.OrdinalIgnoreCase)) return null;
-          dir = Path.GetDirectoryName(picked);
-        } catch { return null; }
-        return (!String.IsNullOrEmpty(dir) && Directory.Exists(dir)) ? dir : null;
-      }
-    }
-
-    // The chosen folder, or null when cancelled.
-    public static string Show(string initialDir, string title, IntPtr owner) {
-      var dlg = Create(initialDir, title);
+    // The chosen folder - or file, when there is a filter - or null when
+    // cancelled. `filesOnly` leaves the Select Folder button out.
+    public static string Show(string initialDir, string title, string filter,
+                              bool filesOnly, IntPtr owner) {
+      var dlg = Create(initialDir, title, filter);
+      SelectFolderButton button = null;
+      uint cookie = 0;
       try {
+        if (!String.IsNullOrEmpty(filter) && !filesOnly) button = AddSelectFolder(dlg, out cookie);
         int hr = dlg.Show(owner);
+        if (button != null && button.Folder != null) return button.Folder;
         if (hr == ERROR_CANCELLED) return null;
         if (hr != 0) throw Marshal.GetExceptionForHR(hr);
 
         IShellItem res;
         dlg.GetResult(out res);
-        IntPtr pszPath;
-        res.GetDisplayName(SIGDN_FILESYSPATH, out pszPath);
-        try {
-          return Marshal.PtrToStringUni(pszPath);
-        } finally {
-          Marshal.FreeCoTaskMem(pszPath);
-          Marshal.ReleaseComObject(res);
-        }
+        return PathOf(res);
       } finally {
+        if (button != null) dlg.Unadvise(cookie);
         Marshal.ReleaseComObject(dlg);
       }
     }
@@ -233,10 +340,11 @@ namespace KiwiMS {
     static int Main(string[] args) {
       string outFile = null, initialDir = null, title = "Select folder";
       string filter = null;
-      bool selfTest = false;
+      bool selfTest = false, filesOnly = false;
       for (int i = 0; i < args.Length; i++) {
         string a = args[i];
         if (a == "--selftest") { selfTest = true; }
+        else if (a == "--files-only") { filesOnly = true; }
         else if (i + 1 < args.Length && a == "--out") { outFile = args[++i]; }
         else if (i + 1 < args.Length && a == "--initial") { initialDir = args[++i]; }
         else if (i + 1 < args.Length && a == "--title") { title = args[++i]; }
@@ -252,7 +360,7 @@ namespace KiwiMS {
 
       string result = null;
       try {
-        result = Pick(initialDir, title, filter);
+        result = Pick(initialDir, title, filter, filesOnly);
       } catch {
         result = null;
       }
@@ -272,7 +380,7 @@ namespace KiwiMS {
     // dialog needs an owner that is itself topmost, or it opens behind the
     // browser. The owner is invisible through Opacity, centred, never parked
     // off-screen or hidden: the dialog may position itself relative to it.
-    static string Pick(string initialDir, string title, string filter) {
+    static string Pick(string initialDir, string title, string filter, bool filesOnly) {
       Application.EnableVisualStyles();
       using (var anchor = new Form()) {
         anchor.TopMost = true;
@@ -298,14 +406,8 @@ namespace KiwiMS {
           anchor.Show();
           anchor.Activate();
           timer.Start();
-          // With a filter the caller wants a single file to be selectable as
-          // well as a folder (see --filter): that is the file dialog, which
-          // lists folders too, not the folder-only common item dialog.
-          if (!String.IsNullOrEmpty(filter)) {
-            return FolderDialog.ShowFilesAndFolders(initialDir, title, filter, anchor);
-          }
           try {
-            return FolderDialog.Show(initialDir, title, anchor.Handle);
+            return FolderDialog.Show(initialDir, title, filter, filesOnly, anchor.Handle);
           } catch (COMException) {
             // The common item dialog is unavailable: the older tree picker,
             // still the shell's own and lazy per node.

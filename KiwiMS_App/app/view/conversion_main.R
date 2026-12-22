@@ -1008,6 +1008,7 @@ server <- function(
       "samples_fileinput",
       title = "Select a deconvolution result file",
       filter = "Deconvolution results|*.db;*.sqlite;*.sqlite3",
+      files_only = TRUE,
       initial_dir = function() {
         # Deliberately not checked with dir.exists(): that is a stat, and a
         # stat on a disconnected share is the multi-second block
