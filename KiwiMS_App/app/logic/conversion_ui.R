@@ -1332,7 +1332,7 @@ summary_results_ui <- function(ns, batch_control) {
             bslib::card(
               bslib::card_header(
                 class = "bg-dark help-header d-flex justify-content-between",
-                "Max. Stoichiometry",
+                "Max. Stoichiometry Observed",
                 shiny::div(
                   class = "box-header-settings-help",
                   bslib::tooltip(

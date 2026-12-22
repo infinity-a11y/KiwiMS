@@ -670,7 +670,7 @@ max_stoichiometry_page <- function() {
       "range of the deconvolution reaches the heaviest complex."
     ),
     shiny::p(
-      "The card of the same name in the Summary shows the highest ",
+      "The Max. Stoichiometry Observed card in the Summary shows the highest ",
       "stoichiometry the run actually assigned, over the preferred readings ",
       "of all samples, against the setting it was searched with. An observed ",
       "value well below the setting means the cap was never approached."

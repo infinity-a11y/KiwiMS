@@ -112,6 +112,7 @@ box::use(
       convert_result_list_units,
       has_proteoforms,
       is_complex_row,
+      max_observed_stoichiometry,
       proteoform_binding,
       proteoform_limit_note,
       proteoform_kinetics,
@@ -6486,26 +6487,22 @@ server <- function(
             })
 
             output$pstat_max_stoich <- shiny::renderUI({
-              val <- conversion_sidebar_vars$max_multiples()
-              cap <- if (is.null(val)) 5 else val
-              # Highest stoichiometry actually assigned, over the preferred
-              # readings only: a reading that is not preferred is a rival
-              # interpretation of a peak another reading already names
-              observed <- suppressWarnings(max(
-                as.numeric(hits_summary$`Bind. Stoich.`[
-                  is_complex_row(hits_summary) &
-                    hits_summary$Preferred %in% "TRUE"
-                ]),
-                na.rm = TRUE
-              ))
+              # The cap the displayed run was executed with, not the current
+              # sidebar value (which may have been changed since the run)
+              cap <- result_list$max_multiples
+              observed <- max_observed_stoichiometry(hits_summary)
               shiny::div(
                 shiny::div(
                   class = "protocol-stat-value",
-                  if (is.finite(observed)) observed else "N/A"
+                  if (is.na(observed)) "N/A" else observed
                 ),
                 shiny::div(
                   class = "protocol-stat-sub",
-                  sprintf("observed, of %s searched for", cap)
+                  if (is.null(cap)) {
+                    "highest stoichiometry assigned in the run"
+                  } else {
+                    sprintf("of %s searched for", cap)
+                  }
                 )
               )
             })
