@@ -129,10 +129,16 @@ namespace KiwiMS
                 }
                 catch (Exception ex)
                 {
-                    // The mutex exists but cannot be opened: the instance
-                    // holding it runs at a different privilege level (an
-                    // elevated start keeps a standard user out of its objects).
-                    // Still a second launch, so say so instead of throwing.
+                    // Only the two ways an *existing* lock keeps us out: a
+                    // holder at a different privilege level (an elevated start
+                    // keeps a standard user out of its objects), or a kernel
+                    // object of that name that is not a mutex. Both mean a
+                    // second launch, so say so instead of throwing. Anything
+                    // else is a real fault and must stay visible - swallowing
+                    // it would tell the user to close a window that is not
+                    // there, with no way to ever start.
+                    if (!(ex is UnauthorizedAccessException ||
+                          ex is WaitHandleCannotBeOpenedException)) throw;
                     LaunchLog("INFO: Instance lock not accessible (" + ex.Message + ").");
                     Host("");
                     Host("KiwiMS is already running in another window.", ConsoleColor.Yellow);
