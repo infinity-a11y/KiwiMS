@@ -96,13 +96,13 @@ Type: files;          Name: "{localappdata}\KiwiMS\active_sessions.txt"
 Type: files;          Name: "{localappdata}\KiwiMS\last_cluster_log.txt"
 ; Written by launchers up to 1.x for the shinyFiles picker roots; nothing reads
 ; it since the picker became the native shell dialog. Listed so an upgrade from
-; such a version does not leave a stray file that blocks the dirifempty below.
+; such a version does not leave a stray file that blocks the directory removal.
 Type: files;          Name: "{localappdata}\KiwiMS\volumes.txt"
-Type: dirifempty;     Name: "{localappdata}\KiwiMS"
-Type: dirifempty;     Name: "{userdocs}\KiwiMS\report"
-Type: dirifempty;     Name: "{userdocs}\KiwiMS"
-Type: dirifempty;     Name: "{commondocs}\KiwiMS\report"
-Type: dirifempty;     Name: "{commondocs}\KiwiMS"
+; No dirifempty entries here: the whole [UninstallDelete] section is processed
+; before the uninstaller deletes the files it installed (and in reverse script
+; order among itself), so a dirifempty on any of these folders would always run
+; while they still hold files - including the report templates installed into
+; Documents. The now-empty folders are removed in CurUninstallStepChanged.
 
 [CustomMessages]
 Description_Launch=Launch KiwiMS
@@ -518,6 +518,12 @@ var
 begin
   if CurUninstallStep <> usPostUninstall then Exit;
 
+  // Known limit: an all-users uninstall runs elevated, so {localappdata} here
+  // (and in [UninstallDelete]) is the elevating account's profile. If that is
+  // not the person who ran KiwiMS, their own profile keeps its logs and the
+  // prompt below never appears. The uninstaller has no ExecAsOriginalUser
+  // counterpart to fix this with; it is left as it always was.
+
   // Log directory used by releases before logs moved under {localappdata}.
   // Program state like the rest of the logs, so it goes without asking.
   DelTree(ExpandConstant('{userdocs}\KiwiMS\logs'), True, True, True);
@@ -530,16 +536,24 @@ begin
   // removed only when asked for: keeping them is what lets a reinstall come
   // back with the user's configuration. Reports and result files under
   // Documents are never touched.
+  // Answering Yes clears the whole profile folder, as it always did: besides
+  // the settings it also takes anything an older layout left at the top level
+  // (a pre-2.x install lived here, and PrepareToInstall only clears its
+  // subfolders), which would otherwise keep the folder alive for good.
   if DirExists(SettingsDir) then
   begin
     if SuppressibleMsgBox(CustomMessage('RemoveUserData'), mbConfirmation,
                           MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
-      DelTree(SettingsDir, True, True, True);
+      DelTree(UserDataDir, True, True, True);
   end;
 
-  // The dirifempty entries were processed before this step, so the folders
-  // that only just became empty are removed here. With both delete flags
-  // False, DelTree removes a directory only if it is empty.
+  // [UninstallDelete] runs before the installed files are deleted, so the
+  // folders that only just became empty are removed here instead. With both
+  // delete flags False, DelTree removes a directory only if it is empty, so
+  // anything the user put there keeps its folder. Children before parents.
   DelTree(UserDataDir, True, False, False);
+  DelTree(ExpandConstant('{userdocs}\KiwiMS\report'), True, False, False);
   DelTree(ExpandConstant('{userdocs}\KiwiMS'), True, False, False);
+  DelTree(ExpandConstant('{commondocs}\KiwiMS\report'), True, False, False);
+  DelTree(ExpandConstant('{commondocs}\KiwiMS'), True, False, False);
 end;
