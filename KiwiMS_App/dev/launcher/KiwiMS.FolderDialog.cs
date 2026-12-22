@@ -14,12 +14,8 @@
 // before a build).
 //
 // Usage:  KiwiMS.FolderDialog.exe --out <file> [--initial <dir>] [--title <text>]
-//                                 [--filter "Label (*.db)|*.db"]
+//                                 [--filter <WinForms filter>]
 //         KiwiMS.FolderDialog.exe --selftest
-//
-// With --filter it picks a single existing file instead of a folder, so an
-// input that has to open in a configured folder can use this dialog too
-// (shiny::fileInput() cannot be told where to open).
 //
 // Protocol (unchanged from the script): writes two lines to <file> - "OK" plus
 // the path, or "CANCEL" on its own - UTF-8 without BOM, to a sibling .part
@@ -156,6 +152,57 @@ namespace KiwiMS {
       return (opts & FOS_PICKFOLDERS) != 0;
     }
 
+    // What stands in the file-name box of the file-and-folder dialog below.
+    // The common item dialog has no "files or folders" mode: either it picks
+    // folders and shows no files at all, or it picks files. So the file dialog
+    // is opened with a name that cannot exist, and accepting it in a folder
+    // means "this folder" - the name is stripped back to its directory in
+    // ShowFilesAndFolders(). Nothing is ever created.
+    const string FolderSentinel = "Select this folder";
+
+    // Files matching `filter` plus folders, for picking a single sample.
+    // Returns an existing file, the folder the user accepted, or null.
+    public static string ShowFilesAndFolders(
+        string initialDir, string title, string filter, IWin32Window owner) {
+      using (var ofd = new OpenFileDialog()) {
+        ofd.Title = title;
+        ofd.Filter = filter;
+        ofd.Multiselect = false;
+        // The sentinel is not a file, so neither check may run; the directory
+        // it sits in is still required to exist.
+        ofd.CheckFileExists = false;
+        ofd.ValidateNames = false;
+        ofd.CheckPathExists = true;
+        ofd.FileName = FolderSentinel;
+        ofd.RestoreDirectory = true;
+        if (!String.IsNullOrEmpty(initialDir)) {
+          try {
+            if (Directory.Exists(initialDir)) ofd.InitialDirectory = initialDir;
+          } catch { }
+        }
+
+        if (ofd.ShowDialog(owner) != DialogResult.OK) return null;
+
+        string picked = ofd.FileName;
+        if (String.IsNullOrEmpty(picked)) return null;
+        if (File.Exists(picked)) return picked;
+        // A folder named outright - typed, or left in the box by the shell.
+        if (Directory.Exists(picked)) return picked;
+
+        // Only the placeholder means "this folder". Anything else that does
+        // not exist is a typo or a file that moved; falling back to its
+        // directory would silently queue every sample in that directory
+        // instead of the one asked for, so cancel and let the user retry.
+        string dir;
+        try {
+          if (!String.Equals(Path.GetFileName(picked), FolderSentinel,
+                             StringComparison.OrdinalIgnoreCase)) return null;
+          dir = Path.GetDirectoryName(picked);
+        } catch { return null; }
+        return (!String.IsNullOrEmpty(dir) && Directory.Exists(dir)) ? dir : null;
+      }
+    }
+
     // The chosen folder, or null when cancelled.
     public static string Show(string initialDir, string title, IntPtr owner) {
       var dlg = Create(initialDir, title);
@@ -185,7 +232,7 @@ namespace KiwiMS {
     [STAThread]
     static int Main(string[] args) {
       string outFile = null, initialDir = null, title = "Select folder";
-      string fileFilter = null;
+      string filter = null;
       bool selfTest = false;
       for (int i = 0; i < args.Length; i++) {
         string a = args[i];
@@ -193,7 +240,7 @@ namespace KiwiMS {
         else if (i + 1 < args.Length && a == "--out") { outFile = args[++i]; }
         else if (i + 1 < args.Length && a == "--initial") { initialDir = args[++i]; }
         else if (i + 1 < args.Length && a == "--title") { title = args[++i]; }
-        else if (i + 1 < args.Length && a == "--filter") { fileFilter = args[++i]; }
+        else if (i + 1 < args.Length && a == "--filter") { filter = args[++i]; }
       }
 
       if (selfTest) {
@@ -205,7 +252,7 @@ namespace KiwiMS {
 
       string result = null;
       try {
-        result = Pick(initialDir, title, fileFilter);
+        result = Pick(initialDir, title, filter);
       } catch {
         result = null;
       }
@@ -225,7 +272,7 @@ namespace KiwiMS {
     // dialog needs an owner that is itself topmost, or it opens behind the
     // browser. The owner is invisible through Opacity, centred, never parked
     // off-screen or hidden: the dialog may position itself relative to it.
-    static string Pick(string initialDir, string title, string fileFilter) {
+    static string Pick(string initialDir, string title, string filter) {
       Application.EnableVisualStyles();
       using (var anchor = new Form()) {
         anchor.TopMost = true;
@@ -251,26 +298,12 @@ namespace KiwiMS {
           anchor.Show();
           anchor.Activate();
           timer.Start();
-
-          // File mode. OpenFileDialog is the same Vista common item dialog
-          // (AutoUpgradeEnabled by default) and lives in the framework, so it
-          // needs none of the interop above.
-          if (!String.IsNullOrEmpty(fileFilter)) {
-            using (var ofd = new OpenFileDialog()) {
-              ofd.Title = title;
-              ofd.Filter = fileFilter;
-              ofd.CheckFileExists = true;
-              ofd.Multiselect = false;
-              // Advisory, like the folder mode's: the saved path may sit on a
-              // share that has gone away since, and then the dialog just opens
-              // wherever it last did.
-              if (!String.IsNullOrEmpty(initialDir)) {
-                try { if (Directory.Exists(initialDir)) ofd.InitialDirectory = initialDir; } catch { }
-              }
-              return ofd.ShowDialog(anchor) == DialogResult.OK ? ofd.FileName : null;
-            }
+          // With a filter the caller wants a single file to be selectable as
+          // well as a folder (see --filter): that is the file dialog, which
+          // lists folders too, not the folder-only common item dialog.
+          if (!String.IsNullOrEmpty(filter)) {
+            return FolderDialog.ShowFilesAndFolders(initialDir, title, filter, anchor);
           }
-
           try {
             return FolderDialog.Show(initialDir, title, anchor.Handle);
           } catch (COMException) {

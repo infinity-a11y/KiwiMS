@@ -1,6 +1,8 @@
 # app/logic/select_folder.ps1
 #
 # Shows the native Windows folder picker and writes the chosen path to -OutFile.
+# With -Filter it shows a file picker instead, which lists matching files as
+# well as folders, so a single sample file can be chosen.
 #
 # This exists because shinyFiles walks the directory tree in the R process:
 # traverseDirs() calls dir_ls() plus a dir.exists() stat on every entry, for
@@ -21,10 +23,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutFile,
     [string]$InitialDir = '',
     [string]$Title = 'Select folder',
-    # When given ("Label (*.db)|*.db"), picks a single existing file instead of
-    # a folder. shiny::fileInput() cannot be told where to open, so a file
-    # input that has to start in a configured folder comes through here too.
-    [string]$FileFilter = '',
+    [string]$Filter = '',
     [switch]$SelfTest
 )
 
@@ -261,21 +260,41 @@ try {
     # Covers both branches: either dialog is an owned popup of the anchor.
     $timer.Start()
 
-    if ($FileFilter) {
-        # The same Vista common item dialog (AutoUpgradeEnabled by default),
-        # from a precompiled framework assembly - so file mode needs none of
-        # the interop above and works even where Add-Type is refused.
+    if ($Filter) {
+        # A filter means the caller wants a single file to be selectable as
+        # well as a folder, and the common item dialog has no mode that shows
+        # both: in folder mode it lists no files at all, which is why an mzML
+        # or Thermo .raw sample used to be invisible here. The file dialog
+        # lists folders anyway; a folder is chosen by opening it and accepting
+        # the placeholder name, which is stripped back to its directory below.
         $ofd = New-Object System.Windows.Forms.OpenFileDialog
         try {
             $ofd.Title = $Title
-            $ofd.Filter = $FileFilter
-            $ofd.CheckFileExists = $true
+            $ofd.Filter = $Filter
             $ofd.Multiselect = $false
-            if ($InitialDir -and (Test-Path -LiteralPath $InitialDir)) {
+            $ofd.CheckFileExists = $false
+            $ofd.ValidateNames = $false
+            $ofd.CheckPathExists = $true
+            $ofd.FileName = 'Select this folder'
+            $ofd.RestoreDirectory = $true
+            if ($InitialDir -and (Test-Path -LiteralPath $InitialDir -PathType Container)) {
                 $ofd.InitialDirectory = $InitialDir
             }
             if ($ofd.ShowDialog($anchor) -eq [System.Windows.Forms.DialogResult]::OK) {
-                $result = $ofd.FileName
+                $picked = $ofd.FileName
+                if ($picked -and (Test-Path -LiteralPath $picked)) {
+                    # An existing file, or a folder named outright.
+                    $result = $picked
+                }
+                elseif ($picked -and (Split-Path -Leaf $picked) -eq 'Select this folder') {
+                    # Only the placeholder means "this folder"; any other name
+                    # that does not exist is a typo, and answering with its
+                    # directory would quietly queue every sample in it.
+                    $dir = Split-Path -LiteralPath $picked -Parent
+                    if ($dir -and (Test-Path -LiteralPath $dir -PathType Container)) {
+                        $result = $dir
+                    }
+                }
             }
         }
         finally { $ofd.Dispose() }
