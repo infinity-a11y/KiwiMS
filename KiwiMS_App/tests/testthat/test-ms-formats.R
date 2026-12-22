@@ -10,6 +10,7 @@ box::use(
     list_ms_inputs,
     ms_duplicate_samples,
     ms_extensions,
+    ms_file_filter,
     ms_format_label,
     ms_result_dirname,
     ms_sample_base,
@@ -76,6 +77,16 @@ test_that("has_ms_extension accepts the registry and nothing else", {
   expect_false(has_ms_extension("s.txt"))
   expect_false(has_ms_extension("s.raw.bak"))
   expect_equal(has_ms_extension(character(0)), logical(0))
+})
+
+test_that("ms_file_filter offers every supported extension", {
+  # The dialog filter is what decides whether a sample is even visible in the
+  # picker, so it has to follow the registry rather than a second list.
+  spec <- strsplit(ms_file_filter(), "|", fixed = TRUE)[[1]]
+  patterns <- strsplit(spec[2], ";", fixed = TRUE)[[1]]
+  expect_setequal(patterns, paste0("*", ms_extensions()))
+  # An escape hatch for anything the registry grows before the dialog does.
+  expect_equal(spec[4], "*.*")
 })
 
 test_that("is_ms_input separates Thermo files from Waters directories", {

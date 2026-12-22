@@ -1,6 +1,8 @@
 # app/logic/select_folder.ps1
 #
 # Shows the native Windows folder picker and writes the chosen path to -OutFile.
+# With -Filter it shows a file picker instead, which lists matching files as
+# well as folders, so a single sample file can be chosen.
 #
 # This exists because shinyFiles walks the directory tree in the R process:
 # traverseDirs() calls dir_ls() plus a dir.exists() stat on every entry, for
@@ -21,6 +23,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutFile,
     [string]$InitialDir = '',
     [string]$Title = 'Select folder',
+    [string]$Filter = '',
     [switch]$SelfTest
 )
 
@@ -257,7 +260,42 @@ try {
     # Covers both branches: either dialog is an owned popup of the anchor.
     $timer.Start()
 
-    if ($HaveModern) {
+    if ($Filter) {
+        # A filter means the caller wants a single file to be selectable as
+        # well as a folder, and the common item dialog has no mode that shows
+        # both: in folder mode it lists no files at all, which is why an mzML
+        # or Thermo .raw sample used to be invisible here. The file dialog
+        # lists folders anyway; a folder is chosen by opening it and accepting
+        # the placeholder name, which is stripped back to its directory below.
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        try {
+            $ofd.Title = $Title
+            $ofd.Filter = $Filter
+            $ofd.Multiselect = $false
+            $ofd.CheckFileExists = $false
+            $ofd.ValidateNames = $false
+            $ofd.CheckPathExists = $true
+            $ofd.FileName = 'Select this folder'
+            $ofd.RestoreDirectory = $true
+            if ($InitialDir -and (Test-Path -LiteralPath $InitialDir -PathType Container)) {
+                $ofd.InitialDirectory = $InitialDir
+            }
+            if ($ofd.ShowDialog($anchor) -eq [System.Windows.Forms.DialogResult]::OK) {
+                $picked = $ofd.FileName
+                if ($picked -and (Test-Path -LiteralPath $picked -PathType Leaf)) {
+                    $result = $picked
+                }
+                elseif ($picked) {
+                    $dir = Split-Path -LiteralPath $picked -Parent
+                    if ($dir -and (Test-Path -LiteralPath $dir -PathType Container)) {
+                        $result = $dir
+                    }
+                }
+            }
+        }
+        finally { $ofd.Dispose() }
+    }
+    elseif ($HaveModern) {
         $result = [KiwiMS.FolderDialog]::Show($InitialDir, $Title, $anchor.Handle)
     }
     else {

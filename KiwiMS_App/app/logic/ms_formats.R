@@ -187,3 +187,20 @@ describe_ms_inputs <- function(paths) {
 ms_formats_phrase <- function() {
   "Thermo .raw files, Waters .raw folders, mzML or mzXML"
 }
+
+# ms_file_filter(): the Windows dialog filter for the input picker ----
+# The shell dialog shows folders only unless it is given a file filter, so
+# without this an operator with mzML/mzXML (or Thermo .raw) files saw an empty
+# listing and concluded only Waters folders were supported. Built from
+# `extensions` so the dialog shows exactly what is_ms_input() accepts, instead
+# of a second list that can drift. Format is the WinForms one:
+# "<label>|<patterns>|<label>|<patterns>".
+#' @export
+ms_file_filter <- function() {
+  patterns <- paste0("*", extensions)
+  paste0(
+    "Mass spectrometry data (", paste(patterns, collapse = "; "), ")|",
+    paste(patterns, collapse = ";"),
+    "|All files (*.*)|*.*"
+  )
+}
