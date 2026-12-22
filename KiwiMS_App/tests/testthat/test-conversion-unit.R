@@ -2240,6 +2240,39 @@ test_that("the statistics plots leave out a sample without a value, without a wa
   }
 })
 
+test_that("the hit rate distribution draws boxes, and points where a box would lie", {
+  # P spreads and one of its samples runs past 100 %, Q holds two samples
+  # (no quartiles to interpolate between), R three identical ones - a violin
+  # smoothed all of those into a range the data has not got
+  hs <- data.frame(
+    Sample = paste0("S", 1:9),
+    Protein = c("P", "P", "P", "P", "P", "Q", "Q", "R", "R"),
+    `% Correct` = c(90, 88, 86, 84, 112, 55, 70, 40, 40),
+    `% Unmatched` = c(10, 12, 14, 16, 0, 45, 30, 60, 60),
+    check.names = FALSE
+  )
+  for (inner in c("Box", "Points")) {
+    built <- plotly::plotly_build(stats_violin(hs, inner = inner))$x$data
+    types <- vapply(built, function(t) t$type, "")
+    expect_false("violin" %in% types)
+    of <- function(nm) Filter(function(t) identical(t$name, nm), built)
+    # A box only where there are quartiles to show, with its mean on it
+    expect_equal(of("P")[[1]]$type, "box")
+    expect_equal(isTRUE(of("P")[[1]]$boxmean), inner != "Points")
+    expect_false(isTRUE(of("P")[[1]]$boxpoints))
+    expect_equal(of("Q")[[1]]$type, "scatter")
+    expect_equal(of("R")[[1]]$type, "scatter")
+    # The far-off value is drawn by a trace that hovers and clicks through
+    far <- Filter(
+      function(t) identical(t$type, "scatter") && 112 %in% unlist(t$y),
+      built
+    )
+    expect_length(far, 1)
+    expect_true("S5" %in% unlist(far[[1]]$customdata))
+    expect_equal(max(unlist(lapply(built, `[[`, "y"))), 112)
+  }
+})
+
 test_that("the hit rate scatter draws a sample without a protein peak at 0 %, open", {
   # S3 has no protein or complex peak: no binding, but all of its spectrum
   # unmatched - an unexpected mass shift
