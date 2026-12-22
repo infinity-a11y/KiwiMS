@@ -812,7 +812,10 @@ write_example_config_xlsx <- function(file) {
     names(df) %in% c("Compound_Concentration", "Incubation_Time")
   )
   text_cols <- setdiff(seq_along(df), numeric_cols)
-  rows <- seq_len(nrow(df)) + 1 # +1: the header occupies row 1
+  # Cover every row a config may hold, not just the example rows: cells the
+  # user fills in later must be text too, or Excel turns "12-3" into a date
+  # and drops the leading zero from "001". +1: the header occupies row 1.
+  rows <- seq_len(run_limits$max_samples) + 1
 
   wb <- createWorkbook()
   addWorksheet(wb, "Config")
