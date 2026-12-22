@@ -615,6 +615,18 @@ test_that("decon_param_rows labels the run's settings like the start form", {
     "Whole run"
   )
   expect_equal(nrow(decon_param_rows(NULL)), 0L)
+
+  # A run that imported a base configuration names its file; one without it
+  # (and a run from before the setting existed) keeps the eight rows above.
+  params$conf_file <- ""
+  expect_equal(nrow(decon_param_rows(params)), 8L)
+  params$conf_file <- "C:/Users/x/KiwiMS/settings/unidec_conf/native_conf.dat"
+  named <- decon_param_rows(params)
+  expect_equal(nrow(named), 9L)
+  expect_equal(
+    named$Value[named$Parameter == "Base Configuration"],
+    "native_conf.dat"
+  )
 })
 
 test_that("spectrum_plot draws at display resolution: 1 Da, or 0.1 m/z raw", {

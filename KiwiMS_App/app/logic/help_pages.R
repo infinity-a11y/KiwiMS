@@ -478,7 +478,9 @@ decon_spectrum_page <- function() {
       help_def(
         "Show Parameters",
         "Lists the deconvolution settings the run was started with, below ",
-        "the metrics. They are the same for every sample of the run."
+        "the metrics. They are the same for every sample of the run. Base ",
+        "Configuration names the UniDec configuration file the run imported, ",
+        "if one was set (see below)."
       )
     ),
     shiny::p(
@@ -544,6 +546,34 @@ decon_spectrum_page <- function() {
     help_note(
       "The last four are deconvolution settings, not results. They are ",
       "listed so the run can be reproduced."
+    ),
+    help_section(
+      "Base Configuration",
+      shiny::p(
+        "The deconvolution form and the Settings cover the UniDec parameters ",
+        "a binding analysis usually needs. Every other one — the last four ",
+        "metrics above among them — keeps its UniDec default unless a base ",
+        "configuration is set under Settings → Deconvolution Input Values → ",
+        "Base configuration."
+      ),
+      shiny::p(
+        "It takes a UniDec _conf.dat, the file UniDec writes beside its ",
+        "results, and imports it as the starting configuration of every ",
+        "sample of a run. The parameters the app shows are then set on top of ",
+        "it, so they win wherever both name the same parameter; a field left ",
+        "blank keeps the imported value. Only one file is kept, it applies as ",
+        "soon as it is uploaded, and Clear returns every run to the UniDec ",
+        "defaults."
+      ),
+      shiny::p(
+        "Lines whose parameter UniDec does not know, and lines naming a file ",
+        "rather than a value, are dropped when the file is stored; a file ",
+        "with no usable line is refused."
+      ),
+      help_link(
+        paste0(unidec_wiki, "Deconvolution-Parameters"),
+        "UniDec Wiki – Deconvolution Parameters"
+      )
     )
   )
 }

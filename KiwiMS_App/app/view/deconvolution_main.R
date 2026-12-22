@@ -58,7 +58,13 @@ box::use(
   app /
     logic /
     logging[write_log, get_log, get_session_dir, get_session_prefix, log_tail],
-  app / logic / user_settings[update_user_setting, read_user_settings],
+  app /
+    logic /
+    user_settings[
+      update_user_setting,
+      read_user_settings,
+      unidec_conf_file
+    ],
   app / logic / conversion_functions[read_decon_metadata, multiple_spectra],
   app / logic / palette[sample_colors],
   app /
@@ -2663,7 +2669,10 @@ server <- function(
           peaknorm = input$peaknorm,
           # Blank bounds stay NA (open window); NULL would break data.frame().
           time_start = input$time_start %||% NA_real_,
-          time_end = input$time_end %||% NA_real_
+          time_end = input$time_end %||% NA_real_,
+          # Base UniDec configuration this run imports, "" when none is set
+          # (Settings > Deconvolution Input Values)
+          conf_file = unidec_conf_file()
         ),
         dirs = raw_dirs,
         selected = run_selected

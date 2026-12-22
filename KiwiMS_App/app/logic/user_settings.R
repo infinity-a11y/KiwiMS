@@ -144,3 +144,99 @@ clear_user_setting <- function(key) {
   s[[key]] <- get_default_user_settings()[[key]]
   save_user_settings(s)
 }
+
+# UniDec base configuration ----
+# The settings above cover the dozen UniDec parameters the app's forms expose;
+# UniDec itself is driven by a <name>_conf.dat holding its full parameter set.
+# An operator who needs one of the remaining parameters supplies such a file,
+# which is imported as the base configuration of every sample of a run before
+# the app's own parameters are set on top of it (deconvolution_functions.R).
+#
+# It lives in its own folder rather than in the settings list because it is a
+# file, and only one is ever kept: a new upload replaces it. Sanitised on the
+# way in, so the file the worker imports is never the uploaded bytes.
+unidec_conf_dir <- file.path(dirname(settings_path), "unidec_conf")
+
+# The keys UniDecConfig.config_import() reads (unidec/modules/unidecstructure.py
+# of the shipped environment). Lines with any other key are dropped on upload:
+# a conf.dat is untrusted input and UniDec would ignore them anyway.
+# Deliberately left out of the list are the keys that name files -- "input",
+# "output", "mfile", "manualfile", "kernel" -- since the app's own run layout
+# provides those paths.
+unidec_conf_keys <- c(
+  "CDScanCompress", "CDScanEnd", "CDScanStart", "CDprethresh", "CDres",
+  "CDslope", "CDzbins", "FTapodize", "FTend", "FTflatten", "FTsmooth",
+  "FTstart", "HTanalysistime", "HTcycleindex", "HTcylctime", "HTksmooth",
+  "HTmaskn", "HTmaxscans", "HToutlb", "HToutub", "HTtimepad", "HTtimeshift",
+  "HTwin", "HTxaxis", "accvol", "adductmass", "aggressive", "baselineflag",
+  "beta", "ccsbins", "ccslb", "ccsub", "cmap", "csig", "datanorm",
+  "demultiplexmode", "discreteplot", "doubledec", "dtsig", "endz",
+  "filterwidth", "htbit", "integratelb", "integrateub", "intthresh",
+  "isotopemode", "linflag", "massbins", "masslb", "massub", "maxdt", "maxmz",
+  "mindt", "minmz", "molig", "msig", "mtabsig", "mzbins", "mzsig",
+  "nativezlb", "nativezub", "noiseflag", "normthresh", "numit", "numz",
+  "orbimode", "peakcmap", "peaknorm", "peakplotthresh", "peakshapeinflate",
+  "peakthresh", "peakwindow", "plotsep", "poolflag", "psfun", "psig",
+  "publicationmode", "rawflag", "reductionpercent", "smashflag", "smooth",
+  "smoothdt", "spectracmap", "startz", "subbufdt", "subbuff", "subtype",
+  "temp", "version", "zerolog", "zpsfn", "zzsig"
+)
+
+# sanitize_unidec_conf(): Keep only the lines UniDec can act on ----
+# UniDec writes one "key value" pair per line and reads the value with
+# string_to_value()/string_to_int() or as a bare word, so a genuine value is a
+# single plain token. Everything else -- unknown keys, paths, quoted strings,
+# anything with whitespace in it -- is dropped rather than passed on.
+#' @export
+sanitize_unidec_conf <- function(lines) {
+  parts <- strsplit(trimws(lines), "[ \t]+")
+  keep <- vapply(
+    parts,
+    function(p) {
+      length(p) == 2L &&
+        p[1] %in% unidec_conf_keys &&
+        grepl("^[-+.0-9A-Za-z_]+$", p[2])
+    },
+    logical(1L)
+  )
+  vapply(parts[keep], paste, character(1L), collapse = " ")
+}
+
+# unidec_conf_file(): Path of the active base configuration, "" if none ----
+#' @export
+unidec_conf_file <- function() {
+  f <- list.files(unidec_conf_dir, full.names = TRUE)
+  if (length(f)) f[1] else ""
+}
+
+# save_unidec_conf(): Store an uploaded conf.dat as the base configuration ----
+# Returns the stored path, or "" when the file holds nothing usable (not a
+# conf.dat, or unreadable) so the caller can report it.
+#' @export
+save_unidec_conf <- function(src, name = basename(src)) {
+  # A conf.dat is a few kB of text; anything far larger is not one, and is
+  # refused before it is read into memory.
+  if (!file.exists(src) || file.size(src) > 1e6) {
+    return("")
+  }
+  kept <- tryCatch(
+    sanitize_unidec_conf(readLines(src, warn = FALSE)),
+    error = function(e) character(0)
+  )
+  if (!length(kept)) {
+    return("")
+  }
+  unlink(unidec_conf_dir, recursive = TRUE)
+  dir.create(unidec_conf_dir, recursive = TRUE, showWarnings = FALSE)
+  dest <- file.path(
+    unidec_conf_dir,
+    gsub("[^A-Za-z0-9._-]", "_", basename(name))
+  )
+  writeLines(kept, dest)
+  dest
+}
+
+#' @export
+clear_unidec_conf <- function() {
+  unlink(unidec_conf_dir, recursive = TRUE)
+}

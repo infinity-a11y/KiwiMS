@@ -243,7 +243,13 @@ tryCatch(
       peakwindow = conf$params$peakwindow,
       peaknorm = conf$params$peaknorm,
       time_start = conf$params$time_start,
-      time_end = conf$params$time_end
+      time_end = conf$params$time_end,
+      # Absent in a config.rds written before the base configuration existed
+      conf_file = if (is.null(conf$params$conf_file)) {
+        ""
+      } else {
+        conf$params$conf_file
+      }
     )
   },
   error = function(e) {

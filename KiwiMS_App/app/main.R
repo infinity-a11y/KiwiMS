@@ -39,6 +39,9 @@ box::use(
       save_user_settings,
       update_user_setting,
       get_default_user_settings,
+      unidec_conf_file,
+      save_unidec_conf,
+      clear_unidec_conf,
     ],
   app /
     logic /
@@ -2569,6 +2572,32 @@ server <- function(id) {
                       )
                     ),
                     shiny$tags$tr(
+                      shiny$tags$td(
+                        class = "settings-table-label",
+                        settings_label_tooltip(
+                          "Base configuration",
+                          "Optional UniDec _conf.dat, as UniDec writes it next to its results. Every UniDec parameter not listed above is taken from it; the ones listed above are set on top of it. Applied as soon as it is uploaded."
+                        )
+                      ),
+                      shiny$tags$td(
+                        shiny$div(
+                          class = "settings-conf-file",
+                          shiny$fileInput(
+                            ns("settings_conf_file"),
+                            label = NULL,
+                            accept = c(".dat", ".txt"),
+                            buttonLabel = "Upload",
+                            placeholder = "No file",
+                            width = "200px"
+                          )
+                        )
+                      ),
+                      shiny$tags$td(
+                        class = "settings-table-feedback",
+                        shiny$uiOutput(ns("settings_conf_file_display"))
+                      )
+                    ),
+                    shiny$tags$tr(
                       shiny$tags$td(class = "settings-table-label"),
                       shiny$tags$td(
                         colspan = "2",
@@ -2896,6 +2925,55 @@ server <- function(id) {
         paste0(" ", msg)
       )
     }
+
+    # Base UniDec configuration. Upload and clear take effect at once rather
+    # than on Save, because the file lives beside the settings list, not in it
+    # (user_settings.R); conf_changed() is what redraws this cell.
+    conf_changed <- shiny$reactiveVal(0L)
+
+    output$settings_conf_file_display <- shiny$renderUI({
+      conf_changed()
+      active <- unidec_conf_file()
+      if (!nzchar(active)) {
+        return(shiny$div(class = "settings-feedback", "UniDec defaults"))
+      }
+      shiny$div(
+        settings_ok_tag(basename(active)),
+        shiny$actionLink(ns("clear_conf_file"), "Clear")
+      )
+    })
+
+    shiny$observeEvent(input$settings_conf_file, {
+      upload <- input$settings_conf_file
+      stored <- save_unidec_conf(upload$datapath, upload$name)
+      conf_changed(conf_changed() + 1L)
+      if (!nzchar(stored)) {
+        show_toast(
+          title = "No UniDec parameters found in that file; it was not applied.",
+          text = NULL,
+          type = "error",
+          timer = 4000,
+          timerProgressBar = TRUE
+        )
+      } else {
+        show_toast(
+          title = paste0(
+            "Base configuration applied (",
+            length(readLines(stored, warn = FALSE)),
+            " parameters)."
+          ),
+          text = NULL,
+          type = "success",
+          timer = 3000,
+          timerProgressBar = TRUE
+        )
+      }
+    })
+
+    shiny$observeEvent(input$clear_conf_file, {
+      clear_unidec_conf()
+      conf_changed(conf_changed() + 1L)
+    })
 
     # Peak Tolerance [Da] — min 0, max 20
     output$settings_peak_tol_feedback <- shiny$renderUI({
