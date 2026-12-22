@@ -13331,13 +13331,20 @@ transform_hits <- function(hits_summary) {
           format(.x, nsmall = 1, trim = TRUE)
         )
       ),
-      # Global NA cleanup (convert to character, exclude compound and binding cols)
+      # Global NA cleanup (convert to character, exclude compound and binding
+      # cols). The intensity columns (Int. Prot. [%], Int. Cmp [%]) stay
+      # numeric as well: a missing value written as the string "N/A" makes
+      # DataTables read the whole column as text, so it no longer sorts by
+      # value. Their NAs reach the browser as null and are drawn as "N/A" by
+      # the table's rowCallback, exactly as the binding columns are.
       dplyr::across(
         !dplyr::any_of(c(
           "Compound",
           "% Binding",
           "Total % Binding",
-          "Mw Protein [Da]"
+          "Mw Protein [Da]",
+          "Protein Intensity",
+          "Intensity"
         )),
         ~ tidyr::replace_na(as.character(.x), "N/A")
       )
