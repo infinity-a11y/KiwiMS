@@ -46,12 +46,14 @@ box::use(
       check_github_version,
       config_badge,
       config_icon,
+      example_config,
       get_kiwims_version,
       get_latest_release_url,
       normalize_colnames,
       normalize_config_units,
       read_config_file,
       validate_config,
+      write_example_config_xlsx,
     ],
   app / logic / ms_formats[has_ms_extension],
   app /
@@ -2204,6 +2206,111 @@ server <- function(id) {
       )
     }
 
+    # Kinetics fitting thresholds. One spec drives the modal rows, their
+    # feedback and the save, because the seven fields differ only in their
+    # bounds. strict_min/strict_max mark bounds the value must stay inside
+    # (an alpha of 0 or 1 decides nothing).
+    kinetics_fields <- list(
+      list(
+        key = "kinetics_curvature_alpha",
+        label = "Curvature significance level",
+        tip = "Significance level of the F-test that prefers the curved (hyperbolic) global model over the straight line. Below it, kinact and KI are told apart; above it only kinact/KI is reported.",
+        min = 0,
+        max = 1,
+        step = 0.01,
+        strict_min = TRUE,
+        strict_max = TRUE,
+        integer = FALSE
+      ),
+      list(
+        key = "kinetics_plateau_min_reached",
+        label = "Own plateau from [fraction reached]",
+        tip = "Fraction of its plateau a concentration's curve must reach within the measured time to get a plateau of its own in the global fit. Curves still rising share one plateau.",
+        min = 0,
+        max = 1,
+        step = 0.05,
+        strict_min = TRUE,
+        strict_max = TRUE,
+        integer = FALSE
+      ),
+      list(
+        key = "kinetics_plateau_max_spread",
+        label = "Max. plateau spread [% points]",
+        tip = "Spread between the fitted plateaus above which the 'Plateaus differ' warning is raised. The kinetic model assumes one maximum occupancy.",
+        min = 0,
+        max = 100,
+        step = 1,
+        strict_min = TRUE,
+        strict_max = FALSE,
+        integer = FALSE
+      ),
+      list(
+        key = "kinetics_ki_max_rel_se",
+        label = "Max. relative SE of KI",
+        tip = "Largest relative standard error of KI at which kinact and KI are still reported separately. 0.5 means ±50 %.",
+        min = 0,
+        max = 5,
+        step = 0.05,
+        strict_min = TRUE,
+        strict_max = FALSE,
+        integer = FALSE
+      ),
+      list(
+        key = "kinetics_ki_max_over_conc",
+        label = "Max. KI / highest concentration",
+        tip = "How far above the highest tested concentration KI may lie and still be reported separately. Beyond it KI is an extrapolation.",
+        min = 0,
+        max = 100,
+        step = 0.5,
+        strict_min = TRUE,
+        strict_max = FALSE,
+        integer = FALSE
+      ),
+      list(
+        key = "kinetics_bootstrap_n",
+        label = "Bootstrap refits",
+        tip = "Residual-bootstrap refits behind the 95 % confidence intervals. 999 makes the interval ends whole order statistics; more refits cost fit time.",
+        min = 99,
+        max = 9999,
+        step = 100,
+        strict_min = FALSE,
+        strict_max = FALSE,
+        integer = TRUE
+      ),
+      list(
+        key = "kinetics_bootstrap_min_success",
+        label = "Min. converged refits [fraction]",
+        tip = "Fraction of the bootstrap refits that must converge before a confidence interval is reported at all.",
+        min = 0,
+        max = 1,
+        step = 0.05,
+        strict_min = TRUE,
+        strict_max = FALSE,
+        integer = FALSE
+      )
+    )
+
+    kinetics_input_id <- function(f) paste0("settings_", f$key)
+
+    kinetics_value_ok <- function(f, v) {
+      !is.null(v) &&
+        length(v) == 1L &&
+        !is.na(v) &&
+        (if (f$strict_min) v > f$min else v >= f$min) &&
+        (if (f$strict_max) v < f$max else v <= f$max) &&
+        (!f$integer || v == floor(v))
+    }
+
+    kinetics_range_msg <- function(f) {
+      sprintf(
+        "Must be %s %s and %s %s",
+        if (f$strict_min) "greater than" else "at least",
+        f$min,
+        if (f$strict_max) "below" else "at most",
+        f$max
+      )
+    }
+
     open_settings_modal <- function(initial_path = NULL, open_section = NULL) {
       s <- dest_settings()
       base <- if (length(initial_path) == 1L && nzchar(initial_path)) {
@@ -2707,6 +2814,64 @@ server <- function(id) {
                 )
               ),
 
+              # --- Kinetics ---
+              shiny$div(
+                class = "settings-collapse-header",
+                `data-bs-toggle` = "collapse",
+                `data-bs-target` = paste0("#", ns("settings_kinetics_body")),
+                "Kinetics",
+                shiny$icon("chevron-down", class = "settings-collapse-icon")
+              ),
+              shiny$div(
+                id = ns("settings_kinetics_body"),
+                class = if (identical(open_section, "kinetics")) {
+                  "collapse show"
+                } else {
+                  "collapse"
+                },
+                shiny$tags$table(
+                  class = "table table-sm table-bordered settings-table",
+                  shiny$tags$tbody(
+                    lapply(kinetics_fields, function(f) {
+                      id <- kinetics_input_id(f)
+                      shiny$tags$tr(
+                        shiny$tags$td(
+                          class = "settings-table-label",
+                          settings_label_tooltip(f$label, f$tip)
+                        ),
+                        shiny$tags$td(
+                          shiny$numericInput(
+                            ns(id),
+                            label = NULL,
+                            value = us[[f$key]],
+                            min = f$min,
+                            max = f$max,
+                            step = f$step,
+                            width = "200px"
+                          )
+                        ),
+                        shiny$tags$td(
+                          class = "settings-table-feedback",
+                          shiny$uiOutput(ns(paste0(id, "_feedback")))
+                        )
+                      )
+                    }),
+                    shiny$tags$tr(
+                      shiny$tags$td(class = "settings-table-label"),
+                      shiny$tags$td(
+                        colspan = "2",
+                        shiny$actionButton(
+                          ns("reset_kinetics"),
+                          "Reset Section",
+                          icon = shiny$icon("rotate-left"),
+                          width = "100%"
+                        )
+                      )
+                    )
+                  )
+                )
+              ),
+
               # --- Reset All ---
               shiny$div(
                 class = "settings-reset-all",
@@ -2825,13 +2990,25 @@ server <- function(id) {
       )
     }
 
+    do_reset_kinetics <- function() {
+      for (f in kinetics_fields) {
+        shiny::updateNumericInput(
+          session,
+          kinetics_input_id(f),
+          value = d[[f$key]]
+        )
+      }
+    }
+
     shiny$observeEvent(input$reset_general, do_reset_general())
     shiny$observeEvent(input$reset_deconv, do_reset_deconv())
     shiny$observeEvent(input$reset_conv, do_reset_conv())
+    shiny$observeEvent(input$reset_kinetics, do_reset_kinetics())
     shiny$observeEvent(input$reset_default, {
       do_reset_general()
       do_reset_deconv()
       do_reset_conv()
+      do_reset_kinetics()
     })
 
     # Resolve typed/pasted path from the text input
@@ -2948,6 +3125,27 @@ server <- function(id) {
       }
       settings_ok_tag("Valid")
     })
+
+    # Kinetics thresholds — bounds come from kinetics_fields
+    for (f in kinetics_fields) {
+      local({
+        fld <- f
+        id <- kinetics_input_id(fld)
+        output[[paste0(id, "_feedback")]] <- shiny$renderUI({
+          val <- input[[id]]
+          if (is.null(val) || is.na(val)) {
+            return(settings_err_tag("Enter a valid number"))
+          }
+          if (fld$integer && val != floor(val)) {
+            return(settings_err_tag("Must be a whole number"))
+          }
+          if (!kinetics_value_ok(fld, val)) {
+            return(settings_err_tag(kinetics_range_msg(fld)))
+          }
+          settings_ok_tag("Valid")
+        })
+      })
+    }
 
     # Preferred Assignment — always valid (fixed choices)
     output$settings_hit_pref_feedback <- shiny$renderUI({
@@ -3275,6 +3473,13 @@ server <- function(id) {
       )
       current$deconv_input_dir <- inp
 
+      for (f in kinetics_fields) {
+        kv <- input[[kinetics_input_id(f)]]
+        if (kinetics_value_ok(f, kv)) {
+          current[[f$key]] <- kv
+        }
+      }
+
       save_user_settings(current)
 
       shiny$removeModal()
@@ -3482,29 +3687,19 @@ server <- function(id) {
 
     # Config Modal Window ----
 
-    # Download handler for example config file
+    # Download handlers for the example config file, as .csv and as a
+    # ready-formatted workbook (see write_example_config_xlsx)
     output$download_example_config <- shiny$downloadHandler(
       filename = "example_config.csv",
       content = function(file) {
-        example <- data.frame(
-          Sample = c("sample_1", "sample_2", "sample_3"),
-          Replicate = c("R1", "R1", "R2"),
-          Protein = c("RACA", "RACA", "RACA"),
-          Protein_Mass = c("50122", "50122", "50122"),
-          Well = c("A1", "A2", "A3"),
-          Compound_Concentration = c(100, 200, 100),
-          Concentration_Unit = c("nM", "nM", "nM"),
-          Incubation_Time = c(120, 120, 60),
-          Time_Unit = c("s", "s", "s"),
-          Compound_1 = c("Cmp1", "Cmp1", "Cmp2"),
-          Compound_2 = c("Cmp2", "Cmp2", "Cmp3"),
-          Compound_3 = c("Cmp3", "Cmp3", "Cmp4"),
-          Compound_4 = c("Cmp4", "Cmp4", "Cmp5"),
-          Compound_5 = c("Cmp5", "Cmp5", "Cmp6"),
-          Compound_1_Mass = c("133", "133", "287/133"),
-          stringsAsFactors = FALSE
-        )
-        utils::write.csv2(example, file, row.names = FALSE)
+        utils::write.csv2(example_config(), file, row.names = FALSE)
+      }
+    )
+
+    output$download_example_config_xlsx <- shiny$downloadHandler(
+      filename = "example_config.xlsx",
+      content = function(file) {
+        write_example_config_xlsx(file)
       }
     )
 
@@ -3618,8 +3813,13 @@ server <- function(id) {
               accept = c(".csv", ".xlsx")
             ),
             shiny$downloadButton(
+              ns("download_example_config_xlsx"),
+              "Example .xlsx",
+              class = "btn-sm btn-default"
+            ),
+            shiny$downloadButton(
               ns("download_example_config"),
-              "Example Table",
+              "Example .csv",
               class = "btn-sm btn-default"
             )
           ),

@@ -1364,7 +1364,7 @@ summary_results_ui <- function(ns, batch_control) {
             bslib::card(
               bslib::card_header(
                 class = "bg-dark help-header d-flex justify-content-between",
-                "Max. Stoichiometry",
+                "Max. Stoichiometry Observed",
                 shiny::div(
                   class = "box-header-settings-help",
                   bslib::tooltip(
@@ -2818,15 +2818,22 @@ conversion_declaration_ui <- function(
           shiny::column(
             width = 3,
             shiny::div(
-              class = "table-input",
+              class = "table-control-buttons",
+              # A button, not shiny::fileInput(): the browser decides where a
+              # file input opens, so it ignores the configured default input
+              # folder. This goes through the native dialog of
+              # folder_picker.R, which takes a starting folder.
               shinyjs::disabled(
-                shiny::fileInput(
+                shiny::actionButton(
                   ns("samples_fileinput"),
                   "Select File",
-                  multiple = FALSE,
-                  accept = c(".db")
+                  icon = shiny::icon("file-import"),
+                  class = "custom-disable"
                 )
-              )
+              ),
+              # The button has no text box, so the name of the loaded result
+              # file would otherwise be nowhere in the UI.
+              shiny::uiOutput(ns("samples_file_name"))
             )
           ),
           shiny::column(

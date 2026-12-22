@@ -28,6 +28,7 @@ box::use(
     mass_ambiguities,
     mass_shift_card,
     mass_shift_label,
+    max_observed_stoichiometry,
     multiple_spectra,
     nest_log_block,
     overview_choices,
@@ -2358,6 +2359,19 @@ test_that("hits per sample counts every reading and keeps empty samples", {
   # the Summary card is fed the raw frame, before transform_hits() renames
   raw <- stats::setNames(hits, c("Sample", "Compound", "Compound Mw [Da]"))
   expect_equal(hits_per_sample(raw), c(S1 = 2L, S2 = 1L, S3 = 0L))
+})
+
+test_that("the observed maximum stoichiometry ignores non-preferred readings", {
+  hits <- data.frame(
+    `Cmp Name` = c("A", "A", "A", NA),
+    `Theor. Cmp [Da]` = c("100", "100", "100", "N/A"),
+    `Bind. Stoich.` = c("1", "2", "3", "N/A"),
+    Preferred = c("TRUE", "TRUE", "FALSE", "TRUE"),
+    check.names = FALSE
+  )
+  expect_equal(max_observed_stoichiometry(hits), 2)
+  # A run that assigned no complex at all has no observed maximum
+  expect_true(is.na(max_observed_stoichiometry(hits[4, ])))
 })
 
 # ---- Experiment config conveniences (KIWI-113) --------------------------------
