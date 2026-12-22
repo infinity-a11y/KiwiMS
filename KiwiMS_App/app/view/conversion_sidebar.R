@@ -338,6 +338,21 @@ server <- function(
           "Configuration",
           icon = config_icon(),
           class = "btn btn-sm btn-default"
+        ),
+        bslib::tooltip(
+          shiny::actionButton(
+            ns("magic_fill_btn"),
+            "Magic Fill",
+            icon = shiny::icon("wand-magic-sparkles"),
+            class = "btn btn-sm btn-default"
+          ),
+          paste(
+            "Fills what is still empty: the protein and compound tables from",
+            "the mass columns of the config, and the protein and compounds of",
+            "a sample from names found in its sample name. Nothing already",
+            "filled in is changed."
+          ),
+          placement = "top"
         )
       )
     })
@@ -1021,6 +1036,7 @@ server <- function(
         run_kinact_ki = shiny::reactive(input$run_kinact_ki),
         analysis_select = shiny::reactive(input$analysis_select),
         open_config_clicked = shiny::reactive(input$open_config_btn),
+        magic_fill_clicked = shiny::reactive(input$magic_fill_btn),
         console_log_snapshot = shiny::reactive(console_log_snapshot()),
         analysis_running = shiny::reactive(analysis_running())
       )

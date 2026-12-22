@@ -810,8 +810,11 @@ normalize_colnames <- function(df) {
 normalize_config_units <- function(df) {
   for (col in c("Concentration_Unit", "Time_Unit")) {
     if (col %in% names(df)) {
-      df[[col]] <- gsub("µ", "μ", as.character(df[[col]]))
+      df[[col]] <- canonical_unit(df[[col]], col)
     }
+  }
+  for (col in names(config_value_columns)) {
+    df <- adopt_cell_units(df, col, config_value_columns[[col]])
   }
   df
 }
@@ -822,6 +825,149 @@ config_unit_choices <- list(
   Concentration_Unit = c("M", "mM", "μM", "nM", "pM"),
   Time_Unit = c("s", "min")
 )
+
+# The numeric column each unit column belongs to.
+config_value_columns <- c(
+  Compound_Concentration = "Concentration_Unit",
+  Incubation_Time = "Time_Unit"
+)
+
+# Unit spellings accepted inside a value cell ("10 uM"), mapped to the
+# canonical symbol. Lab notebooks and Excel write micromolar as uM, µM or μM
+# and hours as h/hr/hour, none of which the unit pickers offer.
+config_unit_synonyms <- list(
+  Concentration_Unit = c(
+    "M" = "M",
+    "mM" = "mM",
+    "uM" = "μM",
+    "μM" = "μM",
+    "nM" = "nM",
+    "pM" = "pM"
+  ),
+  Time_Unit = c(
+    "s" = "s",
+    "sec" = "s",
+    "secs" = "s",
+    "second" = "s",
+    "seconds" = "s",
+    "min" = "min",
+    "mins" = "min",
+    "minute" = "min",
+    "minutes" = "min",
+    "h" = "h",
+    "hr" = "h",
+    "hrs" = "h",
+    "hour" = "h",
+    "hours" = "h"
+  )
+)
+
+# The same spellings are accepted in the unit column itself, so "uM" or "hrs"
+# typed there is read exactly like "10 uM" in a value cell. Anything that is
+# not a known spelling is left untouched for validate_config() to report.
+canonical_unit <- function(x, unit_col) {
+  txt <- gsub("µ", "μ", trimws(as.character(x)))
+  syn <- config_unit_synonyms[[unit_col]]
+  hit <- syn[match(tolower(txt), tolower(names(syn)))]
+  ifelse(is.na(hit), as.character(x), unname(hit))
+}
+
+# Factor to the base of each column (molar, seconds) — only used to put a
+# column written in mixed units onto one scale. "h" is recognised in a cell
+# but is not a unit the app offers, so it is always converted to minutes.
+config_unit_factors <- list(
+  Concentration_Unit = c(
+    "M" = 1,
+    "mM" = 1e-3,
+    "μM" = 1e-6,
+    "nM" = 1e-9,
+    "pM" = 1e-12
+  ),
+  Time_Unit = c("s" = 1, "min" = 60, "h" = 3600)
+)
+
+# Splits "10 uM" into the number and the canonical unit; a bare "10" yields
+# NA as its unit. Returns NULL when a non-empty cell is neither, so the caller
+# can leave the column alone and let validate_config() report it.
+parse_value_unit <- function(x, unit_col) {
+  txt <- trimws(as.character(x))
+  empty <- is.na(txt) | txt == ""
+  value <- rep(NA_real_, length(txt))
+  unit <- rep(NA_character_, length(txt))
+
+  syn <- config_unit_synonyms[[unit_col]]
+  pattern <- "^([-+]?[0-9]*\\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\\s*([A-Za-zµμ]*)$"
+  for (i in which(!empty)) {
+    m <- regmatches(txt[i], regexec(pattern, txt[i]))[[1]]
+    if (length(m) != 3) {
+      return(NULL)
+    }
+    value[i] <- as.numeric(m[2])
+    sym <- gsub("µ", "μ", m[3])
+    if (nzchar(sym)) {
+      hit <- syn[match(tolower(sym), tolower(names(syn)))]
+      if (is.na(hit)) {
+        return(NULL)
+      }
+      unit[i] <- unname(hit)
+    }
+  }
+  list(value = value, unit = unit)
+}
+
+# Reads the unit out of the value cells of `value_col` and moves it into
+# `unit_col`, leaving the bare number behind. Opt-in by construction: a column
+# of plain numbers, or one this cannot read, is returned untouched, so the
+# explicit unit column (or the unit picker) still decides. An explicitly
+# declared unit is never overwritten — the cells are converted to it instead.
+adopt_cell_units <- function(df, value_col, unit_col) {
+  if (!value_col %in% names(df)) {
+    return(df)
+  }
+  parsed <- parse_value_unit(df[[value_col]], unit_col)
+  if (is.null(parsed)) {
+    return(df)
+  }
+
+  allowed <- config_unit_choices[[unit_col]]
+  factors <- config_unit_factors[[unit_col]]
+
+  declared <- NULL
+  if (unit_col %in% names(df)) {
+    vals <- trimws(as.character(df[[unit_col]]))
+    vals <- unique(vals[!is.na(vals) & vals != ""])
+    if (length(vals) > 0) {
+      # Anything but one known declared unit is the user's problem to see, not
+      # ours to silently fix
+      if (length(vals) != 1 || !vals %in% names(factors)) {
+        return(df)
+      }
+      declared <- vals
+    }
+  }
+
+  # Nothing to adopt: plain numbers under a unit the picker already offers
+  if (all(is.na(parsed$unit)) && (is.null(declared) || declared %in% allowed)) {
+    return(df)
+  }
+
+  target <- declared
+  if (is.null(target)) {
+    seen <- parsed$unit[!is.na(parsed$unit)]
+    target <- names(sort(table(seen), decreasing = TRUE))[1]
+  }
+  # Hours have no picker entry; express them in the coarsest unit offered
+  if (!target %in% allowed) {
+    target <- allowed[which.max(factors[allowed])]
+  }
+
+  # A cell without a unit is taken to be in the declared unit, or in the
+  # target unit when the config declares none
+  from <- ifelse(is.na(parsed$unit), if (is.null(declared)) target else declared, parsed$unit)
+  df[[value_col]] <- unname(parsed$value * factors[from] / factors[target])
+  df[[unit_col]] <- ifelse(is.na(parsed$value), NA_character_, target)
+  df
+}
 
 #' @export
 validate_config <- function(df) {
@@ -895,6 +1041,23 @@ validate_config <- function(df) {
     }
   }
 
+  # Optional mass columns: the protein's mass(es) and the mass shift(s) of
+  # each compound, so the declaration tables can be filled from the config.
+  # A cell may list several values ("50000/50120") for a protein with more
+  # than one proteoform, or a compound that binds with and without its
+  # leaving group.
+  for (col in intersect(config_mass_columns(df), names(df))) {
+    vals <- trimws(as.character(df[[col]]))
+    vals <- vals[!is.na(vals) & vals != ""]
+    masses <- suppressWarnings(unlist(lapply(vals, split_mass_cell)))
+    if (length(masses) > 0 && any(is.na(masses) | masses <= 0)) {
+      issues <- c(issues, paste0(
+        "'", col, "': masses must be positive numbers",
+        " (several per cell separated by '/')."
+      ))
+    }
+  }
+
   # Concentration/time are plain numbers, so the config may name the unit they
   # were measured in. One value for the whole file — a config mixing units in
   # one column would silently misscale the kinetics.
@@ -962,6 +1125,192 @@ config_units <- function(cfg) {
     vals
   }
   list(conc = pick("Concentration_Unit"), time = pick("Time_Unit"))
+}
+
+# ---- Config mass columns and magic fill ----
+
+# The optional mass columns a config may carry: one for the protein, one per
+# compound slot.
+#' @export
+config_mass_columns <- function(df = NULL) {
+  cols <- c("Protein_Mass", paste0("Compound_", 1:5, "_Mass"))
+  if (is.null(df)) cols else intersect(cols, names(df))
+}
+
+# One mass cell to a numeric vector. Several masses may share a cell,
+# separated by / or | — not by ;, which is the CSV separator Excel writes.
+split_mass_cell <- function(x) {
+  parts <- trimws(unlist(strsplit(trimws(as.character(x)), "[/|]")))
+  parts <- parts[!is.na(parts) & nzchar(parts)]
+  suppressWarnings(as.numeric(parts))
+}
+
+# Name -> masses, collected from one name column and its mass column. A name
+# appearing in several rows takes the union of the masses given for it, so a
+# config that spells the same protein out per sample does not lose a
+# proteoform that only one row names.
+collect_config_masses <- function(df, name_col, mass_col) {
+  out <- list()
+  if (!all(c(name_col, mass_col) %in% names(df))) {
+    return(out)
+  }
+  names_v <- trimws(as.character(df[[name_col]]))
+  for (i in seq_len(nrow(df))) {
+    nm <- names_v[i]
+    if (is.na(nm) || !nzchar(nm)) {
+      next
+    }
+    masses <- split_mass_cell(df[[mass_col]][i])
+    masses <- masses[!is.na(masses) & masses > 0]
+    if (length(masses) == 0) {
+      next
+    }
+    out[[nm]] <- sort(unique(c(out[[nm]], masses)))
+  }
+  out
+}
+
+# The protein and compound declarations a config carries, as
+# list(Protein = list(name = masses), Compound = list(name = shifts)).
+#' @export
+config_declarations <- function(cfg) {
+  if (is.null(cfg) || !is.data.frame(cfg) || nrow(cfg) == 0) {
+    return(list(Protein = list(), Compound = list()))
+  }
+  compounds <- list()
+  for (j in 1:5) {
+    found <- collect_config_masses(
+      cfg,
+      paste0("Compound_", j),
+      paste0("Compound_", j, "_Mass")
+    )
+    for (nm in names(found)) {
+      compounds[[nm]] <- sort(unique(c(compounds[[nm]], found[[nm]])))
+    }
+  }
+  list(
+    Protein = collect_config_masses(cfg, "Protein", "Protein_Mass"),
+    Compound = compounds
+  )
+}
+
+# Fills a declaration table (Protein/Compound + Mass 1 - Mass 9) from
+# `decls`. Additive only: a name already in the table is left exactly as the
+# user has it, so nothing typed is ever clobbered. Returns the table and the
+# names that were added.
+#' @export
+fill_declaration_table <- function(tbl, decls, type) {
+  if (length(decls) == 0) {
+    return(list(table = tbl, filled = character(0)))
+  }
+  present <- trimws(as.character(tbl[[type]]))
+  todo <- setdiff(names(decls), present[!is.na(present) & nzchar(present)])
+  if (length(todo) == 0) {
+    return(list(table = tbl, filled = character(0)))
+  }
+
+  mass_cols <- grep("^Mass ", names(tbl), value = TRUE)
+  free <- which(is.na(present) | !nzchar(present))
+  for (nm in todo) {
+    if (length(free) == 0) {
+      tbl[nrow(tbl) + 1, ] <- NA
+      free <- nrow(tbl)
+    }
+    row <- free[1]
+    free <- free[-1]
+    tbl[[type]][row] <- nm
+    masses <- utils::head(decls[[nm]], length(mass_cols))
+    for (k in seq_along(masses)) {
+      tbl[[mass_cols[k]]][row] <- masses[k]
+    }
+  }
+  list(table = tbl, filled = todo)
+}
+
+# Padding of the deconvolution mass range around the species a config
+# describes: wide enough that a modification or adduct the config does not
+# name still lands inside, narrow enough to stay a useful constraint.
+config_mass_range_pad <- 0.1
+
+# Low/high deconvolution mass bounds implied by a config's masses, or NULL
+# when it carries none. The high bound is the heaviest complex looked for, as
+# the Mass Range help describes it: the protein plus `max_multiples` of every
+# compound named in the same row.
+#' @export
+config_mass_range <- function(cfg, max_multiples = 1) {
+  decls <- config_declarations(cfg)
+  if (length(decls$Protein) == 0) {
+    return(NULL)
+  }
+  prot <- unlist(decls$Protein, use.names = FALSE)
+
+  shift <- 0
+  if (length(decls$Compound) > 0) {
+    per_row <- vapply(
+      seq_len(nrow(cfg)),
+      function(i) {
+        row_names <- unlist(lapply(
+          intersect(paste0("Compound_", 1:5), names(cfg)),
+          function(col) trimws(as.character(cfg[[col]][i]))
+        ))
+        row_names <- row_names[row_names %in% names(decls$Compound)]
+        sum(vapply(row_names, function(nm) max(decls$Compound[[nm]]), 0))
+      },
+      0
+    )
+    shift <- max(per_row, 0) * max(1, max_multiples)
+  }
+
+  low <- min(prot) * (1 - config_mass_range_pad)
+  high <- (max(prot) + shift) * (1 + config_mass_range_pad)
+  list(low = max(1, floor(low / 100) * 100), high = ceiling(high / 100) * 100)
+}
+
+# Declared names that occur in `sample_name` as a whole token, i.e. bounded by
+# a non-alphanumeric character or by the ends of the name. Identical match
+# only, deliberately: a half-matched protein quietly written into the sample
+# table is worse than an empty cell the user fills in.
+#' @export
+match_declared_in_sample <- function(sample_name, declared) {
+  declared <- trimws(as.character(declared))
+  declared <- unique(declared[!is.na(declared) & nzchar(declared)])
+  if (length(declared) == 0 || is.na(sample_name)) {
+    return(character(0))
+  }
+  hit <- vapply(
+    declared,
+    function(d) {
+      grepl(
+        paste0("(^|[^[:alnum:]])\\Q", d, "\\E($|[^[:alnum:]])"),
+        sample_name,
+        perl = TRUE
+      )
+    },
+    logical(1)
+  )
+  hits <- declared[hit]
+  if (length(hits) < 2) {
+    return(hits)
+  }
+  # "P2" and "P2-11" both match "RACA+P2-11": keep only the longest, the one
+  # the sample name actually spells out. Compare positions, not strings — a
+  # name spelling out two different declared species ("RAC_RACA_1") must keep
+  # both hits so the caller sees it as ambiguous and leaves the cell empty.
+  spans <- lapply(hits, function(h) {
+    m <- gregexpr(
+      paste0("(?<![[:alnum:]])\\Q", h, "\\E(?![[:alnum:]])"),
+      sample_name,
+      perl = TRUE
+    )[[1]]
+    if (m[1] == -1) list() else Map(function(s, l) c(s, s + l - 1), m, attr(m, "match.length"))
+  })
+  covered <- function(i) {
+    others <- unlist(spans[nchar(hits) > nchar(hits[i])], recursive = FALSE)
+    length(spans[[i]]) > 0 && all(vapply(spans[[i]], function(sp) {
+      any(vapply(others, function(o) o[1] <= sp[1] && o[2] >= sp[2], logical(1)))
+    }, logical(1)))
+  }
+  hits[!vapply(seq_along(hits), covered, logical(1))]
 }
 
 #' @export

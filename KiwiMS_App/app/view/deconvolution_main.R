@@ -51,7 +51,9 @@ box::use(
       process_plot_data_db,
       cleanup_wal
     ],
-  app / logic / helper_functions[fill_empty, get_kiwims_version],
+  app /
+    logic /
+    helper_functions[config_mass_range, fill_empty, get_kiwims_version],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[deconvolution_help],
   app / logic / plot_download[setup_plot_dl],
@@ -786,6 +788,35 @@ server <- function(
       ignoreNULL = TRUE,
       ignoreInit = TRUE
     )
+    # Mass range from the config's mass columns ----
+    # An explicit click, so it does set the two fields rather than only
+    # filling empty ones; the toast says what it set, and the fields stay
+    # editable afterwards.
+    shiny$observeEvent(
+      deconvolution_sidebar_vars$magic_fill_clicked(),
+      {
+        shiny$req(deconvolution_sidebar_vars$magic_fill_clicked() > 0)
+        rng <- config_mass_range(
+          config_file(),
+          max_multiples = read_user_settings()$max_multiples
+        )
+        shiny$req(!is.null(rng))
+        shiny$updateNumericInput(session, "masslb", value = rng$low)
+        shiny$updateNumericInput(session, "massub", value = rng$high)
+        write_log(paste0(
+          "Mass range set from config: ", rng$low, " - ", rng$high, " Da"
+        ))
+        shinyWidgets::show_toast(
+          paste0("Mass range set to ", rng$low, " \u2013 ", rng$high, " [Da]"),
+          text = NULL,
+          type = "success",
+          timer = 4000,
+          timerProgressBar = TRUE
+        )
+      },
+      ignoreNULL = TRUE,
+      ignoreInit = TRUE
+    )
     shiny$observeEvent(
       input$save_masslb_btn,
       {
@@ -921,7 +952,7 @@ server <- function(
           shinyWidgets::show_toast(
             paste0(
               "Default peak threshold set to ",
-              input$peaknorm
+              input$peakthresh
             ),
             text = NULL,
             type = "success",
@@ -938,6 +969,17 @@ server <- function(
       {
         if (!is.null(input$massbins) && !is.na(input$massbins)) {
           update_user_setting("deconv_massbins", input$massbins)
+          shinyWidgets::show_toast(
+            paste0(
+              "Default sample rate set to ",
+              input$massbins,
+              " [Da]"
+            ),
+            text = NULL,
+            type = "success",
+            timer = 3000,
+            timerProgressBar = TRUE
+          )
         }
       },
       ignoreNULL = TRUE,
