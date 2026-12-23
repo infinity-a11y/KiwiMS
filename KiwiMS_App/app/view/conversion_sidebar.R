@@ -100,11 +100,16 @@ server <- function(
     })
 
     ## Analysis controls UI ----
+    opened_revision <- shiny::isolate(active_settings_profile_changed())
     output$conversion_analysis_controls_ui <- shiny::renderUI({
       # Rebuilt on a profile switch, so the next analysis uses its values
-      active_settings_profile_changed()
+      switched <- active_settings_profile_changed() != opened_revision
       saved <- read_user_settings()
-      # The settings of a restored run over the saved defaults
+      # The settings of a restored run over the saved defaults, until a profile
+      # is picked
+      if (switched) {
+        restore <- NULL
+      }
       pt_default <- restore$peak_tolerance %||% saved$peak_tolerance
       mm_default <- restore$max_multiples %||% saved$max_multiples
       hp_default <- hit_preference_rule(
