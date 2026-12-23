@@ -1059,9 +1059,7 @@ summary_results_ui <- function(ns, batch_control) {
                   shinycssloaders::withSpinner(
                     shiny::uiOutput(ns("pstat_alerts")),
                     type = 1,
-                    color = "#7777f9",
-                    # The Alerts and Warnings cards are a single line high
-                    size = 0.4
+                    color = "#7777f9"
                   )
                 )
               )
@@ -1093,8 +1091,7 @@ summary_results_ui <- function(ns, batch_control) {
                   shinycssloaders::withSpinner(
                     shiny::uiOutput(ns("pstat_warnings")),
                     type = 1,
-                    color = "#7777f9",
-                    size = 0.4
+                    color = "#7777f9"
                   )
                 )
               )

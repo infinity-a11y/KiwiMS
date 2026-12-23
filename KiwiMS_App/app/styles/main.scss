@@ -3113,51 +3113,35 @@ div[data-value="Conversion"] .tab-pane {
   padding: 0.5rem;
 }
 
+/* One grid for the whole tab, so that the cards of both halves share their
+   rows: the log spans the rows above Alerts and Warnings, the stat cards flow
+   in the two columns beside it, Max. Stoichiometry closing the last row. The
+   wrappers of the markup take no part in the layout. */
 .protocol-tab {
   height: 100%;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: 1fr;
-  gap: 1%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 1rem;
   overflow: hidden;
 }
 
-.protocol-tab > * {
-  min-height: 0;
-  min-width: 0;
-}
-
-.protocol-left-col {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  min-height: 0;
-  height: 100%;
-
-  .protocol-log-card {
-    flex: 1;
-    min-height: 0;
-  }
-}
-
-.protocol-secondary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
-  flex-shrink: 0;
-}
-
+.protocol-left-col,
+.protocol-secondary-grid,
 .protocol-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  // Nine stat cards, the last one spanning the row it starts
-  grid-template-rows: repeat(5, 1fr);
-  gap: 1rem;
-  min-height: 0;
+  display: contents;
+}
 
-  > *:last-child:nth-child(odd) {
-    grid-column: span 2;
-  }
+.protocol-log-card {
+  grid-area: 1 / 1 / span 4 / span 2;
+}
+
+.protocol-secondary-grid > * {
+  grid-row: 5;
+}
+
+.protocol-stats-grid > *:last-child {
+  grid-column: span 2;
 }
 
 .protocol-stat-body {
@@ -3167,7 +3151,8 @@ div[data-value="Conversion"] .tab-pane {
   justify-content: center;
   text-align: center;
   height: 100%;
-  padding: 1rem !important;
+  // Centred content: vertical padding would only cut it off in low windows
+  padding: 0 1rem !important;
   // The spinner container is display: contents; this keeps the spinner on
   // the value area instead of the whole card
   position: relative;
@@ -3245,14 +3230,6 @@ table .protocol-stat-warn {
     background: $err-fill;
     color: $err-text;
   }
-}
-
-/* Grid and flex children default to their content width; long warning
-   messages would otherwise widen the whole Summary Statistics layout */
-.protocol-secondary-grid > *,
-.protocol-stats-grid > *,
-.protocol-stat-body {
-  min-width: 0;
 }
 
 /* Alerts / Warnings cards: the count, with the messages in a tooltip.
