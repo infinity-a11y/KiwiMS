@@ -8282,13 +8282,14 @@ make_kinetics_saturation_plot <- function(
     annotations = list(
       list(
         x = max_conc,
-        y = 1,
+        # Clear of the curve, which leaves the measured range at this height
+        y = if (frac(max_conc) > 50) 0 else 1,
         xref = "x",
         yref = "paper",
         text = sprintf("measured: up to %.0f %%", frac(max_conc)),
         showarrow = FALSE,
         xanchor = "left",
-        yanchor = "top",
+        yanchor = if (frac(max_conc) > 50) "bottom" else "top",
         font = list(size = 12, color = pal$font)
       ),
       list(
@@ -10137,17 +10138,36 @@ relayout_spectrum_legend <- function(session, output_id, show, cubic = TRUE) {
 }
 
 # Show or hide the sample tick labels. Only the cubic view has a sample axis;
-# the planar view plots every sample against the same two axes.
+# the planar view plots every sample against the same two axes. The labels are
+# taken off the figure while hidden, see multiple_spectra().
 #' @export
-relayout_spectrum_labels <- function(session, output_id, show, cubic = TRUE) {
+relayout_spectrum_labels <- function(
+  session,
+  output_id,
+  plot_reactive,
+  show,
+  cubic = TRUE
+) {
   if (!isTRUE(cubic)) {
     return(invisible(NULL))
   }
 
+  # The last built figure, as in restyle_peak_symbols(); none on a time axis,
+  # which keeps its ticks
+  labels <- tryCatch(
+    shiny::isolate(plot_reactive())$x$layout$meta$sample_labels,
+    error = function(e) NULL
+  )
+
+  update <- list("scene.zaxis.showticklabels" = isTRUE(show))
+  if (length(labels)) {
+    update["scene.zaxis.tickvals"] <- list(if (show) I(seq_along(labels)))
+    update["scene.zaxis.ticktext"] <- list(if (show) I(labels))
+  }
   plotly::plotlyProxyInvoke(
     plotly::plotlyProxy(output_id, session),
     "relayout",
-    list("scene.zaxis.showticklabels" = isTRUE(show))
+    update
   )
 
   invisible(NULL)
@@ -11346,6 +11366,16 @@ multiple_spectra <- function(
     )
     fig$x$layout$scene <- titled$scene
     fig$x$layout$annotations <- c(fig$x$layout$annotations, titled$annotations)
+    # plotly.js lays the sample labels out even when they are hidden, which
+    # for a full plate took most of the time the browser needed to draw. Kept
+    # aside for relayout_spectrum_labels(), which shows them on demand. (On a
+    # time axis the grid follows the ticks, so they stay.)
+    if (!time) {
+      fig$x$layout$meta <- list(sample_labels = I(z_levels))
+      if (!labels_show) {
+        fig$x$layout$scene$zaxis[c("tickvals", "ticktext")] <- NULL
+      }
+    }
   }
   fig
 }

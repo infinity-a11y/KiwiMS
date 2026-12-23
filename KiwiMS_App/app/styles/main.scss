@@ -3034,16 +3034,11 @@ div[data-value="Conversion"] .tab-pane {
 // columns, each row as high as the plate needs at the card's width (about
 // 140 px of a card beside the plate, legend included, and 120 px above and
 // below it, header and well states included), and the tab scrolls.
+// The tab itself scrolls: the output between it and the grid is
+// display: contents, on which overflow has no effect.
 .batch-control-tab {
   height: 100%;
-  display: flex;
-  flex-direction: column;
   container-type: inline-size;
-}
-
-.batch-control-tab > div {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -5788,8 +5783,36 @@ sample-file-row .form-group {
   padding-left: 8px;
 }
 
+/* As high as its content needs, within the window. Its text was seen to jump
+   by a pixel while the pointer moved over the check boxes (KIWI-133), which
+   points at a scrolling layer drawn at a fraction of a pixel under the blur
+   dialogs lay over the page: so no blur, no scrolling where it fits, and a
+   margin in multiples of 4px, whole pixels at the usual display scalings. */
+.report-modal .modal {
+  // bslib sets the blur too, with an id selector
+  backdrop-filter: none !important;
+}
+
 .report-modal .modal-dialog {
+  --report-margin: round(4vh, 4px);
   max-width: min(max(900px, 60vw), 95vw);
+  margin: var(--report-margin) auto;
+}
+
+.report-modal .modal-content {
+  max-height: calc(100vh - 2 * var(--report-margin));
+}
+
+.report-modal .modal-body {
+  max-height: none !important;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.report-modal .modal-footer .btn {
+  width: auto;
+  min-width: 120px;
+  white-space: nowrap;
 }
 
 /* The dialog shows one of three states: the options, the progress of the
@@ -5866,7 +5889,7 @@ sample-file-row .form-group {
   padding: 1.5em 0 1em;
 }
 
-.report-done .fas {
+.report-done .fa-circle-check {
   font-size: 2em;
   color: #8bc34a;
 }

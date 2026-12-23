@@ -4115,6 +4115,7 @@ server <- function(
                   relayout_spectrum_labels(
                     session,
                     "overview_annotated_spectrum",
+                    overview_spectrum_plot,
                     input$overview_spectrum_labels,
                     cubic = is.null(input$overview_spectrum_kind) ||
                       input$overview_spectrum_kind == "Cubic"

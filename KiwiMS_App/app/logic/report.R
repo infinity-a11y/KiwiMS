@@ -45,7 +45,7 @@ esc <- function(x) {
   out
 }
 
-# A figure with its title and caption (HTML). `built` skips plotly_build() for
+# A figure with its title and caption, both HTML. `built` skips plotly_build() for
 # figures that already went through it (slim_spectrum()), which is most of the
 # time a large overlay takes.
 #' @export
@@ -63,14 +63,27 @@ report_figure <- function(
   if (!built) {
     plot <- plotly::plotly_build(plot)
   }
+  # A legend plotly has to scroll is cut off on paper
+  legend <- 0
+  if (!isFALSE(plot$x$layout$showlegend)) {
+    rows <- sum(vapply(
+      plot$x$data,
+      function(t) !isFALSE(t$showlegend) && !isFALSE(t$visible),
+      logical(1)
+    ))
+    legend <- min(20 * rows + 80, 1200)
+    height <- max(height, legend)
+  }
   paste0(
     '<figure class="fig ',
     class,
     '"><figcaption><h3>',
-    esc(title),
+    title,
     "</h3>",
     if (length(caption)) paste0("<p>", caption, "</p>"),
-    '</figcaption><div class="kplot" style="height:',
+    '</figcaption><div class="kplot" data-legend="',
+    legend,
+    '" style="height:',
     height,
     'px"></div><script type="application/json">',
     figure_json(plot$x),
@@ -92,11 +105,6 @@ figure_json <- function(x) {
   layout <- x$layout
   layout$width <- NULL
   layout$height <- NULL
-  # Labels the 3D axis does not show still cost plotly.js most of the drawing
-  if (isFALSE(layout$scene$zaxis$showticklabels)) {
-    layout$scene$zaxis$ticktext <- NULL
-    layout$scene$zaxis$tickvals <- list()
-  }
   to_json(list(data = data, layout = layout))
 }
 
@@ -114,9 +122,10 @@ to_json <- function(x) {
   gsub("</", "<\\/", json, fixed = TRUE)
 }
 
-# A table of a data frame. Numeric columns are rounded to `digits` decimals and
-# right-aligned; columns named in `html` are passed through as HTML. `labels`
-# are the column headers as HTML, `wide` gives the table a landscape page.
+# A table of a data frame. Numeric columns are rounded to `digits` decimals (one
+# number, or one per column) and right-aligned; columns named in `html` are
+# passed through as HTML. `title`, `caption` and `labels`, the column headers,
+# are HTML; `wide` gives the table a landscape page.
 #' @export
 report_table <- function(
   df,
@@ -131,28 +140,37 @@ report_table <- function(
     return("")
   }
   numeric <- vapply(df, is.numeric, logical(1))
-  cells <- lapply(names(df), function(col) {
-    v <- df[[col]]
+  digits <- rep_len(digits, ncol(df))
+  cells <- lapply(seq_along(df), function(i) {
+    v <- df[[i]]
     if (is.numeric(v)) {
-      v <- ifelse(
+      # The same number of decimals in the whole column, so the points line up
+      ifelse(
         is.na(v),
         "–",
-        format(round(v, digits), scientific = FALSE, trim = TRUE, drop0trailing = TRUE)
+        format(round(v, digits[i]), scientific = FALSE, trim = TRUE, digits = 15)
       )
-    } else if (!col %in% html) {
-      v <- esc(v)
+    } else if (names(df)[i] %in% html) {
+      v
+    } else {
+      esc(v)
     }
-    v
   })
-  right <- ifelse(numeric | names(df) %in% html, ' class="n"', "")
+  # Names get the room to be read, whatever the number of columns
+  long <- vapply(
+    df,
+    function(v) !is.numeric(v) && any(nchar(gsub("<[^>]*>", "", v)) > 20, na.rm = TRUE),
+    logical(1)
+  )
+  right <- ifelse(numeric, ' class="n"', ifelse(long, ' class="t"', ' class="s"'))
   cells <- Map(function(v, cls) paste0("<td", cls, ">", v, "</td>"), cells, right)
-  sortable <- nrow(df) > 10 && !length(html)
+  sortable <- nrow(df) > 10
 
   paste0(
     '<div class="table-block',
     if (wide) " wide",
     '">',
-    if (length(title)) paste0("<h3>", esc(title), "</h3>"),
+    if (length(title)) paste0("<h3>", title, "</h3>"),
     if (length(caption)) paste0("<p>", caption, "</p>"),
     '<div class="table-scroll"><table',
     if (sortable) ' class="sortable"',
@@ -186,8 +204,9 @@ report_values <- function(rows, title = NULL) {
 #' @export
 report_tiles <- function(tiles) {
   tiles <- Filter(length, tiles)
+  # Full rows where there is room for them: four, or three and three
   paste0(
-    '<div class="tiles">',
+    '<div class="tiles" style="--columns:', if (length(tiles) %in% c(3, 5, 6)) 3 else 4, '">',
     paste0(
       vapply(
         tiles,

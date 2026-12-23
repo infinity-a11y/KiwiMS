@@ -16,6 +16,8 @@ body {
   background: #fff;
   color: var(--ink);
   font: 15px/1.55 "Open Sans", "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
+  /* Sample names are long and may have nowhere to break */
+  overflow-wrap: anywhere;
 }
 h1, h2, h3, p, dl, dd, ol, figure { margin: 0; }
 h2 { font-size: 24px; line-height: 1.3; color: var(--brand); }
@@ -27,7 +29,7 @@ a { color: inherit; }
   background: var(--brand);
   color: #fff;
 }
-.brand { display: flex; align-items: center; gap: 10px; }
+.brand { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .brand svg { width: 34px; height: 34px; background: #fff; border-radius: 50%; padding: 3px; }
 .brand b { font: 600 18px/1 ui-monospace, Consolas, monospace; }
 .brand span { padding-left: 12px; border-left: 1px solid rgb(255 255 255 / 40%); }
@@ -39,15 +41,16 @@ a { color: inherit; }
   background: transparent;
   color: #fff;
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 .brand button:hover, .brand button:focus-visible { background: #fff; color: var(--brand); }
 .brand button:disabled { opacity: .7; cursor: progress; }
-.cover h1 { margin: 26px 0 0; font-size: 34px; line-height: 1.2; overflow-wrap: anywhere; }
+.cover h1 { margin: 26px 0 0; font-size: 34px; line-height: 1.2; }
 .description { max-width: 75ch; margin-top: 10px; }
 .meta { display: flex; flex-wrap: wrap; gap: 12px 40px; margin-top: 22px; }
 .meta dt { font-size: 13px; opacity: .75; }
-.meta dd { font-weight: 600; overflow-wrap: anywhere; }
+.meta dd { font-weight: 600; }
 
 .page {
   display: grid;
@@ -72,12 +75,17 @@ section { margin-bottom: 56px; }
 section > * + * { margin-top: 22px; }
 section h2 + * { margin-top: 16px; }
 h3.group { padding-top: 14px; border-top: 1px solid var(--line); font-size: 19px; color: var(--brand); }
-section p { max-width: 90ch; }
 
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.tiles {
+  display: grid;
+  /* As many as --columns, fewer where they would get too narrow */
+  grid-template-columns: repeat(auto-fill, minmax(max(200px, 100% / var(--columns) - 14px), 1fr));
+  gap: 14px;
+}
 .tile { padding: 14px 16px; border-radius: 8px; background: var(--soft); break-inside: avoid; }
 .tile span, .tile small { display: block; color: var(--muted); font-size: 13px; }
-.tile strong { display: block; font-size: 24px; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tile strong { display: block; font-size: 24px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.tile em { font-size: 16px; font-style: normal; white-space: nowrap; }
 
 .notes { padding: 14px 18px; border-radius: 8px; background: var(--soft); break-inside: avoid; }
 .notes.warn { background: #fdf3e3; }
@@ -85,28 +93,36 @@ section p { max-width: 90ch; }
 .notes ul { margin: 4px 0 0; padding-left: 20px; }
 .notes li + li { margin-top: 4px; }
 
-.values dl { columns: 2 340px; column-gap: 40px; margin-top: 8px; }
+.values dl { columns: 2 300px; column-gap: 40px; margin-top: 8px; }
 .values dl > div {
   display: flex; justify-content: space-between; gap: 20px;
   padding: 7px 0; border-bottom: 1px solid var(--line); break-inside: avoid;
 }
 .values dt { color: var(--muted); }
-.values dd { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.values dd { font-weight: 600; text-align: right; }
 .terms { display: grid; grid-template-columns: max-content minmax(0, 80ch); gap: 8px 28px; }
 .terms dt { font-weight: 600; }
 
-.fig { break-inside: avoid; }
+.fig { break-inside: avoid; min-width: 0; }
+/* The sample a link of the results table led to */
+.fig:target h3 { color: var(--accent); }
 .fig figcaption p, .table-block > p { margin-top: 2px; color: var(--muted); font-size: 14px; }
 .kplot { position: relative; margin-top: 8px; }
 .kplot img { width: 100%; height: 100%; object-fit: contain; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 32px; }
-.grid2 h3 { font-size: 13px; overflow-wrap: anywhere; }
+.grid2 h3 { font-size: 13px; }
+.key ul { margin: 6px 0 0; padding: 0; list-style: none; column-gap: 24px; font-size: 12.5px; }
+.key li { break-inside: avoid; }
+.notes b.name { display: inline-block; }
 
 .table-scroll { max-height: 560px; margin-top: 8px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 th, td { padding: 7px 12px; text-align: left; vertical-align: top; }
 th { position: sticky; top: 0; z-index: 1; background: var(--soft); white-space: nowrap; box-shadow: inset 0 -1px var(--line); }
-td { border-top: 1px solid var(--line); overflow-wrap: anywhere; min-width: 60px; }
+td { border-top: 1px solid var(--line); min-width: 60px; }
+td.t { min-width: 280px; }
+td.s { white-space: nowrap; }
+td a { color: var(--brand); }
 .n { text-align: right; }
 td.n { white-space: nowrap; }
 .sortable th { cursor: pointer; }
@@ -116,12 +132,21 @@ td.n { white-space: nowrap; }
 .log-warn, .log-err { color: var(--warn); }
 footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-size: 13px; }
 
+/* Four tiles are two and two where they do not fit one row */
+@media print, (max-width: 1200px) {
+  .tiles[style*=":4"] { grid-template-columns: repeat(auto-fill, minmax(max(200px, 34%), 1fr)); }
+}
 @media (max-width: 1000px) {
   .page { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px 18px; }
   nav { position: static; }
   .grid2 { grid-template-columns: minmax(0, 1fr); }
   .terms { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .terms dd { margin-bottom: 10px; }
+}
+/* A figure keeps a width it can be read at and scrolls instead */
+@media screen and (max-width: 1000px) {
+  .fig { overflow-x: auto; }
+  .kplot { min-width: 520px; }
 }
 
 @page { size: A4; margin: 14mm 12mm; }
@@ -133,17 +158,31 @@ footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-
   .cover { padding: 24px; border-radius: 8px; }
   .page { display: block; max-width: none; padding: 20px 0 0; }
   section { margin-bottom: 28px; }
-  h2, h3, .fig figcaption, .table-block > p { break-after: avoid; }
+  /* Not a page of its own for the last line */
+  section:last-of-type { margin-bottom: 0; }
+  footer { padding: 10px 0 0; }
+  h2, h2 + p, h3, .fig figcaption, .table-block > p { break-after: avoid; }
+  .screen { display: none; }
   .fig, .kplot { width: 100%; }
+  .grid2 h3 { font-size: 11px; }
+  .terms { display: block; }
+  .terms dt { break-after: avoid; }
+  .terms dd { margin-bottom: 10px; break-inside: avoid; }
   .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
   .table-scroll { max-height: none; overflow: visible; }
   .log { max-height: none; overflow: visible; }
-  .table-block.wide { page: wide; }
+  /* With its heading, which would be left on a page of its own */
+  section:has(.table-block.wide) { page: wide; }
   table { font-size: 8pt; }
   .wide table { font-size: 6.5pt; }
   th { position: static; white-space: normal; }
-  td.n { white-space: normal; }
+  td.n, td.s { white-space: normal; }
+  th.s, td.s { overflow-wrap: break-word; }
   th, td { padding: 3px 5px; min-width: 0; }
+  .wide th, .wide td { padding: 3px 2px; min-width: 35px; }
+  .wide th { font-size: 5.8pt; }
+  .wide td.t { min-width: 90px; }
+  .fig:target h3 { color: inherit; }
   thead { display: table-header-group; }
   tr { break-inside: avoid; }
 }

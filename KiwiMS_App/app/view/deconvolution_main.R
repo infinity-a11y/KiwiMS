@@ -1858,14 +1858,22 @@ server <- function(
       # Show Symbols is isolated: flipping it toggles the marker traces on the
       # figure already on screen (observer below) instead of rebuilding it.
       # Read here, a rebuild for any other reason starts from the current view.
-      show_peak_symbols <- function() {
-        !isFALSE(shiny$isolate(input$spectrum_symbols))
+      # Each view has a switch of its own: a single sample shows its peaks
+      # unless switched off, "Show All" only once switched on.
+      show_peak_symbols <- function(all = FALSE) {
+        shiny$isolate(
+          if (all) {
+            isTRUE(input$spectrum_symbols_all)
+          } else {
+            !isFALSE(input$spectrum_symbols)
+          }
+        )
       }
 
       # The peak markers are the figure's only marker traces (the lines are
       # "lines", the metrics annotations), single sample and "Show All" alike
       set_run_observer("spectrum_symbols", shiny$observeEvent(
-        input$spectrum_symbols,
+        list(input$spectrum_symbols, input$spectrum_symbols_all),
         {
           runjs(sprintf(
             paste0(
@@ -1879,7 +1887,7 @@ server <- function(
               "}"
             ),
             ns("spectrum"),
-            tolower(isTRUE(input$spectrum_symbols))
+            tolower(show_peak_symbols(is_show_all()))
           ))
         },
         ignoreInit = TRUE
@@ -1906,7 +1914,7 @@ server <- function(
           # A legend this long would run into the metrics; hover and the
           # sample axis still name the spectra
           legend_show = length(samples) <= 12,
-          symbols_show = show_peak_symbols(),
+          symbols_show = show_peak_symbols(all = TRUE),
           theme = theme,
           plot_data = data
         )

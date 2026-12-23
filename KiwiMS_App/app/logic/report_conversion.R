@@ -204,7 +204,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
     local({
       key <- key
       title <- if (length(complexes) > 1) paste("Kinetics –", key) else "Binding kinetics"
-      id <- paste0("kinetics_", gsub("[^A-Za-z0-9]+", "_", key))
+      id <- paste0("kinetics_", match(key, complexes))
       kin <- NULL
       prepare <- function() {
         if (is.null(kin)) {
@@ -253,7 +253,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
     for (protein in proteins) {
       local({
         protein <- protein
-        id <- paste0("binding_", gsub("[^A-Za-z0-9]+", "_", protein))
+        id <- paste0("binding_", match(protein, proteins))
         title <- if (length(proteins) > 1) paste("Binding –", protein) else "Relative binding"
         cmps <- choices$compounds[[protein]]$compound
         if (has("overview_cmp_dist")) {
@@ -263,7 +263,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
         }
         if (has("overview_spectrum")) {
           add(id, title, paste("Spectra,", protein), function() {
-            conv_overview_spectra(ctx, protein, cmps)
+            conv_overview_spectra(ctx, protein, cmps, single = length(samples) > 0)
           })
         }
       })
@@ -314,7 +314,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
     add("log", "Protocol log", "Protocol log", function() {
       paste0(
         "<p>What the analysis reported while it ran.</p><div class=\"log\">",
-        gsub("<br>", "\n", ctx$log, fixed = TRUE),
+        log_html(ctx$log),
         "</div>"
       )
     })
@@ -335,6 +335,17 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
   )
 }
 
+# The log is HTML for the spans that colour its alerts and warnings, but names
+# are in it as they were declared: any other markup is shown, not run
+log_html <- function(log) {
+  gsub(
+    '<(?!/span>|span class="log-(warn|err)"( style="font-weight: bold;")?>)',
+    "&lt;",
+    gsub("<br>", "\n", log, fixed = TRUE),
+    perl = TRUE
+  )
+}
+
 # Summary ----
 
 conv_tiles <- function(ctx) {
@@ -348,7 +359,10 @@ conv_tiles <- function(ctx) {
     if (!length(x)) {
       return(c("–", ""))
     }
-    c(sprintf("%.1f %%", mean(x)), sprintf("± %.1f SD", stats::sd(x)))
+    c(
+      sprintf("%.1f %%", mean(x)),
+      if (length(x) > 1) sprintf("± %.1f SD", stats::sd(x)) else ""
+    )
   }
   correct <- mean_sd(one_row$`Correct [%]`)
   unmatched <- mean_sd(one_row$`Unmatched [%]`)
@@ -392,9 +406,9 @@ conv_summary_notes <- function(ctx, choices) {
   no_hit <- unlist(lapply(choices$compounds, function(d) d$compound[!d$hit]))
   if (length(no_hit)) {
     notes <- c(notes, paste0(
-      "Declared without a single hit: <b>",
-      paste(esc(unique(no_hit)), collapse = ", "),
-      "</b>."
+      "Declared without a single hit: ",
+      paste0("<b class=\"name\">", esc(unique(no_hit)), "</b>", collapse = ", "),
+      "."
     ))
   }
   excluded <- ctx$excluded_samples
@@ -505,8 +519,8 @@ conv_kinetics_summary <- function(kin, key, name_complex) {
       }
       c(
         if (row == "kinact") "k<sub>inact</sub>" else "K<sub>I</sub>",
-        paste(fmt(res$Params[row, 1]), unit),
-        paste("±", fmt(res$Params[row, 2]), conv_ci(res$Params_CI[row, ]))
+        conv_with_unit(fmt(res$Params[row, 1]), unit),
+        paste0("± ", fmt(res$Params[row, 2]), conv_ci(res$Params_CI[row, ]))
       )
     }
     report_tiles(list(
@@ -514,8 +528,11 @@ conv_kinetics_summary <- function(kin, key, name_complex) {
       nd("KI", view$conc_unit),
       c(
         "k<sub>inact</sub>/K<sub>I</sub>",
-        paste(fmt(ratio[["Estimate"]]), paste0(view$time_unit, "⁻¹ ", view$conc_unit, "⁻¹")),
-        paste(
+        conv_with_unit(
+          fmt(ratio[["Estimate"]]),
+          paste0(view$time_unit, "⁻¹ ", view$conc_unit, "⁻¹")
+        ),
+        paste0(
           if (!is.na(ratio[["Std. Error"]])) paste("±", fmt(ratio[["Std. Error"]])),
           conv_ci(ratio[c("CI 2.5%", "CI 97.5%")])
         )
@@ -538,11 +555,15 @@ conv_kinetics_summary <- function(kin, key, name_complex) {
   )
 }
 
+conv_with_unit <- function(value, unit) {
+  paste0(value, " <em>", unit, "</em>")
+}
+
 conv_ci <- function(ci) {
   if (any(is.na(ci))) {
     return("")
   }
-  paste0("95% CI ", fmt_sci_html(ci[1]), " – ", fmt_sci_html(ci[2]))
+  paste0("<br>95% CI ", fmt_sci_html(ci[1]), " – ", fmt_sci_html(ci[2]))
 }
 
 conv_kinetics_notes <- function(kin) {
@@ -661,8 +682,15 @@ conv_kobs_table <- function(kin) {
       paste0("SE [", unit$time_unit, "⁻¹]"),
       "Plateau [%]"
     ),
-    digits = 3
+    # Three significant digits of the smallest value: a rate per second is
+    # thousandths of one per minute
+    digits = c(0, significant_decimals(out$kobs), significant_decimals(out$se), 1)
   )
+}
+
+significant_decimals <- function(x) {
+  x <- abs(x[is.finite(x) & x != 0])
+  if (!length(x)) 2 else min(max(2 - floor(log10(min(x))), 0), 10)
 }
 
 conv_diagnostics <- function(kin, elements) {
@@ -785,7 +813,7 @@ conv_proteoforms <- function(ctx, kin, elements) {
       "Proteoform kinetics",
       "Each species against the pooled fit of the whole protein.",
       html = names(tbl),
-      labels = names(tbl)
+      labels = gsub(" ?<sub>(&thinsp;)?", "<sub>", names(tbl))
     ))
   }
   limits <- unique(stats::na.omit(proteoform_limit_note(binding$limit)))
@@ -799,6 +827,7 @@ conv_proteoforms <- function(ctx, kin, elements) {
 # Binding ----
 
 conv_distribution <- function(ctx, protein, compounds) {
+  shown <- ctx$hits$Protein %in% protein & ctx$hits$`Cmp Name` %in% compounds
   plot <- overview_compound_distribution(
     hits_summary = ctx$hits,
     protein = protein,
@@ -806,7 +835,13 @@ conv_distribution <- function(ctx, protein, compounds) {
     color_variable = "Samples",
     truncate_names = TRUE,
     key = ctx$key,
-    distribution_scale = NULL,
+    # The full scale lines up with the axis of the unmatched signal; weak
+    # binding would be flat on it
+    distribution_scale = if (
+      max(ctx$hits$`Tot. Binding [%]`[shown], 0, na.rm = TRUE) > 50
+    ) {
+      "100"
+    },
     distribution_labels = length(unique(ctx$hits$`Sample ID`)) <= 40,
     sample_order = ctx$key$samples,
     colors = overview_colors(
@@ -821,6 +856,21 @@ conv_distribution <- function(ctx, protein, compounds) {
       type = "warn"
     ))
   }
+  # Bars too small for a readable text go without
+  plot <- plotly::plotly_build(
+    plotly::layout(plot, uniformtext = list(minsize = 9, mode = "hide"))
+  )
+  # The outline of a bar a few pixels wide covers its colour
+  if (length(unique(ctx$hits$`Sample ID`[shown])) > 100) {
+    plot$x$data <- lapply(plot$x$data, function(trace) {
+      if (identical(trace$type, "bar")) {
+        trace$marker$line$width <- 0
+      } else {
+        trace$marker$size <- 5
+      }
+      trace
+    })
+  }
   report_figure(
     plot,
     "Binding per sample",
@@ -828,11 +878,12 @@ conv_distribution <- function(ctx, protein, compounds) {
       "Stacked by stoichiometry. A circle marks the share of the signal no",
       "declared mass explains."
     ),
-    height = 420
+    height = 420,
+    built = TRUE
   )
 }
 
-conv_overview_spectra <- function(ctx, protein, compounds) {
+conv_overview_spectra <- function(ctx, protein, compounds, single = FALSE) {
   hits <- ctx$hits
   subset <- overview_subset(hits, protein, compounds)
   samples <- spectrum_sample_ids(subset, "Protein", protein, by_mean = TRUE)
@@ -878,7 +929,7 @@ conv_overview_spectra <- function(ctx, protein, compounds) {
       "%d samples of %s on the same axes; markers name the species found%s.",
       length(samples),
       esc(protein),
-      if (length(samples) <= 12) "" else " (see the single spectra below)"
+      if (single && length(samples) > 12) " (see the single spectra below)" else ""
     ),
     height = 480,
     built = TRUE
@@ -906,7 +957,7 @@ conv_sample_spectra <- function(ctx, samples) {
           color_variable = "Compounds",
           show_mass_diff = TRUE
         ),
-        s,
+        esc(s),
         height = 300,
         built = TRUE
       )
@@ -931,7 +982,17 @@ conv_quality <- function(ctx, elements) {
       stats_scatter = list(
         "Binding vs. hit rate",
         "A sample with high binding and a low hit rate deserves a look at its spectrum.",
-        function() stats_scatter(raw, group_by = "Protein", key = ctx$key, show = "Correct")
+        # The legend above the plot: beside it, long names take half the figure
+        function() {
+          stats_scatter(raw, group_by = "Protein", key = ctx$key, show = "Correct") |>
+            plotly::layout(
+              legend = list(
+                orientation = "h", xref = "paper",
+                x = 0, xanchor = "left", y = 1.02, yanchor = "bottom"
+              ),
+              margin = list(r = 95)
+            )
+        }
       ),
       stats_boxplot = list(
         "Hit rate summary",
@@ -978,20 +1039,41 @@ conv_plate_maps <- function(ctx, elements) {
     batch_heatmap_concentration = "Concentration",
     batch_heatmap_time = "Time"
   )
+  keys <- character(0)
   figures <- vapply(
     elements,
     function(el) {
-      report_figure(
-        batch_plate_heatmap(raw, variable = variables[[el]], key = ctx$key),
-        labels[[el]],
-        height = 330
+      plot <- plotly::plotly_build(
+        batch_plate_heatmap(raw, variable = variables[[el]], key = ctx$key)
       )
+      # The wells carry numbers when there are many names. A legend longer
+      # than the plate is high is a list under the maps instead.
+      numbered <- vapply(
+        plot$x$data,
+        function(t) isTRUE(t$showlegend) && grepl("^[0-9]+ \u00b7 ", t$name %||% ""),
+        logical(1)
+      )
+      if (sum(numbered) > 12) {
+        names <- vapply(plot$x$data[numbered], function(t) t$name, "")
+        keys <<- c(keys, paste0(
+          '<div class="key"><h3>', labels[[el]], " by number</h3>",
+          '<ul style="columns:', ceiling(min(max(nchar(names)), 60) * 0.9), 'ch">',
+          paste0("<li>", esc(names), "</li>", collapse = ""),
+          "</ul></div>"
+        ))
+        plot$x$data[numbered] <- lapply(plot$x$data[numbered], function(t) {
+          t$showlegend <- FALSE
+          t
+        })
+      }
+      report_figure(plot, labels[[el]], height = 330, built = TRUE)
     },
     character(1)
   )
   paste0(
     "<p>Every sample on its well, so a position effect stands out.</p>",
-    '<div class="grid2">', paste(figures, collapse = "\n"), "</div>"
+    '<div class="grid2">', paste(figures, collapse = "\n"), "</div>",
+    paste(keys, collapse = "\n")
   )
 }
 
@@ -1010,6 +1092,7 @@ conv_hits_table <- function(ctx) {
     ctx$sample_table,
     ctx$result_list$max_multiples
   )
+  tbl$truncSample_ID <- NULL
   report_table(
     tbl,
     caption = paste(

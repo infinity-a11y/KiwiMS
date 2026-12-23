@@ -3380,7 +3380,13 @@ summarise_decon_metrics <- function(db_path, samples) {
   # A statistic is identified by its position within the sample's rows, as
   # in read_decon_metrics()
   rows$idx <- stats::ave(seq_len(nrow(rows)), rows$sample, FUN = seq_along)
-  rows <- rows[rows$idx <= length(decon_metric_labels), ]
+  # A statistic UniDec could not determine for a sample is left out of the mean
+  rows <- rows[
+    rows$idx <= length(decon_metric_labels) & is.finite(rows$Value),
+  ]
+  if (nrow(rows) == 0) {
+    return(empty)
+  }
   idx <- sort(unique(rows$idx))
   mean_v <- vapply(idx, function(i) mean(rows$Value[rows$idx == i]), 0)
   sd_v <- vapply(
