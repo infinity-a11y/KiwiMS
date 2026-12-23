@@ -18,7 +18,6 @@
 box::use(
   processx[process],
   shiny,
-  shinyWidgets,
   shinyjs[disable, enable],
 )
 
@@ -213,9 +212,6 @@ collect_folder_dialog <- function(handle) {
 #' Returns a reactive holding the most recent selection, character() until the
 #' user picks something - the same shape parseDirPath() returned.
 #'
-#' @param on_unavailable Called when no dialog could be opened. Defaults to a
-#'   toast: without it the button is a dead control (the dialog cannot start
-#'   when powershell.exe is blocked and the exe is missing).
 #' @export
 folder_picker <- function(
   input,
@@ -227,22 +223,7 @@ folder_picker <- function(
   files_only = FALSE,
   on_unavailable = NULL
 ) {
-  report_unavailable <- function() {
-    if (is.function(on_unavailable)) {
-      on_unavailable()
-    } else {
-      shinyWidgets::show_toast(
-        "Could not open the selection dialog.",
-        type = "error",
-        timer = 6000
-      )
-    }
-  }
-
   selected <- shiny::reactiveVal(character())
-  # Bumped on every confirmed pick so that picking the same path again still
-  # invalidates: a reactiveVal set to the value it already holds does not.
-  picks <- shiny::reactiveVal(0L)
   state <- shiny::reactiveValues(handle = NULL, open = FALSE)
 
   shiny::observeEvent(input[[id]], {
@@ -257,7 +238,7 @@ folder_picker <- function(
 
     if (is.null(handle)) {
       message("[WARN] Could not open the folder dialog.")
-      report_unavailable()
+      if (is.function(on_unavailable)) on_unavailable()
       return()
     }
 
@@ -283,15 +264,11 @@ folder_picker <- function(
 
     if (identical(res$status, "ok")) {
       selected(res$path)
-      picks(shiny::isolate(picks()) + 1L)
     } else if (identical(res$status, "error")) {
       message("[WARN] Folder dialog exited without returning a selection.")
-      report_unavailable()
+      if (is.function(on_unavailable)) on_unavailable()
     }
   })
 
-  shiny::reactive({
-    picks()
-    selected()
-  })
+  shiny::reactive(selected())
 }
