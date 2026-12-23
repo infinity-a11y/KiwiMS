@@ -5,7 +5,7 @@ box::use(
   app/logic/report[report_table],
   app/logic/report_conversion,
   app/logic/report_deconvolution[decon_report, decon_report_elements],
-  app/logic/deconvolution_functions[plate_layout],
+  app/logic/deconvolution_functions[plate_layout, summarise_decon_metrics],
 )
 
 test_that("a report table escapes names and lines up its numbers", {
@@ -18,6 +18,10 @@ test_that("a report table escapes names and lines up its numbers", {
   expect_match(html, '<td class="n">1.5</td>', fixed = TRUE)
   expect_match(html, '<td class="n">20.0</td>', fixed = TRUE)
   expect_match(html, '<td class="n">–</td>', fixed = TRUE)
+  # digits = NA: small concentrations keep their decimals
+  html <- report_table(data.frame(Conc = c(0.0285, 1000)), digits = NA)
+  expect_match(html, ">0.0285<", fixed = TRUE)
+  expect_match(html, ">1000<", fixed = TRUE)
 })
 
 test_that("the protocol log keeps its warnings but no other markup", {
@@ -85,6 +89,9 @@ test_that("the deconvolution report links samples, averages metrics and marks no
   # KIWI-136: the missing value is left out of the mean
   metrics <- paste(unlist(html[sections == "metrics"]), collapse = "")
   expect_match(metrics, "2.00 ± 1.41", fixed = TRUE)
+
+  # One sample has no spread
+  expect_no_match(paste(unlist(summarise_decon_metrics(db, "s2")), collapse = ""), "±")
 
   # KIWI-135
   expect_no_match(all, "Main Peak", ignore.case = TRUE)

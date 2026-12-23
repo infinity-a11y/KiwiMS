@@ -403,11 +403,15 @@ conv_summary_notes <- function(ctx, choices) {
       nd
     ))
   }
-  no_hit <- unlist(lapply(choices$compounds, function(d) d$compound[!d$hit]))
+  # A compound may miss one protein and bind another
+  no_hit <- setdiff(
+    unlist(lapply(choices$compounds, function(d) d$compound[!d$hit])),
+    unlist(lapply(choices$compounds, function(d) d$compound[d$hit]))
+  )
   if (length(no_hit)) {
     notes <- c(notes, paste0(
       "Declared without a single hit: ",
-      paste0("<b class=\"name\">", esc(unique(no_hit)), "</b>", collapse = ", "),
+      paste0("<b class=\"name\">", esc(no_hit), "</b>", collapse = ", "),
       "."
     ))
   }
@@ -703,8 +707,8 @@ conv_diagnostics <- function(kin, elements) {
       el,
       diag_residuals = list(
         "Global fit residuals",
-        "Measured minus fitted binding. A pattern points at a model that does not hold.",
-        function() make_kinetics_residual_plot(res, kin$colors, kin$units, "light", kin$symbols)
+        "Measured minus fitted binding, ±2 SD dotted. A trend means a poor fit.",
+        function() make_kinetics_residual_plot(res, kin$colors, kin$units, "light", kin$symbols, label_sd = FALSE)
       ),
       diag_plateaus = list(
         "Plateau per concentration",
@@ -813,7 +817,7 @@ conv_proteoforms <- function(ctx, kin, elements) {
       "Proteoform kinetics",
       "Each species against the pooled fit of the whole protein.",
       html = names(tbl),
-      labels = gsub(" ?<sub>(&thinsp;)?", "<sub>", names(tbl))
+      labels = gsub(" ?<sub>(&thinsp;| )?", "<sub>", names(tbl))
     ))
   }
   limits <- unique(stats::na.omit(proteoform_limit_note(binding$limit)))
@@ -860,6 +864,14 @@ conv_distribution <- function(ctx, protein, compounds) {
   plot <- plotly::plotly_build(
     plotly::layout(plot, uniformtext = list(minsize = 9, mode = "hide"))
   )
+  # The total of a full bar stands above the plot, below the legend
+  plot$x$layout$legend$y <- 1.08
+  plot$x$data <- lapply(plot$x$data, function(trace) {
+    if (identical(trace$mode, "text")) {
+      trace$cliponaxis <- FALSE
+    }
+    trace
+  })
   # The outline of a bar a few pixels wide covers its colour
   if (length(unique(ctx$hits$`Sample ID`[shown])) > 100) {
     plot$x$data <- lapply(plot$x$data, function(trace) {
@@ -941,22 +953,27 @@ conv_sample_spectra <- function(ctx, samples) {
     samples,
     function(s) {
       tbl <- ctx$hits[ctx$hits$`Sample ID` == s, , drop = FALSE]
-      report_figure(
-        spectrum_plot(
-          sample = ctx$result_list$deconvolution[[s]],
-          color_cmp = overview_colors(
-            ctx$hits,
-            unique(tbl$Protein)[1],
-            unique(stats::na.omit(tbl$`Cmp Name`)),
-            variable = "Compounds",
-            key = ctx$key
-          ),
-          symbol_cmp = key_marker_symbols(
-            ctx$key, "Compounds", unique(stats::na.omit(tbl$`Cmp Name`))
-          ),
-          color_variable = "Compounds",
-          show_mass_diff = TRUE
+      plot <- spectrum_plot(
+        sample = ctx$result_list$deconvolution[[s]],
+        color_cmp = overview_colors(
+          ctx$hits,
+          unique(tbl$Protein)[1],
+          unique(stats::na.omit(tbl$`Cmp Name`)),
+          variable = "Compounds",
+          key = ctx$key
         ),
+        symbol_cmp = key_marker_symbols(
+          ctx$key, "Compounds", unique(stats::na.omit(tbl$`Cmp Name`))
+        ),
+        color_variable = "Compounds",
+        show_mass_diff = TRUE,
+        # Room for the label of each
+        diff_spacing = 13
+      )
+      # The brackets stand above 100 %
+      plot$x$layout$yaxis$tickvals <- seq(0, 100, 20)
+      report_figure(
+        plot,
         esc(s),
         height = 300,
         built = TRUE
@@ -984,7 +1001,10 @@ conv_quality <- function(ctx, elements) {
         "A sample with high binding and a low hit rate deserves a look at its spectrum.",
         # The legend above the plot: beside it, long names take half the figure
         function() {
-          stats_scatter(raw, group_by = "Protein", key = ctx$key, show = "Correct") |>
+          stats_scatter(
+            raw,
+            group_by = "Protein", key = ctx$key, show = "Correct", jitter = 0
+          ) |>
             plotly::layout(
               legend = list(
                 orientation = "h", xref = "paper",
@@ -1099,6 +1119,8 @@ conv_hits_table <- function(ctx) {
       "One row per sample, as the Sample View shows it. Binding values are",
       "percentages of the protein signal."
     ),
+    # Concentrations and times as declared
+    digits = ifelse(names(tbl) %in% ctx$units, NA, 2),
     wide = TRUE
   )
 }

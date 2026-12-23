@@ -7667,7 +7667,8 @@ make_kinetics_residual_plot <- function(
   colors,
   units,
   theme = "light",
-  symbol_map = NULL
+  symbol_map = NULL,
+  label_sd = TRUE
 ) {
   pts <- kinact_ki_result$Points
   if (is.null(pts) || nrow(pts) == 0) {
@@ -7814,7 +7815,7 @@ make_kinetics_residual_plot <- function(
       guide(spread, "dot"),
       guide(-spread, "dot")
     ),
-    annotations = list(list(
+    annotations = if (label_sd) list(list(
       x = 1,
       y = spread,
       xref = "paper",
@@ -9309,13 +9310,16 @@ compute_kinact_ki <- function(
       "Saturation not reached",
       sprintf(
         paste(
-          "k_obs rises linearly up to the highest concentration (%s %s;",
-          "curvature p = %s). kinact and KI cannot be separated —",
-          "only kinact/KI is determined."
+          "k_obs rises linearly up to the highest concentration (%s %s%s).",
+          "kinact and KI cannot be separated — only kinact/KI is determined."
         ),
         fmt_log(conc_max),
         conc_unit,
-        fmt_log(p_curvature, 2)
+        if (is.finite(p_curvature)) {
+          paste("; curvature p =", fmt_log(p_curvature, 2))
+        } else {
+          ""
+        }
       )
     ))
   } else if (status == "ki_undetermined") {
@@ -10784,11 +10788,11 @@ multiple_spectra <- function(
     )]
   }
 
-  # Condition on data size
+  # Condition on data size; a sample without a peak has a spectrum all the same
+  n_levels <- nlevels(spectrum_data$z)
   if (is.null(labels_show)) {
-    z_chr <- as.character(peaks_data$z)
-    labels_show <- (length(unique(z_chr)) <= 8 &
-      (length(z_chr) == 0 || max(nchar(z_chr)) <= 20)) |
+    labels_show <- (n_levels <= 8 &
+      max(nchar(levels(spectrum_data$z))) <= 20) |
       isTRUE(time)
   }
 
@@ -11011,6 +11015,8 @@ multiple_spectra <- function(
         plot <- do.call(plotly::add_trace, args)
       }
 
+    }
+    if (!time) {
       # The spectra are the time points of one concentration in time
       # mode; the marker rows above them need no title of their own.
       # Set on the first trace after the final build (end of function).
@@ -11060,7 +11066,7 @@ multiple_spectra <- function(
           aspectratio = list(
             x = 1,
             y = 1,
-            z = ifelse(length(unique(peaks_data$z)) <= 3, 0.3, 1.0)
+            z = ifelse(n_levels <= 3, 0.3, 1.0)
           ),
           xaxis = list(
             title = "Mass [Da]",
@@ -11121,20 +11127,19 @@ multiple_spectra <- function(
               # With no legend there is nothing to dodge and the spectrum sits
               # centred; see spectrum_legend_camera_x.
               x = if (legend_show) spectrum_legend_camera_x else 0,
-              y = ifelse(length(unique(peaks_data$z)) < 4, 0.075, -0.05),
+              y = ifelse(n_levels < 4, 0.075, -0.05),
               z = 0.05
             ),
-            # eye = if (length(unique(peaks_data$z)) <= 8) {
-            eye = if (length(unique(peaks_data$z)) <= 3) {
+            eye = if (n_levels <= 3) {
               list(
                 x = 1 +
-                  length(unique(peaks_data$z)) / 20 +
+                  n_levels / 20 +
                   ifelse(labels_show, 0.2, 0),
                 y = 0.7 +
-                  length(unique(peaks_data$z)) / 20 +
+                  n_levels / 20 +
                   ifelse(labels_show, 0.2, 0),
                 z = 1 +
-                  length(unique(peaks_data$z)) / 20 +
+                  n_levels / 20 +
                   ifelse(labels_show, 0.2, 0)
               )
             } else {
@@ -11247,6 +11252,8 @@ multiple_spectra <- function(
         plot_2d <- do.call(plotly::add_trace, args)
       }
 
+    }
+    if (nrow(peaks_data) > 0 || !time) {
       # As in the cubic branch: set after the final build
       group_title <- list(
         text = if (time) {
@@ -15579,7 +15586,9 @@ stats_scatter <- function(
   group_by = NULL,
   key = NULL,
   theme = "light",
-  show = "Correct"
+  show = "Correct",
+  # Points are moved by up to this much, so that equal ones show
+  jitter = 0.6
 ) {
   metric_col <- if (show == "Unmatched") "% Unmatched" else "% Correct"
   metric_label <- if (show == "Unmatched") "Unmatched [%]" else "Correct [%]"
@@ -15656,8 +15665,8 @@ stats_scatter <- function(
     sub_df <- dplyr::filter(df, .data[[group_by]] == grp)
     sub_df <- sub_df |>
       dplyr::mutate(
-        x_plot = `Total % Binding` + stats::runif(dplyr::n(), -0.6, 0.6),
-        y_plot = .data[[metric_col]] + stats::runif(dplyr::n(), -0.6, 0.6),
+        x_plot = `Total % Binding` + stats::runif(dplyr::n(), -jitter, jitter),
+        y_plot = .data[[metric_col]] + stats::runif(dplyr::n(), -jitter, jitter),
         tooltip = paste0(
           Sample,
           "<br>",
@@ -16347,9 +16356,13 @@ batch_plate_heatmap <- function(
     full_scale <- variable %in% pct_vars && scale_mode == "min100"
     zmin <- if (full_scale) 0 else min(z_mat, na.rm = TRUE)
     zmax <- if (full_scale) 100 else max(z_mat, na.rm = TRUE)
-    if (!is.finite(zmin) || !is.finite(zmax) || zmin == zmax) {
+    if (!is.finite(zmin) || !is.finite(zmax)) {
       zmin <- 0
       zmax <- 1
+    } else if (zmin == zmax) {
+      # One value in all wells: a scale that has it
+      zmin <- if (variable %in% pct_vars) 0 else zmin - 1
+      zmax <- if (variable %in% pct_vars) 100 else zmax + 1
     }
     cs <- ramp_colorscale(numeric_ramps[[variable]], theme)
     show_scale <- TRUE

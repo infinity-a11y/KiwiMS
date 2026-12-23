@@ -121,7 +121,7 @@ th, td { padding: 7px 12px; text-align: left; vertical-align: top; }
 th { position: sticky; top: 0; z-index: 1; background: var(--soft); white-space: nowrap; box-shadow: inset 0 -1px var(--line); }
 td { border-top: 1px solid var(--line); min-width: 60px; }
 td.t { min-width: 280px; }
-td.s { white-space: nowrap; }
+td.s, td.m { white-space: nowrap; }
 td a { color: var(--brand); }
 .n { text-align: right; }
 td.n { white-space: nowrap; }
@@ -165,6 +165,9 @@ footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-
   .screen { display: none; }
   .fig, .kplot { width: 100%; }
   .grid2 h3 { font-size: 11px; }
+  .grid2 figcaption p { font-size: 10.5px; }
+  .tiles { break-inside: avoid; }
+  .key ul { font-size: 8pt; line-height: 1.35; }
   .terms { display: block; }
   .terms dt { break-after: avoid; }
   .terms dd { margin-bottom: 10px; break-inside: avoid; }
@@ -176,12 +179,13 @@ footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-
   table { font-size: 8pt; }
   .wide table { font-size: 6.5pt; }
   th { position: static; white-space: normal; }
-  td.n, td.s { white-space: normal; }
-  th.s, td.s { overflow-wrap: break-word; }
+  td.n, td.s, td.m { white-space: normal; }
+  th, td.s { overflow-wrap: break-word; }
+  .wide th.n { overflow-wrap: anywhere; }
   th, td { padding: 3px 5px; min-width: 0; }
   .wide th, .wide td { padding: 3px 2px; min-width: 35px; }
   .wide th { font-size: 5.8pt; }
-  .wide td.t { min-width: 90px; }
+  .wide td.m, .wide td.t { min-width: 90px; }
   .fig:target h3 { color: inherit; }
   thead { display: table-header-group; }
   tr { break-inside: avoid; }

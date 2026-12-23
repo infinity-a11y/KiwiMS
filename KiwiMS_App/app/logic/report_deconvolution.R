@@ -419,10 +419,10 @@ failure_notes <- function(db, failed) {
   report_notes(
     vapply(
       split(failed, factor(causes, levels = unique(causes))),
-      function(s) paste(esc(s), collapse = ", "),
+      function(s) paste0('<b class="name">', esc(s), "</b>", collapse = ", "),
       character(1)
     ) |>
-      (\(s) paste0("<b>", s, "</b>: ", esc(names(s))))(),
+      (\(s) paste0(s, ": ", esc(names(s))))(),
     sprintf(
       "%d %s could not be deconvoluted",
       length(failed),
@@ -501,6 +501,8 @@ decon_overlay <- function(data, kind) {
     color_cmp = stats::setNames(sample_colors(n, "light"), names(data)),
     color_variable = "Samples",
     legend_show = n <= 12,
+    # The legend names the samples
+    labels_show = FALSE,
     # The peaks of a whole run cover its spectra
     symbols_show = FALSE,
     theme = "light",
@@ -509,7 +511,9 @@ decon_overlay <- function(data, kind) {
   if (kind == "cubic") {
     # Moved aside for a legend that lies over the scene in the app's cards.
     # Here it stands beside the scene, whose edge would cut the axes off.
-    plot$x$layout$scene$camera$center$x <- 0
+    # And as far away for two samples as for many, for the same reason.
+    plot$x$layout$scene$camera$center <- list(x = 0, y = -0.05, z = 0.05)
+    plot$x$layout$scene$camera$eye <- list(x = 1.13, y = 0.74, z = 1.58)
   }
   report_figure(
     plot,

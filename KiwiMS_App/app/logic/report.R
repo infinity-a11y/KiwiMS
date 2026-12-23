@@ -144,11 +144,16 @@ report_table <- function(
   cells <- lapply(seq_along(df), function(i) {
     v <- df[[i]]
     if (is.numeric(v)) {
-      # The same number of decimals in the whole column, so the points line up
+      # The same number of decimals in the whole column, so the points line up,
+      # or, with NA, as many as each value has
       ifelse(
         is.na(v),
         "–",
-        format(round(v, digits[i]), scientific = FALSE, trim = TRUE, digits = 15)
+        if (is.na(digits[i])) {
+          vapply(v, format, "", digits = 6, scientific = FALSE)
+        } else {
+          format(round(v, digits[i]), scientific = FALSE, trim = TRUE, digits = 15)
+        }
       )
     } else if (names(df)[i] %in% html) {
       v
@@ -157,12 +162,13 @@ report_table <- function(
     }
   })
   # Names get the room to be read, whatever the number of columns
-  long <- vapply(
+  chars <- vapply(
     df,
-    function(v) !is.numeric(v) && any(nchar(gsub("<[^>]*>", "", v)) > 20, na.rm = TRUE),
-    logical(1)
+    function(v) max(0, nchar(gsub("<[^>]*>", "", v)), na.rm = TRUE),
+    numeric(1)
   )
-  right <- ifelse(numeric, ' class="n"', ifelse(long, ' class="t"', ' class="s"'))
+  text <- ifelse(chars > 40, "t", ifelse(chars > 20, "m", "s"))
+  right <- sprintf(' class="%s"', ifelse(numeric, "n", text))
   cells <- Map(function(v, cls) paste0("<td", cls, ">", v, "</td>"), cells, right)
   sortable <- nrow(df) > 10
 
