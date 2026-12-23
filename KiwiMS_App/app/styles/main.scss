@@ -5373,7 +5373,7 @@ sample-file-row .form-group {
 
 /* Settings modal */
 .settings-modal .modal-dialog {
-  max-width: min(1000px, 95vw);
+  max-width: min(max(1000px, 70vw), 95vw);
 }
 
 .settings-modal-hint {
