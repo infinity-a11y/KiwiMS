@@ -4156,8 +4156,24 @@ html body.swal2-toast-shown .swal2-container {
    ========================================================================== */
 
 .show-advanced-ui {
-  height: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   align-content: end;
+  justify-content: space-between;
+  gap: 8px 4px;
+  height: 100%;
+  padding-bottom: 12px;
+}
+
+.show-advanced-ui .form-group {
+  width: auto;
+  margin: 0;
+}
+
+.show-advanced-ui .checkbox {
+  min-height: 0;
+  margin: 0;
 }
 
 .deconvolution-title {
