@@ -2,6 +2,7 @@
 
 box::use(
   app/logic/user_settings[
+    ADD_SETTINGS_PROFILE,
     DEFAULT_SETTINGS_PROFILE,
     active_settings_profile,
     active_settings_profile_changed,
@@ -16,6 +17,8 @@ box::use(
     resolve_kinetics_settings,
     save_user_settings,
     set_active_settings_profile,
+    settings_profile_choices,
+    settings_profile_name_problem,
   ],
   app/logic/conversion_constants[hit_preference_rules, kinetics_settings],
 )
@@ -376,6 +379,33 @@ test_that("profiles are renamed and deleted, the default never", {
   expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
 })
 
+test_that("the profile list ends with the entry adding one", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  # A profile named like the entry's value is stored trimmed, so it stays apart
+  save_user_settings(list(peak_tolerance = 9), ADD_SETTINGS_PROFILE)
+  choices <- settings_profile_choices()
+  expect_identical(unname(choices[length(choices)]), ADD_SETTINGS_PROFILE)
+  expect_false(ADD_SETTINGS_PROFILE %in% list_settings_profiles())
+  expect_false(anyDuplicated(choices) > 0)
+})
+
+test_that("unusable profile names are refused with a reason", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  save_user_settings(list(peak_tolerance = 9), "Intact")
+
+  expect_match(settings_profile_name_problem(NULL), "Enter")
+  expect_match(settings_profile_name_problem("  "), "Enter")
+  expect_match(settings_profile_name_problem(" default "), "in use")
+  expect_match(settings_profile_name_problem("intact"), "in use")
+  expect_match(settings_profile_name_problem("add new\u2026"), "reserved")
+  expect_identical(settings_profile_name_problem("Denatured"), "")
+
+  # A profile being renamed may keep its own name, or change only its case
+  expect_identical(settings_profile_name_problem("Intact", "Intact"), "")
+  expect_true(rename_settings_profile("Intact", "intact"))
+  expect_identical(active_settings_profile(), "intact")
+})
+
 # Each default of the Settings modal needs three parts that are written apart
 # from each other: the input in the modal, the reset handler, and the branch in
 # the save handler. "Sample rate" had only the reset, so the stored value could
@@ -404,7 +434,7 @@ test_that("every default the Settings modal resets has an input and is saved", {
   # Only the save handler counts as "read back": every key also has a
   # *_feedback renderUI that reads its input, so searching all of main.R would
   # pass even with the save branch deleted.
-  save_body <- body_of("shiny\\$observeEvent\\(input\\$save_settings, \\{")
+  save_body <- body_of("save_settings_fields <- function\\(profile = NULL\\) \\{")
   expect_match(save_body, "current\\$deconv_peakthresh")
 
   for (fn in c("do_reset_deconv", "do_reset_conv")) {
