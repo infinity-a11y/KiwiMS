@@ -3975,14 +3975,14 @@ server <- function(id) {
                 shiny$tags$td(shiny$tags$code("Compound_Concentration")),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "Numeric, or a number with its unit (\u201c10 \u03bcM\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cConcentration\u201d"
+                  "Numeric, or a number with its unit (\u201c10 \u03bcM\u201d, \u201c10 uM\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cConcentration\u201d"
                 )
               ),
               shiny$tags$tr(
                 shiny$tags$td(shiny$tags$code("Concentration_Unit")),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "M \u00b7 mM \u00b7 \u03bcM \u00b7 nM \u00b7 pM \u00b7 same value in every row \u00b7 preselects the Conc. Unit picker \u00b7 may be left out when the values carry their unit"
+                  "M \u00b7 mM \u00b7 \u03bcM (or uM) \u00b7 nM \u00b7 pM \u00b7 same value in every row \u00b7 preselects the Conc. Unit picker \u00b7 may be left out when the values carry their unit"
                 )
               ),
               shiny$tags$tr(
@@ -4010,7 +4010,7 @@ server <- function(id) {
                 shiny$tags$td(shiny$tags$code("Protein_Mass")),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "Protein mass in Da \u00b7 several proteoforms separated by / \u00b7 feeds Magic Fill"
+                  "Protein mass in Da \u00b7 several proteoforms separated by /"
                 )
               ),
               shiny$tags$tr(
@@ -4019,7 +4019,7 @@ server <- function(id) {
                 ),
                 shiny$tags$td(class = "config-col-optional", "Optional"),
                 shiny$tags$td(
-                  "Mass shift in Da of the compound in the matching column \u00b7 several separated by / \u00b7 feeds Magic Fill"
+                  "Mass shift in Da of the compound in the matching column \u00b7 several separated by /"
                 )
               )
             )
@@ -4363,7 +4363,7 @@ server <- function(id) {
       }
       shiny$showModal(
         shiny$div(
-          class = "unidec-modal",
+          class = "unidec-modal help-modal config-modal",
           shiny$modalDialog(
             title = shiny$tagList(config_icon(), " Experiment Configuration"),
             size = "l",

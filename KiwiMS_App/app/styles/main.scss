@@ -645,6 +645,33 @@ button .sF-modal {
   }
 }
 
+/* The Experiment Configuration dialog uses the window height the same way, but
+   holds tables rather than prose: it takes the full width at any height, and
+   the config table gets the height the rest of the dialog leaves. */
+.config-modal {
+  .modal-dialog {
+    width: min(64rem, calc(100vw - 2rem));
+  }
+
+  .modal-body:has(.config-table-scroll),
+  .modal-body:has(.config-table-scroll) #app-config_modal_body,
+  .modal-body:has(.config-table-scroll) .config-modal-body {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .config-modal-body > * {
+    flex-shrink: 0;
+  }
+
+  .config-modal-body > .config-table-scroll {
+    flex: 0 1 auto;
+    min-height: 100px;
+  }
+}
+
 .help-modal-body {
   container: help-body / inline-size;
   font-size: 1rem;
@@ -5180,7 +5207,7 @@ table.dataTable tr.dtrg-group.dtrg-level-0 th {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.85em;
-  margin-bottom: 3rem;
+  margin-bottom: 1.5rem;
 
   thead tr {
     background: #f0f0f0;
@@ -5211,9 +5238,7 @@ table.dataTable tr.dtrg-group.dtrg-level-0 th {
 
 /* Preview / confirmed table scroll container */
 .config-table-scroll {
-  overflow-x: auto;
-  max-height: 300px;
-  overflow-y: auto;
+  overflow: auto;
   font-size: 0.8em;
 }
 
@@ -5512,9 +5537,10 @@ sample-file-row .form-group {
   flex-direction: column;
 }
 
-#app-deconvolution_pars-open_config_btn,
-#app-conversion_sidebar-open_config_btn {
+.sidebar-config-status .btn {
+  width: 100%;
   height: 47px;
+  padding-block: 0;
   min-height: fit-content;
 }
 
