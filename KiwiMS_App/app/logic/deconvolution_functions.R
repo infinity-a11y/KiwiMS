@@ -2334,7 +2334,9 @@ spectrum_plot <- function(
   show_peak_labels = TRUE,
   show_mass_diff = TRUE,
   show_unmatched = FALSE,
-  show_peak_symbols = TRUE
+  show_peak_symbols = TRUE,
+  # Between the brackets of the mass differences, in % intensity
+  diff_spacing = 5
 ) {
   if (is.null(plot_data)) {
     plot_data <- process_plot_data(
@@ -2642,7 +2644,7 @@ spectrum_plot <- function(
       if (show_mass_diff && length(diff_groups) > 0) {
         global_max_i <- max(plot_data$highlight_peaks$intensity, na.rm = TRUE)
         y_offset <- 5 # Initial offset above global max intensity
-        line_spacing <- 5 # Spacing between each difference line (adjust if text overlaps)
+        line_spacing <- diff_spacing
 
         shapes <- list()
         level <- 0 # Connector height rank across all species
@@ -3380,21 +3382,31 @@ summarise_decon_metrics <- function(db_path, samples) {
   # A statistic is identified by its position within the sample's rows, as
   # in read_decon_metrics()
   rows$idx <- stats::ave(seq_len(nrow(rows)), rows$sample, FUN = seq_along)
-  rows <- rows[rows$idx <= length(decon_metric_labels), ]
+  # A statistic UniDec could not determine for a sample is left out of the mean
+  rows <- rows[
+    rows$idx <= length(decon_metric_labels) & is.finite(rows$Value),
+  ]
+  if (nrow(rows) == 0) {
+    return(empty)
+  }
   idx <- sort(unique(rows$idx))
   mean_v <- vapply(idx, function(i) mean(rows$Value[rows$idx == i]), 0)
   sd_v <- vapply(
     idx,
     function(i) {
       v <- rows$Value[rows$idx == i]
-      if (length(v) > 1) stats::sd(v) else 0
+      if (length(v) > 1) stats::sd(v) else NA_real_
     },
     0
   )
 
   data.frame(
     Parameter = decon_metric_labels[idx],
-    Value = paste(format_metric(mean_v), "±", format_metric(sd_v)),
+    Value = paste0(
+      format_metric(mean_v),
+      # One value has no spread
+      ifelse(is.na(sd_v), "", paste(" ±", format_metric(sd_v)))
+    ),
     stringsAsFactors = FALSE
   )
 }

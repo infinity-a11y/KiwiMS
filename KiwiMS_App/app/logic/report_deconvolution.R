@@ -20,7 +20,8 @@ box::use(
       plate_heatmap,
       process_plot_data,
       process_plot_data_db,
-      spectrum_plot
+      spectrum_plot,
+      summarise_decon_metrics
     ],
   app / logic / ms_formats[ms_result_dirname],
   app / logic / palette[sample_colors],
@@ -46,7 +47,8 @@ box::use(
 #' @export
 decon_report_elements <- report_elements(
   list("summary", "Results", "Summary", "Key figures and failed samples", TRUE),
-  list("results", "Results", "Sample results", "Peaks, main peak and UniScore per sample", TRUE),
+  list("results", "Results", "Sample results", "Peaks and fit quality per sample", TRUE),
+  list("metrics", "Results", "Average metrics", "Mean and SD of the fit statistics", TRUE),
   list("peaks", "Results", "Peak list", "Mass and intensity of every detected peak", FALSE),
   list("plate", "Results", "Sample distribution", "Plate map with the number of peaks", TRUE),
   list("params", "Method", "Deconvolution parameters", "The settings of the run", TRUE),
@@ -78,8 +80,8 @@ query <- function(db, sql, samples = NULL) {
 }
 
 # decon_results(): One row per sample of the run ----
-# n_peaks and the main (tallest) peak from the run's peak list, UniScore and
-# fitting error from UniDec's fit statistics; NA for a failed sample.
+# n_peaks from the run's peak list, UniScore and fitting error from UniDec's
+# fit statistics; NA for a failed sample.
 #' @export
 decon_results <- function(db, samples, plate = NULL) {
   done <- decon_samples_with_state(db, samples, "done")
@@ -96,8 +98,6 @@ decon_results <- function(db, samples, plate = NULL) {
   peaks <- peaks[order(match(peaks$sample, samples), peaks$mass), ]
   tallest <- stats::ave(peaks$intensity, peaks$sample, FUN = max)
   peaks$relative <- 100 * peaks$intensity / tallest
-  main <- peaks[peaks$intensity == tallest, ]
-  main <- main[!duplicated(main$sample), ]
   fit <- query(
     db,
     "SELECT sample, Key, Value FROM error WHERE sample IN (%s)",
@@ -123,7 +123,6 @@ decon_results <- function(db, samples, plate = NULL) {
         ifelse(samples %in% failed, "Failed", "Not processed")
       ),
       n_peaks = ifelse(samples %in% done, n_peaks, NA_integer_),
-      main_peak = main$mass[match(samples, main$sample)],
       uniscore = fit_value("uniscore"),
       fit_error = fit_value("error")
     )
@@ -240,9 +239,14 @@ decon_report <- function(
   if (has("results") || has("peaks")) {
     add("results", "Sample results", "Sample results", function() {
       paste0(
-        if (has("results")) decon_results_table(tab, plate),
+        if (has("results")) decon_results_table(tab, plate, individual),
         if (has("peaks")) decon_peaks_table(res$peaks)
       )
+    })
+  }
+  if (has("metrics")) {
+    add("metrics", "Average metrics", "Average metrics", function() {
+      decon_metrics(db, done)
     })
   }
   if (has("plate")) {
@@ -297,7 +301,13 @@ decon_report <- function(
     local({
       part <- chunk
       add("individual", "Individual spectra", "Individual spectra", function() {
-        decon_individual(part, spectra, intersect(part, raw), dest)
+        decon_individual(
+          part,
+          spectra,
+          intersect(part, raw),
+          dest,
+          spectrum_id(part, individual)
+        )
       })
     })
   }
@@ -308,7 +318,6 @@ decon_report <- function(
           "The measured m/z spectrum converted to the masses of the uncharged",
           "molecules. Intensities are relative to the tallest point."
         ),
-        "Main peak" = "The tallest detected peak of a sample.",
         "UniScore" = paste(
           "Overall quality of a deconvolution from 0 to 1. Values close to 1",
           "mean a clean, unambiguous result."
@@ -317,7 +326,28 @@ decon_report <- function(
           "Squared difference between the measured spectrum and the one rebuilt",
           "from the result. Lower is better. It depends on the signal intensity,",
           "so compare it only between similar samples of one run."
-        )
+        ),
+        if (has("metrics")) {
+          c(
+            "Iteration count" = paste(
+              "Iterations a deconvolution ran until it converged or reached its",
+              "limit."
+            ),
+            "Sigma" = "Width of the peaks assumed in the measured spectrum.",
+            "Charge sigma" = paste(
+              "Width of the charge-state smoothing: neighbouring charge states",
+              "are pushed towards similar intensities."
+            ),
+            "Beta" = paste(
+              "Strength with which ambiguous charge states are suppressed; 0",
+              "switches it off."
+            ),
+            "Point sigma" = paste(
+              "Width of the point smoothing: neighbouring data points are pushed",
+              "towards the same charge state."
+            )
+          )
+        }
       ))
     })
   }
@@ -389,10 +419,10 @@ failure_notes <- function(db, failed) {
   report_notes(
     vapply(
       split(failed, factor(causes, levels = unique(causes))),
-      function(s) paste(esc(s), collapse = ", "),
+      function(s) paste0('<b class="name">', esc(s), "</b>", collapse = ", "),
       character(1)
     ) |>
-      (\(s) paste0("<b>", s, "</b>: ", esc(names(s))))(),
+      (\(s) paste0(s, ": ", esc(names(s))))(),
     sprintf(
       "%d %s could not be deconvoluted",
       length(failed),
@@ -402,13 +432,23 @@ failure_notes <- function(db, failed) {
   )
 }
 
-decon_results_table <- function(tab, plate) {
+# Anchor of a sample's figure among the individual spectra; NA without one
+spectrum_id <- function(samples, individual) {
+  at <- match(samples, individual)
+  ifelse(is.na(at), NA, paste0("spectrum-", at))
+}
+
+decon_results_table <- function(tab, plate, individual) {
+  id <- spectrum_id(tab$sample, individual)
   out <- data.frame(
-    Sample = tab$sample,
+    Sample = ifelse(
+      is.na(id),
+      esc(tab$sample),
+      sprintf('<a href="#%s">%s</a>', id, esc(tab$sample))
+    ),
     Position = tab$position,
     Status = tab$status,
     Peaks = tab$n_peaks,
-    `Main Peak [Da]` = tab$main_peak,
     UniScore = tab$uniscore,
     `Fitting Error` = tab$fit_error,
     check.names = FALSE
@@ -417,7 +457,21 @@ decon_results_table <- function(tab, plate) {
   if (all(out$Status == "Done")) {
     out$Status <- NULL
   }
-  report_table(out)
+  report_table(
+    out,
+    caption = if (!all(is.na(id))) "Select a sample to see its spectrum.",
+    html = "Sample"
+  )
+}
+
+# The table the "Show All" spectra have beside them in the app
+decon_metrics <- function(db, samples) {
+  rows <- summarise_decon_metrics(db, samples)
+  if (length(samples) == 1) {
+    rows$Value <- sub(" ±.*", "", rows$Value)
+    return(report_values(rows))
+  }
+  report_values(rows, sprintf("Mean ± SD of %d samples", length(samples)))
 }
 
 decon_peaks_table <- function(peaks) {
@@ -440,24 +494,36 @@ decon_overlay <- function(data, kind) {
     return("")
   }
   n <- length(data)
+  plot <- multiple_spectra(
+    results_list = NULL,
+    samples = names(data),
+    cubic = kind == "cubic",
+    color_cmp = stats::setNames(sample_colors(n, "light"), names(data)),
+    color_variable = "Samples",
+    legend_show = n <= 12,
+    # The legend names the samples
+    labels_show = FALSE,
+    # The peaks of a whole run cover its spectra
+    symbols_show = FALSE,
+    theme = "light",
+    plot_data = data
+  )
+  if (kind == "cubic") {
+    # Moved aside for a legend that lies over the scene in the app's cards.
+    # Here it stands beside the scene, whose edge would cut the axes off.
+    # And as far away for two samples as for many, for the same reason.
+    plot$x$layout$scene$camera$center <- list(x = 0, y = -0.05, z = 0.05)
+    plot$x$layout$scene$camera$eye <- list(x = 1.13, y = 0.74, z = 1.58)
+  }
   report_figure(
-    multiple_spectra(
-      results_list = NULL,
-      samples = names(data),
-      cubic = kind == "cubic",
-      color_cmp = stats::setNames(sample_colors(n, "light"), names(data)),
-      color_variable = "Samples",
-      legend_show = n <= 12,
-      theme = "light",
-      plot_data = data
-    ),
+    plot,
     if (kind == "cubic") "Cubic view" else "Planar view",
     paste0(
       sprintf("Deconvoluted spectra of %d samples. ", n),
       if (kind == "cubic") {
-        "Drag to rotate, scroll to zoom."
+        "<span class=\"screen\">Drag to rotate, scroll to zoom.</span>"
       } else {
-        "Drag to zoom in, double-click to reset."
+        "<span class=\"screen\">Drag to zoom in, double-click to reset.</span>"
       }
     ),
     height = if (kind == "cubic") 680 else 480,
@@ -465,14 +531,18 @@ decon_overlay <- function(data, kind) {
   )
 }
 
-decon_individual <- function(samples, spectra, raw, dest) {
+# `ids` are the anchors of the samples, which the results table links to
+decon_individual <- function(samples, spectra, raw, dest, ids) {
+  names(ids) <- samples
   data <- mget(samples, spectra, ifnotfound = list(NULL))
   missing <- vapply(data, is.null, logical(1))
   # About two points per pixel at the width the figures have
   json <- decon_spectrum_json(lapply(data[!missing], thin_spectrum, 1200))
-  figure <- function(title, json) {
+  figure <- function(title, json, id = NULL) {
     paste0(
-      '<figure class="fig"><figcaption><h3>',
+      '<figure class="fig"',
+      if (length(id)) sprintf(' id="%s"', id),
+      '><figcaption><h3>',
       esc(title),
       '</h3></figcaption><div class="kplot" style="height:260px"></div>',
       '<script type="application/json">',
@@ -486,14 +556,19 @@ decon_individual <- function(samples, spectra, raw, dest) {
       raw = TRUE
     )
     d$mass <- downsample_spectrum(as.data.frame(d$mass), 2500)
-    figure(paste(s, "– raw m/z"), figure_json(spectrum_plot(plot_data = d, raw = TRUE)$x))
+    figure(
+      paste(s, "– raw m/z"),
+      figure_json(spectrum_plot(plot_data = d, raw = TRUE)$x),
+      ids[[s]]
+    )
   }
   figures <- vapply(
     names(json),
     function(s) {
       deconvoluted <- figure(
         if (length(raw)) paste(s, "– deconvoluted") else s,
-        json[[s]]
+        json[[s]],
+        if (!s %in% raw) ids[[s]]
       )
       if (s %in% raw) paste0(raw_figure(s), deconvoluted) else deconvoluted
     },
@@ -505,7 +580,13 @@ decon_individual <- function(samples, spectra, raw, dest) {
     },
     if (any(missing)) {
       report_notes(
-        paste("No spectrum available:", paste(esc(samples[missing]), collapse = ", ")),
+        paste(
+          "No spectrum available:",
+          paste0(
+            '<span id="', ids[missing], '">', esc(samples[missing]), "</span>",
+            collapse = ", "
+          )
+        ),
         type = "warn"
       )
     }

@@ -1040,13 +1040,23 @@ deconvolution_results_ui <- function(ns, state = NULL) {
                   label = "Annotate Mass",
                   value = TRUE,
                   right = TRUE
+                ),
+                shinyWidgets::materialSwitch(
+                  ns("spectrum_symbols"),
+                  label = "Show Symbols",
+                  value = TRUE,
+                  right = TRUE
                 )
               ),
-              shinyWidgets::materialSwitch(
-                ns("spectrum_symbols"),
-                label = "Show Symbols",
-                value = TRUE,
-                right = TRUE
+              # Off to begin with: the peaks of a whole run cover its spectra
+              shiny::div(
+                class = "decon-settings-all",
+                shinyWidgets::materialSwitch(
+                  ns("spectrum_symbols_all"),
+                  label = "Show Symbols",
+                  value = FALSE,
+                  right = TRUE
+                )
               ),
               # The sample's metrics, or their mean and SD for "Show All"
               shinyWidgets::materialSwitch(
