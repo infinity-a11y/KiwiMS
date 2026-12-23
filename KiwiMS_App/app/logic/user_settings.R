@@ -168,6 +168,12 @@ migrate_settings <- function(stored) {
 #' @export
 DEFAULT_SETTINGS_PROFILE <- "Default"
 
+# Value of the "Add new" entry of the profile list. Stored names are trimmed,
+# so the leading space keeps it apart from every one of them.
+#' @export
+ADD_SETTINGS_PROFILE <- " add"
+add_profile_label <- "Add new\u2026"
+
 # The forms that feed a run (deconvolution, conversion sidebar) are built from
 # read_user_settings(), a plain file read with no invalidation of its own, so
 # switching the active profile would otherwise only repaint the settings modal
@@ -229,6 +235,34 @@ list_settings_profiles <- function() {
   names(read_settings_store()$profiles)
 }
 
+#' Choices of the profile list: every profile, then the entry adding one
+#' @export
+settings_profile_choices <- function() {
+  profiles <- list_settings_profiles()
+  stats::setNames(
+    c(profiles, ADD_SETTINGS_PROFILE),
+    c(profiles, add_profile_label)
+  )
+}
+
+#' Why a typed profile name cannot be used, "" when it can. Compared without
+#' case, as two names differing only there are easily confused in the list.
+#' `renaming` is the profile being renamed, which may keep its own name.
+#' @export
+settings_profile_name_problem <- function(name, renaming = NULL) {
+  name <- trimws(if (is.null(name)) "" else name)
+  taken <- setdiff(list_settings_profiles(), renaming)
+  if (!nzchar(name)) {
+    "Enter a name"
+  } else if (tolower(name) %in% tolower(taken)) {
+    "This name is already in use"
+  } else if (tolower(name) == tolower(add_profile_label)) {
+    "This name is reserved"
+  } else {
+    ""
+  }
+}
+
 #' @export
 active_settings_profile <- function() {
   read_settings_store()$active
@@ -253,8 +287,7 @@ rename_settings_profile <- function(old, new) {
   new <- trimws(new)
   bad <- identical(old, DEFAULT_SETTINGS_PROFILE) ||
     !old %in% names(store$profiles) ||
-    !nzchar(new) ||
-    new %in% names(store$profiles)
+    nzchar(settings_profile_name_problem(new, renaming = old))
   if (bad) {
     return(FALSE)
   }

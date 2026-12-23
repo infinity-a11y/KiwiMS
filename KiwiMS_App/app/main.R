@@ -42,12 +42,15 @@ box::use(
       unidec_conf_file,
       save_unidec_conf,
       clear_unidec_conf,
+      ADD_SETTINGS_PROFILE,
       DEFAULT_SETTINGS_PROFILE,
       active_settings_profile,
+      active_settings_profile_changed,
       delete_settings_profile,
-      list_settings_profiles,
       rename_settings_profile,
       set_active_settings_profile,
+      settings_profile_choices,
+      settings_profile_name_problem,
     ],
   app /
     logic /
@@ -2328,8 +2331,8 @@ server <- function(id) {
         s$path
       }
       us <- read_user_settings()
-      profiles <- list_settings_profiles()
-      active_profile <- active_settings_profile()
+      # The modal opens on the selected profile, whatever was left half typed
+      profile_edit(NULL)
 
       shiny$showModal(
         shiny$div(
@@ -2351,7 +2354,7 @@ server <- function(id) {
                       class = "settings-table-label",
                       settings_label_tooltip(
                         "Profile",
-                        "A named set of settings. Picking one loads its values. Save writes the fields below to the name typed beside the list, creating that profile, or to the selected profile when the name is left empty."
+                        "A named set of settings. Picking one loads its saved values and drops unsaved changes. \"Add new\u2026\" at the end of the list saves the fields below as a new profile. Save writes them to the selected profile."
                       )
                     ),
                     shiny$tags$td(
@@ -2360,39 +2363,14 @@ server <- function(id) {
                         shiny$selectInput(
                           ns("settings_profile"),
                           label = NULL,
-                          choices = profiles,
-                          selected = active_profile,
+                          choices = settings_profile_choices(),
+                          selected = active_settings_profile(),
                           width = "200px"
                         )
                       )
                     ),
                     shiny$tags$td(
-                      shiny$textInput(
-                        ns("settings_profile_name"),
-                        label = NULL,
-                        value = "",
-                        placeholder = "New profile name",
-                        width = "100%"
-                      )
-                    )
-                  ),
-                  shiny$tags$tr(
-                    shiny$tags$td(class = "settings-table-label"),
-                    shiny$tags$td(
-                      shiny$actionButton(
-                        ns("settings_profile_rename"),
-                        "Rename",
-                        icon = shiny$icon("pen"),
-                        width = "200px"
-                      )
-                    ),
-                    shiny$tags$td(
-                      shiny$actionButton(
-                        ns("settings_profile_delete"),
-                        "Delete",
-                        icon = shiny$icon("trash"),
-                        width = "100%"
-                      )
+                      shiny$uiOutput(ns("settings_profile_actions"))
                     )
                   )
                 )
@@ -3111,16 +3089,123 @@ server <- function(id) {
     })
 
     # --- Settings profiles ---
-    # The typed name, used by Save (as a new profile) and by Rename
-    settings_profile_typed <- function() {
-      trimws(
-        if (is.null(input$settings_profile_name)) {
-          ""
-        } else {
-          input$settings_profile_name
+    # What the profile row is asking for beside the list: NULL (nothing, it
+    # shows Rename and Delete), "add", "rename" or "delete"
+    profile_edit <- shiny$reactiveVal(NULL)
+
+    # Puts the list back on the active profile. The sections are not touched,
+    # so edits not saved yet stay in them.
+    show_active_profile <- function() {
+      profile_edit(NULL)
+      shiny$updateSelectInput(
+        session,
+        "settings_profile",
+        choices = settings_profile_choices(),
+        selected = active_settings_profile()
+      )
+      # The focused button goes away; without focus in it, the modal would no
+      # longer close on Escape
+      runjs("$('#shiny-modal').trigger('focus');")
+    }
+
+    settings_profile_problem <- function() {
+      settings_profile_name_problem(
+        input$settings_profile_name,
+        renaming = if (identical(profile_edit(), "rename")) {
+          active_settings_profile()
         }
       )
     }
+
+    output$settings_profile_actions <- shiny$renderUI({
+      active_settings_profile_changed()
+      active <- active_settings_profile()
+      edit <- profile_edit()
+
+      if (is.null(edit)) {
+        fixed <- identical(active, DEFAULT_SETTINGS_PROFILE)
+        buttons <- shiny$div(
+          class = "settings-profile-buttons",
+          shiny$actionButton(
+            ns("settings_profile_rename"),
+            "Rename",
+            icon = shiny$icon("pen"),
+            disabled = fixed
+          ),
+          shiny$actionButton(
+            ns("settings_profile_delete"),
+            "Delete",
+            icon = shiny$icon("trash"),
+            disabled = fixed
+          )
+        )
+        if (!fixed) {
+          return(buttons)
+        }
+        return(bslib$tooltip(
+          buttons,
+          paste0(
+            "The ",
+            DEFAULT_SETTINGS_PROFILE,
+            " profile cannot be renamed or deleted."
+          ),
+          placement = "top"
+        ))
+      }
+
+      ok_id <- ns("settings_profile_ok")
+      cancel_id <- ns("settings_profile_cancel")
+      shiny$div(
+        # Enter confirms (blur first, so the typed name is sent before the
+        # click) and Escape cancels, instead of closing the whole modal
+        onkeydown = sprintf(
+          "if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+             event.preventDefault();
+             event.target.blur();
+             document.getElementById('%s').click();
+           } else if (event.key === 'Escape') {
+             event.stopPropagation();
+             document.getElementById('%s').click();
+           }",
+          ok_id,
+          cancel_id
+        ),
+        if (edit == "delete") {
+          shiny$p(
+            class = "settings-profile-question",
+            paste0("Delete profile \"", active, "\"?")
+          )
+        } else {
+          shiny$tagList(
+            shiny$textInput(
+              ns("settings_profile_name"),
+              label = NULL,
+              value = if (edit == "rename") active else "",
+              placeholder = "Profile name",
+              width = "100%"
+            ),
+            shiny$uiOutput(ns("settings_profile_name_feedback"))
+          )
+        },
+        shiny$div(
+          class = "settings-profile-buttons",
+          shiny$actionButton(
+            ok_id,
+            c(add = "Create", rename = "Rename", delete = "Delete")[[edit]]
+          ),
+          shiny$actionButton(cancel_id, "Cancel")
+        ),
+        shiny$tags$script(shiny$HTML(sprintf(
+          "$(document.getElementById('%s')).trigger('focus').filter('input').trigger('select');",
+          if (edit == "delete") cancel_id else ns("settings_profile_name")
+        )))
+      )
+    })
+
+    output$settings_profile_name_feedback <- shiny$renderUI({
+      problem <- settings_profile_problem()
+      if (nzchar(problem)) settings_err_tag(problem) else settings_ok_tag()
+    })
 
     # Switching reopens the modal on the picked profile's stored values, so
     # unsaved edits are dropped just as dismissing the modal drops them.
@@ -3128,10 +3213,14 @@ server <- function(id) {
       input$settings_profile,
       {
         name <- input$settings_profile
-        if (
-          length(name) == 1L && nzchar(name) &&
-            !identical(name, active_settings_profile())
-        ) {
+        if (identical(name, ADD_SETTINGS_PROFILE)) {
+          profile_edit("add")
+        } else if (identical(name, active_settings_profile())) {
+          # Picked back while a new profile was being named
+          if (identical(profile_edit(), "add")) {
+            profile_edit(NULL)
+          }
+        } else if (length(name) == 1L && nzchar(name)) {
           set_active_settings_profile(name)
           open_settings_modal()
         }
@@ -3139,43 +3228,26 @@ server <- function(id) {
       ignoreInit = TRUE
     )
 
-    shiny$observeEvent(input$settings_profile_rename, {
-      renamed <- rename_settings_profile(
-        active_settings_profile(),
-        settings_profile_typed()
-      )
-      if (renamed) {
-        open_settings_modal()
-      } else {
-        show_toast(
-          title = paste0(
-            "Enter an unused profile name; the ",
-            DEFAULT_SETTINGS_PROFILE,
-            " profile cannot be renamed."
-          ),
-          text = NULL,
-          type = "error",
-          timer = 4000,
-          timerProgressBar = TRUE
-        )
-      }
-    })
+    shiny$observeEvent(input$settings_profile_rename, profile_edit("rename"))
+    shiny$observeEvent(input$settings_profile_delete, profile_edit("delete"))
+    shiny$observeEvent(input$settings_profile_cancel, show_active_profile())
 
-    shiny$observeEvent(input$settings_profile_delete, {
-      if (delete_settings_profile(active_settings_profile())) {
+    shiny$observeEvent(input$settings_profile_ok, {
+      edit <- profile_edit()
+      if (identical(edit, "delete")) {
+        # The fields belonged to the deleted profile: load the default's
+        delete_settings_profile(active_settings_profile())
         open_settings_modal()
-      } else {
-        show_toast(
-          title = paste0(
-            "The ",
-            DEFAULT_SETTINGS_PROFILE,
-            " profile cannot be deleted."
-          ),
-          text = NULL,
-          type = "error",
-          timer = 3000,
-          timerProgressBar = TRUE
-        )
+      } else if (!is.null(edit) && !nzchar(settings_profile_problem())) {
+        if (edit == "add") {
+          save_settings_fields(input$settings_profile_name)
+        } else {
+          rename_settings_profile(
+            active_settings_profile(),
+            input$settings_profile_name
+          )
+        }
+        show_active_profile()
       }
     })
 
@@ -3564,7 +3636,9 @@ server <- function(id) {
       settings_ok_tag("Valid")
     })
 
-    shiny$observeEvent(input$save_settings, {
+    # Stores the modal's fields in a profile, NULL being the selected one. A
+    # name not in use yet creates that profile and selects it.
+    save_settings_fields <- function(profile = NULL) {
       # --- Output path ---
       path <- settings_dest_picked()
       if (!dir.exists(settings_dir)) {
@@ -3702,10 +3776,22 @@ server <- function(id) {
         }
       }
 
-      # A name typed in the profile row saves the fields as that profile and
-      # makes it active; empty, the selected profile is overwritten.
-      target <- settings_profile_typed()
-      save_user_settings(current, if (nzchar(target)) target else NULL)
+      save_user_settings(current, profile)
+    }
+
+    shiny$observeEvent(input$save_settings, {
+      # Saving now would write to the old profile while a new name is typed
+      if (!is.null(profile_edit())) {
+        show_toast(
+          title = "Finish or cancel the change in the Profile row first.",
+          text = NULL,
+          type = "warning",
+          timer = 4000,
+          timerProgressBar = TRUE
+        )
+        return()
+      }
+      save_settings_fields()
 
       shiny$removeModal()
       shinyWidgets::show_toast(

@@ -4005,11 +4005,13 @@ th.sorting {
 // sweetalert2 pins the toast container to 360px, which wraps longer
 // messages into a narrow column. Size it to the content instead, keeping
 // 360px as the floor and leaving a gutter on small screens. The leading
-// html outranks the plugin's rule, whose stylesheet may load after ours
+// html outranks the plugin's rule, whose stylesheet may load after ours.
+// Stacked above .modal, whose backdrop filter blurs everything below it
 html body.swal2-toast-shown .swal2-container {
   width: auto;
   min-width: min(360px, calc(100vw - 2rem));
   max-width: min(32rem, calc(100vw - 2rem));
+  z-index: 100000;
 }
 
 // Count of the samples left out of the conversion, at the right end of the
@@ -5417,6 +5419,20 @@ sample-file-row .form-group {
   .form-group {
     margin-bottom: 0.4rem;
   }
+}
+
+.settings-profile-buttons {
+  display: flex;
+  gap: 0.75rem;
+
+  .btn {
+    flex: 1;
+  }
+}
+
+.settings-profile-question {
+  margin-bottom: 0.4rem;
+  overflow-wrap: anywhere;
 }
 
 .settings-collapse-header {
