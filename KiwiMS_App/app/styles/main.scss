@@ -5380,8 +5380,11 @@ sample-file-row .form-group {
   font-size: 0.85em;
 }
 
+// Fixed layout: every section gets the same columns whatever its longest label
+// is. Sized by content, long labels push the table past the modal.
 .settings-table {
   width: 100%;
+  table-layout: fixed;
   margin-bottom: 0;
 
   thead th {
@@ -5399,7 +5402,6 @@ sample-file-row .form-group {
     font-weight: 500;
     padding-top: 0.75rem;
     width: 30%;
-    white-space: nowrap;
   }
 
   .settings-info {
@@ -5473,7 +5475,6 @@ sample-file-row .form-group {
 
 .settings-table-feedback {
   width: 35%;
-  min-width: 200px;
   vertical-align: middle !important;
   word-break: break-word;
   overflow-wrap: anywhere;
