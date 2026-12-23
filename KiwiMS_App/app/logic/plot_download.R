@@ -21,6 +21,7 @@ box::use(
 )
 
 box::use(
+  app / logic / report[report_toggle],
   rlang[`%||%`],
 )
 
@@ -40,9 +41,11 @@ card_settings_popover <- function(content) {
   )
 }
 
+# The export popover of a card header, preceded by the report toggle where the
+# reports know the card (report.R).
 #' @export
 plot_dl_popover <- function(ns, prefix) {
-  bslib::tooltip(
+  shiny::tagList(report_toggle(ns, prefix), bslib::tooltip(
     shiny::div(
       bslib::popover(
         shiny::icon("arrow-up-from-bracket"),
@@ -113,7 +116,7 @@ plot_dl_popover <- function(ns, prefix) {
     ),
     "Export",
     placement = "top"
-  )
+  ))
 }
 
 # Resolves the background an export should be drawn on. NULL keeps the plot
@@ -591,7 +594,7 @@ setup_plot_dl <- function(
 # Export popover for DT tables inside card headers (same icon as plot exports).
 #' @export
 table_dl_popover <- function(ns, prefix) {
-  bslib::tooltip(
+  shiny::tagList(report_toggle(ns, prefix), bslib::tooltip(
     shiny::div(
       bslib::popover(
         shiny::icon("arrow-up-from-bracket"),
@@ -619,7 +622,7 @@ table_dl_popover <- function(ns, prefix) {
     ),
     "Export",
     placement = "top"
-  )
+  ))
 }
 
 # Renders CSV/Excel export buttons for a DT table.
@@ -627,6 +630,7 @@ table_dl_popover <- function(ns, prefix) {
 table_dl_buttons <- function(ns, prefix) {
   shiny::div(
     class = "table-dl-buttons",
+    report_toggle(ns, prefix),
     shiny::downloadButton(
       ns(paste0("dl_", prefix, "_csv")),
       "CSV",

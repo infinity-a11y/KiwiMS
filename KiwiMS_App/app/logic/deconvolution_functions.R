@@ -2250,6 +2250,74 @@ downsample_spectrum <- function(df, max_points = 4000, peaks = NULL) {
   df[sort(unique(c(1L, keep, n, peak_rows(df, peaks)))), , drop = FALSE]
 }
 
+# peak_label_marks(): Mass labels of the peaks of a spectrum ----
+# Per peak a short diagonal leader line and its mass as text, as lists of
+# layout shapes and annotations. `spectrum_mass` is the mass axis the peaks are
+# drawn on.
+#' @export
+peak_label_marks <- function(peaks, spectrum_mass, font_color = "black") {
+  # Compute ranges
+  x_range <- if (length(spectrum_mass) > 0) {
+    max(spectrum_mass, na.rm = TRUE) - min(spectrum_mass, na.rm = TRUE)
+  } else {
+    1000 # fallback reasonable default
+  }
+
+  # Temporary y_range estimate (will finalize later)
+  temp_y_range <- 100 + 20 # rough estimate including buffers
+
+  # Assumed plot aspect ratio (width / height) - adjust if your typical plot size differs
+  assumed_aspect <- 1.8 # Typical for wide plots; e.g., 900x500 => 1.8
+
+  # Desired vertical rise in y-data units (reduced for shorter lines)
+  delta_y <- 2 # % units; reduced from 4
+
+  # Compute delta_x for ~45-degree visual angle
+  delta_x <- delta_y * x_range / (assumed_aspect * temp_y_range)
+
+  # Fallback if ranges are zero/invalid
+  if (!is.finite(delta_x) || delta_x <= 0) {
+    delta_x <- 25 # reduced fallback in Da
+  }
+
+  # A declared protein species without an unbound peak (fully converted, or
+  # below the detection threshold) has no position in the spectrum. Its shape
+  # and label would carry NA coordinates, which plotly draws as a stray line
+  # and an "NA Da" label, and which pull the x axis out to 0.
+  peaks <- peaks[!is.na(peaks$mass) & !is.na(peaks$intensity), , drop = FALSE]
+
+  list(
+    shapes = lapply(seq_len(nrow(peaks)), function(i) {
+      # Leader line, up and right (short segment + arrowhead at END)
+      list(
+        type = "line",
+        x0 = peaks$mass[i],
+        y0 = peaks$intensity[i],
+        x1 = peaks$mass[i] + delta_x,
+        y1 = peaks$intensity[i] + delta_y,
+        line = list(color = font_color, width = 1.5),
+        arrowhead = 2, # arrow at end
+        arrowsize = 0.9,
+        arrowwidth = 1.3,
+        standoff = 3, # small gap at start
+        layer = "below" # <-- KEY CHANGE: place behind markers
+      )
+    }),
+    annotations = lapply(seq_len(nrow(peaks)), function(i) {
+      # Text label slightly right and above the arrow end
+      list(
+        x = peaks$mass[i] + delta_x + (delta_x * 0.02),
+        y = peaks$intensity[i] + delta_y,
+        text = sprintf("%.1f Da", peaks$mass[i]),
+        showarrow = FALSE,
+        font = list(color = font_color, size = 11),
+        xanchor = "left",
+        yanchor = "bottom"
+      )
+    })
+  )
+}
+
 # spectrum_plot(): Make spectrum plot interactively (plotly) or non-interactively (ggplot2) ----
 #' @export
 spectrum_plot <- function(
@@ -2325,7 +2393,7 @@ spectrum_plot <- function(
       mode = "lines",
       color = I(data_line_color),
       # A template, not a text string per point (most of the payload)
-      hovertemplate = "Mass: %{x:.2f} Da<br>Intensity: %{y:.2f}%<extra></extra>"
+      hovertemplate = "m/z: %{x:.2f}<br>Intensity: %{y:.2f}%<extra></extra>"
     ) |>
       plotly::layout(
         hovermode = "closest",
@@ -2670,81 +2738,9 @@ spectrum_plot <- function(
       }
 
       if (show_peak_labels) {
-        # Compute ranges
-        if (nrow(plot_data$mass) > 0) {
-          x_min <- min(plot_data$mass$mass, na.rm = TRUE)
-          x_max <- max(plot_data$mass$mass, na.rm = TRUE)
-          x_range <- x_max - x_min
-        } else {
-          x_range <- 1000 # fallback reasonable default
-        }
-
-        # Temporary y_range estimate (will finalize later)
-        temp_y_range <- 100 + 20 # rough estimate including buffers
-
-        # Assumed plot aspect ratio (width / height) - adjust if your typical plot size differs
-        assumed_aspect <- 1.8 # Typical for wide plots; e.g., 900x500 => 1.8
-
-        # Desired vertical rise in y-data units (reduced for shorter lines)
-        delta_y <- 2 # % units; reduced from 4
-
-        # Compute delta_x for ~45-degree visual angle
-        delta_x <- delta_y * x_range / (assumed_aspect * temp_y_range)
-
-        # Fallback if ranges are zero/invalid
-        if (!is.finite(delta_x) || delta_x <= 0) {
-          delta_x <- 25 # reduced fallback in Da
-        }
-
-        for (i in seq_len(nrow(label_peaks))) {
-          px <- label_peaks$mass[i]
-          py <- label_peaks$intensity[i]
-
-          # A declared protein species without an unbound peak (fully
-          # converted, or below the detection threshold) has no position in
-          # the spectrum. Its shape and label would carry NA coordinates, which
-          # plotly draws as a stray line and an "NA Da" label, and which pull
-          # the x axis out to 0.
-          if (is.na(px) || is.na(py)) {
-            next
-          }
-
-          # Diagonal end point: up and right
-          end_x <- px + delta_x
-          end_y <- py + delta_y
-
-          # Leader line (short segment + arrowhead at END for pointing up-right)
-          leader_lines[[length(leader_lines) + 1]] <- list(
-            type = "line",
-            x0 = px,
-            y0 = py,
-            x1 = end_x,
-            y1 = end_y,
-            line = list(color = font_color, width = 1.5),
-            arrowhead = 2, # arrow at end
-            arrowsize = 0.9,
-            arrowwidth = 1.3,
-            standoff = 3, # small gap at start
-            layer = "below" # <-- KEY CHANGE: place behind markers
-          )
-
-          # Text label slightly right and above the arrow end
-          label_x <- end_x + (delta_x * 0.02)
-          label_y <- end_y
-
-          # Format mass nicely
-          label_text <- sprintf("%.1f Da", px)
-
-          peak_labels[[length(peak_labels) + 1]] <- list(
-            x = label_x,
-            y = label_y,
-            text = label_text,
-            showarrow = FALSE,
-            font = list(color = font_color, size = 11),
-            xanchor = "left",
-            yanchor = "bottom"
-          )
-        }
+        marks <- peak_label_marks(label_peaks, plot_data$mass$mass, font_color)
+        leader_lines <- marks$shapes
+        peak_labels <- marks$annotations
       }
 
       # Combine all shapes and annotations

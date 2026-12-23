@@ -21,6 +21,16 @@ box::use(
       overview_compound_picker_options,
     ],
   app / logic / ms_formats[ms_sample_base],
+  app / logic / report[report_server],
+  app /
+    logic /
+    report_conversion[
+      conv_report,
+      conv_report_elements,
+      conv_report_unavailable,
+      conv_kinetic_complexes,
+      conv_decon_params
+    ],
   app /
     logic /
     conversion_functions[
@@ -2741,6 +2751,9 @@ server <- function(
       iface_state$kinetics_nav <- NULL
       iface_state$kinetics_fitted_conc <- NULL
       iface_state$complex <- NULL
+      # The report would hand the next run the proteoform fit of this one
+      iface_state$proteoform_fit <- NULL
+      iface_state$proteoform_complex <- NULL
       iface_state$result_token <- NULL
 
       # Before the panels are emptied: their observers are gone, so nothing
@@ -5161,6 +5174,11 @@ server <- function(
                   settings = view_results()$kinact_ki_result$Settings
                 )
               })
+
+              # The report reuses this fit for the complex on display rather
+              # than running it again (it refits every species)
+              iface_state$proteoform_fit <- proteoform_fit
+              iface_state$proteoform_complex <- kinetics_complex$key
 
               # The same in the displayed units
               proteoform_view <- shiny::reactive({
@@ -7705,6 +7723,124 @@ server <- function(
       ignoreInit = TRUE,
       label = "Deconvolution Results Transfer"
     )
+
+    # Report ----
+    # Everything the report reads, taken from the result and from the view
+    # the results are shown in. The result interfaces need not have been
+    # opened: what they would set is derived here as they derive it.
+    conv_report_context <- function() {
+      result_list <- conversion_sidebar_vars$result_list()
+      hits <- conversion_vars$hits_summary
+      units <- conversion_vars$units
+      if (is.null(hits)) {
+        hits <- transform_hits(result_list$hits_summary)
+        units <- c(
+          names(hits)[grep("Conc.", names(hits), fixed = TRUE)],
+          names(hits)[grep("Time", names(hits))]
+        )
+        if (length(units) == 2) {
+          names(units) <- c("Concentration", "Time")
+          hits[units] <- lapply(hits[units], as.numeric)
+        }
+        hits <- sort_hits_table(hits, units)
+        ids <- unique(hits$`Sample ID`)
+        hits$truncSample_ID <- label_smart_clean(ids)[match(
+          hits$`Sample ID`,
+          ids
+        )]
+      }
+      key <- conversion_vars$color_key %||%
+        color_key(hits, sample_order = sort_hits_table(hits, units)$`Sample ID`)
+
+      log <- conversion_sidebar_vars$console_log_snapshot()
+      lines <- if (length(log)) strsplit(log, "<br>", fixed = TRUE)[[1]]
+      settings <- result_list$settings %||% list(
+        peak_tolerance = conversion_sidebar_vars$peak_tolerance(),
+        hit_preference = conversion_sidebar_vars$hit_preference()
+      )
+      samples <- sample_table_data()
+
+      list(
+        result_list = result_list,
+        hits = hits,
+        units = units,
+        key = key,
+        unit_view = if (length(units) == 2) {
+          make_unit_view(
+            units,
+            conc_unit = input$conc_unit_results,
+            time_unit = input$time_unit_results
+          )
+        },
+        settings = settings,
+        decon_params = conv_decon_params(result_list),
+        protein_table = protein_table_data(),
+        compound_table = compound_table_data(),
+        sample_table = sample_table_data(),
+        excluded_samples = if (!is.null(samples)) {
+          as.character(samples$Sample[!sample_inclusion(samples)])
+        },
+        log = log,
+        log_counts = list(
+          n_err = length(grep("class=\"log-err\"", lines, fixed = TRUE)),
+          n_warn = length(grep("class=\"log-warn\"", lines, fixed = TRUE))
+        ),
+        current_complex = conversion_sidebar_vars$complex(),
+        modified_results = conversion_vars$modified_results,
+        proteoform_fit = if (
+          identical(iface_state$proteoform_complex, conversion_sidebar_vars$complex())
+        ) {
+          tryCatch(iface_state$proteoform_fit(), error = function(e) NULL)
+        }
+      )
+    }
+
+    conv_report_ui <- report_server(
+      input,
+      output,
+      session,
+      elements = conv_report_elements,
+      picks = function() {
+        ctx <- conv_report_context()
+        complexes <- conv_kinetic_complexes(ctx)
+        c(
+          list(samples = list(
+            label = "Spectra of single samples",
+            choices = unique(as.character(ctx$hits$`Sample ID`)),
+            default = character(0)
+          )),
+          if (length(complexes) > 1) {
+            list(complexes = list(
+              label = "Kinetics of these complexes",
+              choices = complexes,
+              default = intersect(ctx$current_complex, complexes)
+            ))
+          }
+        )
+      },
+      unavailable = function() conv_report_unavailable(conv_report_context()),
+      build = function(selected, picked) {
+        ctx <- conv_report_context()
+        complexes <- picked$complexes %||% conv_kinetic_complexes(ctx)[1]
+        conv_report(ctx, selected, complexes = complexes, samples = picked$samples)
+      },
+      title = function() "Protein Conversion Results",
+      filename = function() {
+        paste0(get_session_prefix(), "_Conversion_Report.html")
+      }
+    )
+
+    shiny::observeEvent(
+      conversion_sidebar_vars$report_clicked(),
+      conv_report_ui$open(),
+      ignoreInit = TRUE
+    )
+
+    # "Include in report" of the Sample View's spectrum card: the sample shown
+    output$sample_report_toggle <- shiny::renderUI({
+      shiny::req(input$conversion_sample_picker)
+      conv_report_ui$pick_toggle("samples", input$conversion_sample_picker)
+    })
 
     # Help modals ----
     bind_help(input, conversion_help)

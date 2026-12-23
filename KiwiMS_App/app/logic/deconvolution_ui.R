@@ -20,6 +20,7 @@ box::use(
   app /
     logic /
     plot_download[card_settings_popover, plot_dl_popover],
+  app / logic / report[report_toggle],
 )
 
 # The parameter inputs of the initiation card, each with the user setting it
@@ -957,7 +958,7 @@ deconvolution_status_controls <- function(ns, state = NULL) {
               bslib::tooltip(
                 shiny::div(
                   class = "decon-btn",
-                  shinyjs::disabled(
+                  (if (isTRUE(state$report)) identity else shinyjs::disabled)(
                     shiny::actionButton(
                       ns("deconvolution_report"),
                       "Report",
@@ -966,7 +967,9 @@ deconvolution_status_controls <- function(ns, state = NULL) {
                     )
                   )
                 ),
-                "Report generation is temporarily unavailable",
+                # One text for both states: the tooltip is built once, while
+                # the button is enabled when the run ends
+                "Create a report of this run, once it has finished",
                 placement = "top"
               )
             ),
@@ -1007,6 +1010,7 @@ deconvolution_results_ui <- function(ns, state = NULL) {
         "Spectrum",
         shiny::div(
           class = "box-header-settings-help",
+          shiny::uiOutput(ns("spectrum_report_toggle"), inline = TRUE),
           card_settings_popover(
             # Which settings apply depends on whether one sample or "Show All"
             # is selected; see the decon-show-all body class toggled in
@@ -1099,6 +1103,7 @@ deconvolution_results_ui <- function(ns, state = NULL) {
         "Sample Distribution",
         shiny::div(
           class = "box-header-settings-help",
+          report_toggle(ns, "plate"),
           tooltip(
             shiny::div(
               class = "tooltip-bttn",

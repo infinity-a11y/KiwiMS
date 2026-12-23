@@ -303,22 +303,20 @@ server <- function(
                 )
               )
             )
+          ),
+          bslib::tooltip(
+            shiny::div(
+              class = "report-sidebar-btn",
+              shiny::actionButton(
+                ns("report_conversion_results"),
+                "Report",
+                icon = shiny::icon("square-poll-vertical"),
+                width = "100%"
+              )
+            ),
+            "Create a report of these results",
+            placement = "top"
           )
-          # ,
-          # bslib::tooltip(
-          #   shiny::div(
-          #     shinyjs::disabled(
-          #       shiny::actionButton(
-          #         ns("report_conversion_results"),
-          #         "Report",
-          #         icon = shiny::icon("square-poll-vertical"),
-          #         width = "100%"
-          #       )
-          #     )
-          #   ),
-          #   "Report generation is temporarily unavailable",
-          #   placement = "top"
-          # )
         )
       }
     })
@@ -654,6 +652,18 @@ server <- function(
               )
               # The Sample View has a column for every stoichiometry searched
               result_with_hits$max_multiples <- input$max_multiples
+
+              # What the run was started with. The inputs can be changed
+              # afterwards (a settings profile re-renders them), so the report
+              # and every later reader take the settings from here.
+              result_with_hits$settings <- list(
+                peak_tolerance = input$peak_tolerance,
+                max_multiples = input$max_multiples,
+                hit_preference = preference,
+                kinact_ki = isTRUE(input$run_kinact_ki),
+                config_filename = config_filename(),
+                run_time = Sys.time()
+              )
 
               result_with_hits$hits_summary <- summarize_hits(
                 result_with_hits,
@@ -1043,6 +1053,7 @@ server <- function(
         open_config_clicked = shiny::reactive(input$open_config_btn),
         magic_fill_clicked = shiny::reactive(input$magic_fill_btn),
         console_log_snapshot = shiny::reactive(console_log_snapshot()),
+        report_clicked = shiny::reactive(input$report_conversion_results),
         analysis_running = shiny::reactive(analysis_running())
       )
     )

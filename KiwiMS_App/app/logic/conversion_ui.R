@@ -2237,6 +2237,7 @@ binding_results_ui <- function(
                       style = "margin-right: 20px;"
                     )
                   ),
+                  shiny::uiOutput(ns("sample_report_toggle"), inline = TRUE),
                   plot_dl_popover(ns, "samples_spectrum"),
                   bslib::tooltip(
                     shiny::div(
