@@ -2333,7 +2333,7 @@ server <- function(id) {
 
       shiny$showModal(
         shiny$div(
-          class = "unidec-modal",
+          class = "unidec-modal settings-modal",
           shiny$modalDialog(
             title = "Settings",
             size = "l",
@@ -2785,7 +2785,7 @@ server <- function(id) {
                             accept = c(".dat", ".txt"),
                             buttonLabel = "Upload",
                             placeholder = "No file",
-                            width = "200px"
+                            width = "100%"
                           )
                         )
                       ),
@@ -3279,8 +3279,13 @@ server <- function(id) {
         return(shiny$div(class = "settings-feedback", "UniDec defaults"))
       }
       shiny$div(
+        class = "d-flex align-items-baseline gap-3",
         settings_ok_tag(basename(active)),
-        shiny$actionLink(ns("clear_conf_file"), "Clear")
+        shiny$actionLink(
+          ns("clear_conf_file"),
+          "Clear",
+          class = "flex-shrink-0"
+        )
       )
     })
 
