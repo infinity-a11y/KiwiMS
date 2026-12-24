@@ -13,6 +13,18 @@
 box::use(
   app / logic / campaign_db[campaign_query, create_campaign_db],
   app / logic / campaign_import[import_library, prepare_library],
+  app / logic / campaign_settings[
+    campaign_auto_apply,
+    campaign_settings_read,
+    campaign_settings_write,
+  ],
+  app / logic / user_settings[
+    active_settings_profile,
+    DEFAULT_SETTINGS_PROFILE,
+    get_default_user_settings,
+    read_user_settings,
+    save_user_settings,
+  ],
   app / view / campaign_main,
   app / view / campaign_sidebar,
 )
@@ -101,11 +113,16 @@ fake_conversion_vars <- function(run = NULL) {
   )
 }
 
-campaign_vars_for <- function(file) {
+campaign_vars_for <- function(file, area = "overview") {
   refresh <- shiny::reactiveVal(0L)
+  chosen <- shiny::reactiveVal(area)
   list(
     path = shiny::reactive(file),
     refresh = shiny::reactive(refresh()),
+    # Which area the sidebar has selected. The main panel renders one area
+    # at a time, so a test that wants a panel has to ask for it.
+    area = shiny::reactive(chosen()),
+    set_area = function(value) chosen(value),
     bump = function() refresh(shiny::isolate(refresh()) + 1L)
   )
 }
@@ -317,4 +334,126 @@ test_that("a target added through the module reaches the database", {
       expect_match(ui_text(output$target_detail), "RACA")
     }
   )
+})
+
+test_that("the settings panel reads the campaign and writes back to it", {
+  # The settings store is resolved per call from LOCALAPPDATA, so pointing
+  # it at a temporary folder keeps the test off the real one.
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  db <- new_campaign_file("Settings test")
+
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 9
+  campaign_settings_write(db, values)
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for(db, area = "settings")),
+    {
+      expect_true(nzchar(ui_text(output$panels)))
+      expect_match(ui_text(output$settings_controls), "setting\\(s\\) differ")
+
+      # Applying leaves the operator's own profile alone and activates one
+      # named for the campaign.
+      session$setInputs(apply_settings = 1)
+      expect_identical(active_settings_profile(), "Campaign: Settings test")
+      expect_equal(read_user_settings()$peak_tolerance, 9)
+      expect_equal(
+        read_user_settings(DEFAULT_SETTINGS_PROFILE)$peak_tolerance,
+        get_default_user_settings()$peak_tolerance
+      )
+
+      # And with the session now matching, nothing is listed as differing.
+      expect_match(ui_text(output$settings_controls), "match")
+
+      # Taking from the session records what is active now.
+      save_user_settings(list(max_multiples = 11), profile = "Campaign: Settings test")
+      session$setInputs(store_settings = 1)
+      expect_equal(campaign_settings_read(db)$max_multiples, 11)
+
+      session$setInputs(settings_auto = TRUE)
+      expect_true(campaign_auto_apply(db))
+    }
+  )
+})
+
+test_that("a campaign with no settings offers to take them, not to apply", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  db <- new_campaign_file("No settings")
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for(db, area = "settings")),
+    {
+      expect_match(ui_text(output$settings_controls), "no settings yet")
+      # Applying nothing is a warning, not an error, and changes no profile.
+      session$setInputs(apply_settings = 1)
+      expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
+    }
+  )
+})
+
+test_that("registering under different parameters is allowed but not silent", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  db <- new_campaign_file("Drift test")
+  conv <- fake_conversion_vars(fake_run("Cmp1", ratio = 50))
+
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 9
+  campaign_settings_write(db, values)
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(
+      campaign_vars = campaign_vars_for(db, area = "results"),
+      conversion_sidebar_vars = conv$sidebar,
+      conversion_main_vars = conv$main
+    ),
+    {
+      # fake_conversion_vars() reports the defaults, so the campaign's 9 Da
+      # tolerance is what differs.
+      expect_match(ui_text(output$register_ui), "Peak tolerance")
+      expect_match(ui_text(output$register_ui), "Registering it is allowed")
+      # The button is still there: a warning, never a block.
+      expect_match(ui_text(output$register_ui), "Add this analysis")
+    }
+  )
+})
+
+test_that("creating a campaign records the settings it was set up with", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  folder <- withr::local_tempdir()
+
+  shiny::testServer(campaign_sidebar$server, {
+    # The folder normally arrives from the native picker; setting the
+    # reactive it writes to is the same thing without the dialog.
+    new_folder(folder)
+    session$setInputs(
+      new_name = "Setup test",
+      new_objective = "",
+      new_peak_tolerance = 7,
+      new_max_multiples = 6,
+      new_hit_preference = "mass",
+      new_auto_apply = TRUE,
+      create_campaign = 1
+    )
+
+    file <- file.path(folder, "Setup test.kiwicamp")
+    expect_true(file.exists(file))
+    expect_equal(session$returned$path(), file)
+
+    stored <- campaign_settings_read(file)
+    expect_equal(stored$peak_tolerance, 7)
+    expect_equal(stored$max_multiples, 6)
+    expect_identical(stored$hit_preference, "mass")
+    # The rest came from the session rather than from the dialog.
+    expect_equal(
+      stored$deconv_minmz, get_default_user_settings()$deconv_minmz
+    )
+
+    # Asked for on creation, so it is both recorded and already in force.
+    expect_true(campaign_auto_apply(file))
+    expect_identical(active_settings_profile(), "Campaign: Setup test")
+    expect_equal(read_user_settings()$peak_tolerance, 7)
+  })
 })

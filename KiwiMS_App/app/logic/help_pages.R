@@ -2624,3 +2624,425 @@ conversion_help <- list(
   batch_heatmap_concentration_help = batch_heatmap_page,
   batch_heatmap_time_help = batch_heatmap_page
 )
+
+# ---- Campaign ---------------------------------------------------------------
+# The campaign module keeps its explanations here rather than above each
+# table. A screening campaign is read on a laptop, and prose in a card body
+# is paid for on every visit by someone who read it the first time.
+
+campaign_summary_page <- function() {
+  help_modal(
+    "Campaign Overview",
+    shiny::p(
+      "What this campaign holds, and how far it has got. The counts are ",
+      "read from the campaign file itself, so they are what another machine ",
+      "opening the same file would see."
+    ),
+    help_defs(
+      help_def(
+        "Targets",
+        "Proteins screened against, including counter-screen targets."
+      ),
+      help_def(
+        "Library",
+        "Compounds declared in the campaign, whether or not they have been ",
+        "measured yet."
+      ),
+      help_def(
+        "Compounds measured",
+        "Compounds that appear in at least one registered experiment."
+      ),
+      help_def(
+        "kinact/KI fits",
+        "Compounds with a second-order rate constant fitted from the ",
+        "measurements registered so far."
+      ),
+      help_def(
+        "Plates planned",
+        "Plate layouts saved into the campaign, each of which can be ",
+        "printed as a bench sheet from the Plan area."
+      )
+    ),
+    help_note(
+      "Progress compares compounds measured against the library. A campaign ",
+      "with no library imported has nothing to measure against, so the bar ",
+      "stays empty however many experiments are registered."
+    )
+  )
+}
+
+campaign_history_page <- function() {
+  help_modal(
+    "Campaign History",
+    shiny::p(
+      "Every change the campaign has recorded: when it was created, when a ",
+      "target or library was added, and every experiment registered or ",
+      "removed. Times are UTC so that a campaign passed between sites reads ",
+      "the same everywhere."
+    ),
+    help_note(
+      "The history is written by KiwiMS as the campaign is worked on. It is ",
+      "a record of what was done, not a way to undo it: removing an ",
+      "experiment adds an entry rather than erasing one."
+    )
+  )
+}
+
+campaign_targets_page <- function() {
+  help_modal(
+    "Targets",
+    shiny::p(
+      "The protein or proteins this campaign screens against. A campaign ",
+      "usually has one primary target; a counter-screen target is the same ",
+      "compounds run against a protein they should not hit, which is how ",
+      "selectivity is established."
+    ),
+    shiny::p(
+      "A sequence is optional but worth giving. From it KiwiMS counts the ",
+      "residues a covalent warhead could reach and computes the protein's ",
+      "mass, which is checked against the mass you measured."
+    ),
+    help_note(
+      "When the sequence mass and the declared mass differ by more than ",
+      "about 2 kDa, the target is flagged. That usually means a tag that is ",
+      "still on the construct, or a sequence from the wrong isoform -- both ",
+      "worth settling before the first plate is run."
+    )
+  )
+}
+
+campaign_structure_page <- function() {
+  help_modal(
+    "Structure",
+    shiny::p(
+      "A three-dimensional view of the target, from a PDB or mmCIF file you ",
+      "upload when adding it. The file is stored inside the campaign, so ",
+      "the structure travels with it to another machine."
+    ),
+    help_section(
+      "Highlighting residues",
+      shiny::p(
+        "Residue classes are selected by chemistry -- every cysteine, every ",
+        "lysine -- and not by position. This is deliberate. The candidate ",
+        "site list numbers residues by where they fall in the sequence you ",
+        "supplied; a structure numbers them however its author chose, and ",
+        "the two agree only by coincidence. A construct with a cleaved tag ",
+        "is offset by a constant, and a structure with disordered loops is ",
+        "offset unevenly."
+      )
+    ),
+    help_note(
+      "KiwiMS does not predict which cysteine is ligandable, and the viewer ",
+      "does not imply it: every residue of the chosen class is shown alike. ",
+      "Ligandability is a research question, and a score invented here ",
+      "would be read as an answer."
+    )
+  )
+}
+
+campaign_sites_page <- function() {
+  help_modal(
+    "Candidate Modification Sites",
+    shiny::p(
+      "Every residue in the declared sequence that a covalent warhead could ",
+      "react with: cysteine first, since nearly every covalent campaign ",
+      "targets it, but also lysine, serine, tyrosine, threonine and ",
+      "histidine, because warheads exist for all of them."
+    ),
+    shiny::p(
+      "Positions count along the sequence as it was given, starting at one. ",
+      "They are sequence positions, not a structure's author numbering."
+    ),
+    help_note(
+      "The list is what is chemically possible, not what is reactive. ",
+      "Which of these residues a compound actually modifies is what the ",
+      "screen measures; KiwiMS does not guess at it beforehand."
+    )
+  )
+}
+
+campaign_compounds_page <- function() {
+  help_modal(
+    "Compounds in this Campaign",
+    shiny::p(
+      "Everything declared in this campaign, across every library. The mass ",
+      "shift is what the measurement actually looks for: the mass a bound ",
+      "compound adds to the protein, which is not the compound's own mass."
+    ),
+    help_section(
+      "Mass shift",
+      shiny::p(
+        "A Michael acceptor such as an acrylamide adds whole, so the shift ",
+        "is the compound's monoisotopic mass. A halo-acetamide displaces ",
+        "its halide and adds the compound minus HX. A sulfonyl fluoride ",
+        "loses HF. KiwiMS reads the warhead from the structure where it ",
+        "can, and the shift follows from it."
+      )
+    ),
+    help_note(
+      "A compound with neither a formula nor a SMILES has no computable ",
+      "mass shift. It can still be planned onto a plate, but nothing will ",
+      "match it in the measurement until a shift is known."
+    )
+  )
+}
+
+campaign_add_compounds_page <- function() {
+  help_modal(
+    "Adding Compounds by Hand",
+    shiny::p(
+      "One compound per line. A name on its own is enough. To get a mass ",
+      "shift computed, add a molecular formula after a comma:"
+    ),
+    shiny::tags$pre("BI-8925\nMLN-4760, C12H15Cl2NO3\nAcrylamide-3, C6H9NO2"),
+    shiny::p(
+      "Semicolons and tabs separate just as well as commas, so two columns ",
+      "pasted straight out of a spreadsheet work without editing."
+    ),
+    help_note(
+      "Compounds entered by hand accumulate into a single library rather ",
+      "than making a new one each time. Names already in that library are ",
+      "skipped, so pasting a list that overlaps an earlier one adds what is ",
+      "new instead of failing."
+    )
+  )
+}
+
+campaign_import_page <- function() {
+  help_modal(
+    "Importing a Compound Library",
+    shiny::p(
+      "A vendor file: .sdf, .smi, .csv, .tsv, .txt or Excel. KiwiMS reads ",
+      "the columns it recognises -- name, catalogue number, SMILES, ",
+      "formula, molecular weight, warhead class -- under any of the names ",
+      "suppliers commonly give them, and shows what it matched before ",
+      "anything is written."
+    ),
+    shiny::p(
+      "From a formula it computes the compound's mass and, from the ",
+      "warhead it recognises, the mass shift a bound compound produces. ",
+      "Nothing is inferred from a structure beyond that: KiwiMS does no ",
+      "cheminformatics of its own."
+    ),
+    help_note(
+      "Check the preview before importing. Duplicate names within a file ",
+      "are dropped, and a column mapped wrongly is far easier to correct ",
+      "here than after a thousand compounds are in the campaign."
+    )
+  )
+}
+
+campaign_plan_design_page <- function() {
+  help_modal(
+    "Planning Plates",
+    shiny::p(
+      "How many plates a screen needs follows from four numbers: how many ",
+      "compounds, at how many concentrations, for how many incubation ",
+      "times, in how many replicates. Their product is the number of sample ",
+      "wells; controls are added on top, and the result is divided by the ",
+      "plate format."
+    ),
+    help_section(
+      "Controls",
+      shiny::p(
+        "Every plate is given two vehicle wells, one positive control and ",
+        "one blank. Vehicle wells establish the unmodified protein mass the ",
+        "binding is measured against, which is why there are two."
+      )
+    ),
+    help_note(
+      "Concentrations and times are stored in SI units as well as the ones ",
+      "you type, which is what lets a plate run in nM and minutes be ",
+      "compared against one run in micromolar and seconds."
+    )
+  )
+}
+
+campaign_plan_layout_page <- function() {
+  help_modal(
+    "Plate Layout",
+    shiny::p(
+      "The wells as they will be filled, before anything is saved. ",
+      "Controls take the first column and samples fill the rest column by ",
+      "column, which is the order a multichannel pipette works in."
+    ),
+    help_note(
+      "This is a proposal. Nothing is written into the campaign until the ",
+      "plates are saved, and saving the same plan twice makes a second set ",
+      "of plates rather than replacing the first."
+    )
+  )
+}
+
+campaign_plan_plates_page <- function() {
+  help_modal(
+    "Plates in this Campaign",
+    shiny::p(
+      "Plates saved into the campaign, and the bench sheet printed from ",
+      "them. The sheet is one page per plate: the well grid, the compound ",
+      "in each well with its concentration and incubation time, and the ",
+      "target the plate is run against."
+    ),
+    help_section(
+      "Printing",
+      shiny::p(
+        "The sheet downloads as an HTML page laid out for A4 landscape. ",
+        "Open it and print to PDF, or print it directly -- the page breaks ",
+        "and margins are already set."
+      )
+    )
+  )
+}
+
+campaign_ranking_page <- function() {
+  help_modal(
+    "Ranking",
+    shiny::p(
+      "Compounds ordered by kinact/KI, the second-order rate constant of ",
+      "the covalent reaction. This is the number a covalent screen is for: ",
+      "occupancy measured at a single concentration and time is not ",
+      "comparable between plates run differently, and kinact/KI is."
+    ),
+    help_defs(
+      help_def(
+        "kinact",
+        "The maximum rate of covalent bond formation once the compound is ",
+        "bound -- how fast the chemistry goes."
+      ),
+      help_def(
+        "KI",
+        "The concentration giving half that maximum rate -- how tightly the ",
+        "compound binds before reacting."
+      ),
+      help_def(
+        "kinact/KI",
+        "The two combined: the rate constant at low concentration, and the ",
+        "fair basis for comparing compounds."
+      )
+    ),
+    help_note(
+      "Where a compound appears in more than one experiment, the median ",
+      "across them is ranked. A compound whose fit did not separate kinact ",
+      "from KI still has a kinact/KI, which is why its other columns may ",
+      "be blank."
+    )
+  )
+}
+
+campaign_potency_page <- function() {
+  help_modal(
+    "Potency and Reactivity",
+    shiny::p(
+      "The ranking as a figure, and then the two constants plotted against ",
+      "each other. The dotted diagonals are lines of constant kinact/KI."
+    ),
+    shiny::p(
+      "Two compounds of equal potency can sit far apart along one of those ",
+      "diagonals: one binding tightly and reacting slowly, the other ",
+      "binding weakly and reacting fast. They are not interchangeable ",
+      "starting points, and which is preferable depends on what is being ",
+      "optimised -- which is the reason to look at the plane rather than ",
+      "the ranking alone."
+    )
+  )
+}
+
+campaign_coverage_page <- function() {
+  help_modal(
+    "Coverage and Agreement",
+    shiny::p(
+      "Coverage is how much of the library has been measured and how often. ",
+      "Between plates compares the same compound measured in different ",
+      "experiments."
+    ),
+    help_note(
+      "Spread between repeats of one compound is the honest estimate of ",
+      "how far apart two compounds must be before the difference means ",
+      "anything. A ranking read more finely than that spread is reading ",
+      "noise."
+    )
+  )
+}
+
+campaign_experiments_page <- function() {
+  help_modal(
+    "Registered Experiments",
+    shiny::p(
+      "Registering adds the analysis currently open in the Conversion tab ",
+      "to this campaign: its fitted constants, the samples behind them, and ",
+      "the parameters the analysis was run with."
+    ),
+    shiny::p(
+      "The instrument, operator, date and purpose recorded here are what ",
+      "make a campaign reproducible later. They cost a moment at ",
+      "registration and cannot be recovered afterwards."
+    ),
+    help_note(
+      "Results are stored in SI units -- concentrations in molar, times in ",
+      "seconds -- whatever units the analysis was declared in. That is what ",
+      "lets experiments run months apart be ranked against each other."
+    )
+  )
+}
+
+campaign_settings_page <- function() {
+  help_modal(
+    "Campaign Settings",
+    shiny::p(
+      "A ranking only means something if every experiment in it was ",
+      "analysed the same way. A peak tolerance changed halfway through a ",
+      "campaign does not announce itself in the ranking; it just moves ",
+      "compounds. So the campaign records the analysis settings it expects, ",
+      "taken when it was created."
+    ),
+    help_defs(
+      help_def(
+        "Apply to session",
+        "Makes the campaign's settings active, as a settings profile named ",
+        "after it. Your own profile is left untouched, so switching back is ",
+        "a matter of picking it again in the settings."
+      ),
+      help_def(
+        "Take from session",
+        "Records your currently saved settings as the campaign's. Use it ",
+        "when the campaign was created before the parameters settled."
+      ),
+      help_def(
+        "Apply when opened",
+        "Off by default. Opening a file is not by itself a request to ",
+        "change what every other tab runs on; tick this only for a campaign ",
+        "you work on exclusively."
+      )
+    ),
+    shiny::p(
+      "The table lists only the settings that differ. An empty table means ",
+      "the session matches the campaign."
+    ),
+    help_note(
+      "The comparison is against your ", shiny::strong("saved"), " settings. ",
+      "A value typed into the Conversion sidebar and not saved is what the ",
+      "next run actually uses, and the Experiments tab warns when it ",
+      "differs from what the campaign records."
+    )
+  )
+}
+
+#' @export
+campaign_help <- list(
+  help_overview_summary = campaign_summary_page,
+  help_overview_history = campaign_history_page,
+  help_target_targets = campaign_targets_page,
+  help_target_structure = campaign_structure_page,
+  help_target_sites = campaign_sites_page,
+  help_library_compounds = campaign_compounds_page,
+  help_library_add = campaign_add_compounds_page,
+  help_library_import = campaign_import_page,
+  help_plan_design = campaign_plan_design_page,
+  help_plan_layout = campaign_plan_layout_page,
+  help_plan_plates = campaign_plan_plates_page,
+  help_results_ranking = campaign_ranking_page,
+  help_results_potency = campaign_potency_page,
+  help_results_coverage = campaign_coverage_page,
+  help_results_experiments = campaign_experiments_page,
+  help_settings_analysis = campaign_settings_page
+)

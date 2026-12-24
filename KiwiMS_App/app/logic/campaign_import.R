@@ -488,6 +488,122 @@ import_library <- function(
   library_id
 }
 
+# parse_compound_list(): pasted text -> a compound table ----
+#
+# One compound per line. A line may be a name on its own, or a name and a
+# formula separated by a comma, semicolon or tab -- which is what pasting
+# two columns out of a spreadsheet produces whether or not it was meant.
+#' @export
+parse_compound_list <- function(text) {
+  lines <- if (length(text) == 1L) {
+    strsplit(as.character(text), "\r?\n")[[1]]
+  } else {
+    as.character(text)
+  }
+  lines <- trimws(lines)
+  lines <- lines[nzchar(lines)]
+  if (!length(lines)) {
+    return(data.frame(
+      name = character(0), formula = character(0),
+      stringsAsFactors = FALSE
+    ))
+  }
+
+  parts <- strsplit(lines, "[,;\t]")
+  name <- trimws(vapply(parts, function(p) p[[1]], character(1)))
+  formula <- trimws(vapply(
+    parts,
+    function(p) if (length(p) > 1L) p[[2]] else NA_character_,
+    character(1)
+  ))
+  keep <- nzchar(name)
+  formula <- formula[keep]
+  data.frame(
+    name = name[keep],
+    formula = ifelse(is.na(formula) | !nzchar(formula), NA_character_,
+                     formula),
+    stringsAsFactors = FALSE
+  )
+}
+
+# add_compounds(): compounds into a campaign without a vendor file ----
+#
+# A screen does not always start from a vendor plate. A handful of compounds
+# from a collaborator, or one more to follow up on a hit, arrives as a list
+# of names -- so a name is all this requires, and everything else is
+# optional. They accumulate into one library rather than making a new one
+# per paste, because "the compounds I entered" is a single set, and the
+# alternative is a campaign full of libraries called "Manual 3".
+#' @export
+add_compounds <- function(path, compounds, library_name = "Added by hand") {
+  library_name <- trimws(as.character(library_name %||% ""))
+  if (!nzchar(library_name)) {
+    stop("The compounds need a library to go into.", call. = FALSE)
+  }
+  if (is.null(compounds) || !nrow(compounds)) {
+    stop("There are no compounds to add.", call. = FALSE)
+  }
+
+  compounds$name <- trimws(as.character(compounds$name))
+  compounds <- compounds[nzchar(compounds$name), , drop = FALSE]
+  compounds <- compounds[
+    !duplicated(tolower(compounds$name)), , drop = FALSE
+  ]
+  if (!nrow(compounds)) {
+    stop("There are no compounds to add.", call. = FALSE)
+  }
+  compounds <- annotate_compounds(compounds)
+
+  result <- with_campaign_tx(path, function(con) {
+    found <- DBI::dbGetQuery(
+      con, "SELECT library_id FROM compound_library WHERE name = ?",
+      params = list(library_name)
+    )
+    library_id <- if (nrow(found)) {
+      found$library_id[[1]]
+    } else {
+      DBI::dbExecute(
+        con,
+        "INSERT INTO compound_library
+           (name, vendor, source_file, source_sha256, imported_utc, notes)
+         VALUES (?, NULL, NULL, NULL, ?, ?)",
+        params = list(library_name, utc_now(), "Entered in KiwiMS")
+      )
+      DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[[1]]
+    }
+
+    # UNIQUE (library_id, name) would abort the whole write on one repeat,
+    # so names already there are dropped first: pasting a list that overlaps
+    # one entered earlier should add what is new, not refuse the lot.
+    have <- DBI::dbGetQuery(
+      con, "SELECT name FROM compound WHERE library_id = ?",
+      params = list(as.integer(library_id))
+    )$name
+    df <- compounds[
+      !tolower(compounds$name) %in% tolower(have), , drop = FALSE
+    ]
+    if (!nrow(df)) {
+      return(list(library_id = library_id, added = 0L))
+    }
+
+    df$library_id <- as.integer(library_id)
+    cols <- DBI::dbListFields(con, "compound")
+    df <- df[, intersect(cols, names(df)), drop = FALSE]
+    DBI::dbWriteTable(con, "compound", df, append = TRUE, row.names = FALSE)
+    list(library_id = library_id, added = nrow(df))
+  })
+
+  if (result$added > 0L) {
+    touch_campaign(path)
+    log_campaign_event(
+      path, "compounds_added", "compound_library",
+      as.character(result$library_id),
+      sprintf("%s - %d compound(s)", library_name, result$added)
+    )
+  }
+  result$added
+}
+
 # add_target(): record a protein target ----
 #
 # `structure` is the raw bytes of a PDB or mmCIF file, stored in the campaign

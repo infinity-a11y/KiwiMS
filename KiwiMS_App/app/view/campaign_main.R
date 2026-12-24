@@ -13,12 +13,15 @@
 # it rather than erroring or showing a blank card.
 
 box::use(
-  bslib[card, card_body, card_header, layout_column_wrap, nav_panel,
-        navset_card_tab, value_box],
+  bslib[card, card_body, card_header, layout_column_wrap, nav_item,
+        nav_panel, navset_card_tab, tooltip, value_box],
   DT[DTOutput, datatable, renderDT],
+  NGLVieweR,
   plotly[plotlyOutput, renderPlotly],
   shiny[
     actionButton,
+    checkboxGroupInput,
+    checkboxInput,
     div,
     downloadButton,
     downloadHandler,
@@ -26,6 +29,7 @@ box::use(
     h4,
     h5,
     icon,
+    isolate,
     isTruthy,
     moduleServer,
     NS,
@@ -55,12 +59,14 @@ box::use(
 box::use(
   app /
     logic /
-    campaign_db[app_version, campaign_counts, campaign_query,
+    campaign_db[app_version, campaign_counts, campaign_info, campaign_query,
                 with_campaign_tx],
   app / logic / campaign_import[
+    add_compounds,
     add_target,
     count_residues,
     import_library,
+    parse_compound_list,
     parse_fasta,
     prepare_library,
     sequence_mass,
@@ -85,8 +91,33 @@ box::use(
     logic /
     campaign_register[register_experiment, summarise_run,
                       unregister_experiment],
+  app / logic / campaign_settings[
+    apply_campaign_settings,
+    campaign_auto_apply,
+    campaign_profile_name,
+    campaign_set_auto_apply,
+    campaign_settings_read,
+    campaign_settings_table,
+    campaign_settings_write,
+    has_campaign_settings,
+    setting_label,
+  ],
   app / logic / campaign_sheet[plate_sheet_html],
+  app / logic / campaign_structure[
+    color_choices,
+    read_structure_upload,
+    representation_choices,
+    residue_choices,
+    residue_selection,
+    structure_accept,
+    structure_targets,
+    structure_text,
+  ],
+  app / logic / help_modal[bind_help],
+  app / logic / help_pages[campaign_help],
   app / logic / logging[write_log],
+  app / logic / palette[dark_background],
+  app / logic / user_settings[read_user_settings],
 )
 
 box::use(
@@ -146,17 +177,62 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       )
     })
 
+    # The sidebar picks the area, the tabs inside it pick the section. As a
+    # single tabset this was five tabs above a column two screens tall; split
+    # across the two, every screen is one card deep.
+    current_area <- reactive({
+      area <- if (is.function(campaign_vars$area)) {
+        campaign_vars$area()
+      } else {
+        NULL
+      }
+      if (is.null(area) || !length(area) || !nzchar(area)) "overview" else area
+    })
+
     output$panels <- renderUI({
       req(has_campaign())
-      navset_card_tab(
-        id = ns("campaign_tabs"),
-        nav_panel("Overview", icon = icon("gauge"), overview_ui(ns)),
-        nav_panel("Target", icon = icon("dna"), target_ui(ns)),
-        nav_panel("Library", icon = icon("flask"), library_ui(ns)),
-        nav_panel("Plan", icon = icon("table-cells"), plan_ui(ns)),
-        nav_panel("Results", icon = icon("ranking-star"), results_ui(ns))
+      switch(
+        current_area(),
+        target = target_ui(ns),
+        library = library_ui(ns),
+        plan = plan_ui(ns),
+        results = results_ui(ns),
+        settings = settings_ui(ns),
+        overview_ui(ns)
       )
     })
+
+    # A help button at the right of the tab strip, following the open
+    # section -- the same shape the Conversion module's declaration card
+    # uses, so one habit covers both. The explanations that used to sit
+    # above each table live behind it, which is most of the height this
+    # layout gives back.
+    output$section_help <- renderUI({
+      req(has_campaign())
+      id <- help_id(current_area(), input$section)
+      if (is.null(id)) {
+        return(NULL)
+      }
+      tooltip(
+        div(
+          class = "tooltip-bttn campaign-help",
+          tags$button(
+            type = "button",
+            class = "btn",
+            `aria-label` = "Help",
+            onclick = sprintf(
+              "Shiny.setInputValue('%s', Math.random(), {priority: 'event'});",
+              ns(id)
+            ),
+            icon("circle-question")
+          )
+        ),
+        "Help",
+        placement = "bottom"
+      )
+    })
+
+    bind_help(input, campaign_help)
 
     # ---- Overview ---------------------------------------------------------
     output$overview_boxes <- renderUI({
@@ -165,35 +241,23 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       counts <- campaign_counts(path())
       progress <- campaign_progress(path())
 
+      # No showcase icon on any of them. bslib scales a showcase to fill a
+      # third of the box, which made five boxes as tall as the plot below
+      # them to say five numbers. These also absorb the sidebar's old
+      # Contents list, so each count is in one place rather than two.
       layout_column_wrap(
-        width = "190px",
+        width = "165px",
         fill = FALSE,
-        value_box(
-          title = "Experiments",
-          value = counts$experiments,
-          showcase = icon("vial"),
-          theme = "primary"
-        ),
+        class = "campaign-counts",
+        value_box(title = "Targets", value = counts$targets),
+        value_box(title = "Library", value = counts$compounds),
+        value_box(title = "Plates planned", value = counts$plates),
+        value_box(title = "Experiments", value = counts$experiments),
         value_box(
           title = "Compounds measured",
-          value = counts$compounds_measured,
-          showcase = icon("flask")
+          value = counts$compounds_measured
         ),
-        value_box(
-          title = "kinact/KI fits",
-          value = progress$fits,
-          showcase = icon("chart-line")
-        ),
-        value_box(
-          title = "Library",
-          value = counts$compounds,
-          showcase = icon("book")
-        ),
-        value_box(
-          title = "Plates planned",
-          value = counts$plates,
-          showcase = icon("table-cells")
-        )
+        value_box(title = "kinact/KI fits", value = progress$fits)
       )
     })
 
@@ -305,6 +369,136 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       plain_table(res, page_length = 15)
     })
 
+    # ---- Structure --------------------------------------------------------
+    # Held in a value rather than recomputed, so the viewer is rebuilt only
+    # when the set of drawable targets really changes. Every write in the
+    # module bumps tick(), and rebuilding the widget would throw away the
+    # view the operator had just rotated to.
+    structure_list <- reactiveVal(NULL)
+    observeEvent(tick(), {
+      if (!has_campaign()) {
+        structure_list(NULL)
+        return()
+      }
+      found <- tryCatch(structure_targets(path()), error = function(e) NULL)
+      if (!identical(found, structure_list())) {
+        structure_list(found)
+      }
+    }, ignoreNULL = FALSE)
+
+    has_structures <- reactive({
+      found <- structure_list()
+      !is.null(found) && nrow(found) > 0L
+    })
+
+    output$structure_controls <- renderUI({
+      req(has_campaign())
+      if (!has_structures()) {
+        return(NULL)
+      }
+      found <- structure_list()
+      div(
+        class = "campaign-toolbar",
+        selectInput(
+          ns("structure_target"), NULL, width = "210px",
+          choices = setNames(found$target_id, found$name)
+        ),
+        selectInput(
+          ns("structure_style"), NULL, width = "165px",
+          choices = representation_choices()
+        ),
+        selectInput(
+          ns("structure_color"), NULL, width = "195px",
+          choices = color_choices()
+        ),
+        checkboxGroupInput(
+          ns("structure_sites"), NULL, inline = TRUE,
+          choices = residue_choices(), selected = "C"
+        )
+      )
+    })
+
+    output$structure_view_ui <- renderUI({
+      req(has_campaign())
+      if (!has_structures()) {
+        return(div(
+          class = "campaign-empty",
+          p("No structure in this campaign yet."),
+          p(tags$em(paste(
+            "Attach a PDB or mmCIF file when you add a target. It is kept",
+            "inside the campaign file, so it travels with it."
+          )))
+        ))
+      }
+      NGLVieweR::NGLVieweROutput(ns("structure_view"), height = "430px")
+    })
+
+    output$structure_view <- NGLVieweR::renderNGLVieweR({
+      req(has_campaign(), input$structure_target)
+      st <- structure_text(path(), as.integer(input$structure_target))
+      req(st)
+
+      # File contents and a named format -- never a path, never an
+      # accession code. An accession would send NGL to RCSB for the
+      # structure, and KiwiMS has no network to send it over.
+      NGLVieweR::NGLVieweR(st$text, format = st$format) |>
+        NGLVieweR::stageParameters(backgroundColor = dark_background) |>
+        NGLVieweR::addRepresentation(
+          isolate(input$structure_style) %||% "cartoon",
+          param = list(
+            name = "main",
+            colorScheme = isolate(input$structure_color) %||% "chainname"
+          )
+        ) |>
+        NGLVieweR::addRepresentation(
+          "ball+stick",
+          param = list(
+            name = "sites",
+            sele = residue_selection(isolate(input$structure_sites)),
+            color = "yellow"
+          )
+        )
+    })
+
+    # The three controls below drive the open viewer through its proxy. A
+    # re-render would re-send the whole structure over the socket and reset
+    # the camera; these change what is drawn and leave the view alone.
+    observeEvent(input$structure_style, {
+      req(input$structure_style)
+      NGLVieweR::NGLVieweR_proxy("structure_view") |>
+        NGLVieweR::removeSelection("main")
+      NGLVieweR::NGLVieweR_proxy("structure_view") |>
+        NGLVieweR::addSelection(
+          input$structure_style,
+          param = list(
+            name = "main",
+            colorScheme = input$structure_color %||% "chainname"
+          )
+        )
+    }, ignoreInit = TRUE)
+
+    observeEvent(input$structure_color, {
+      req(input$structure_color)
+      NGLVieweR::NGLVieweR_proxy("structure_view") |>
+        NGLVieweR::updateColor("main", input$structure_color)
+    }, ignoreInit = TRUE)
+
+    observeEvent(input$structure_sites, {
+      NGLVieweR::NGLVieweR_proxy("structure_view") |>
+        NGLVieweR::updateSelection(
+          "sites",
+          sele = residue_selection(input$structure_sites)
+        )
+    }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
+    # Without this a structure NGL cannot parse leaves an empty black box
+    # and no explanation at all.
+    observeEvent(input$structure_view_error, {
+      msg <- input$structure_view_error
+      req(length(msg) == 1L, nzchar(msg))
+      toast_error(paste("That structure could not be drawn:", msg))
+    })
+
     observeEvent(input$add_target, {
       showModal(modalDialog(
         title = "Add a target",
@@ -330,12 +524,18 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ),
           textAreaInput(
             ns("tgt_sequence"), "Sequence (FASTA or plain, optional)",
-            width = "100%", height = "140px",
+            width = "100%", height = "120px",
             placeholder = ">sp|P00000|RACA_HUMAN\nMKTCCAYK..."
           ),
+          fileInput(
+            ns("tgt_structure"),
+            "Structure (PDB or mmCIF, optional)",
+            width = "100%", accept = structure_accept()
+          ),
           p(class = "campaign-note", paste(
-            "With a sequence, every cysteine, lysine, serine, tyrosine,",
-            "threonine and histidine is listed as a candidate site."
+            "A sequence lists every cysteine, lysine, serine, tyrosine,",
+            "threonine and histidine as a candidate site. A structure file",
+            "is stored in the campaign and drawn under Structure."
           ))
         ),
         footer = tagList(
@@ -357,6 +557,24 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       parsed <- if (nzchar(raw_seq)) parse_fasta(raw_seq) else NULL
       sequence <- if (is.null(parsed)) NA_character_ else parsed$sequence
 
+      # Read and check the structure before the target is written, so a file
+      # that is the wrong kind is refused while the dialog is still open
+      # rather than becoming a target that cannot be drawn.
+      upload <- input$tgt_structure
+      struct <- NULL
+      if (isTruthy(upload)) {
+        struct <- tryCatch(
+          read_structure_upload(upload$datapath, upload$name),
+          error = function(e) {
+            toast_warn(conditionMessage(e))
+            NA
+          }
+        )
+        if (identical(struct, NA)) {
+          return()
+        }
+      }
+
       ok <- tryCatch(
         {
           add_target(
@@ -366,7 +584,10 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
             uniprot = blank_na(input$tgt_uniprot),
             gene = blank_na(input$tgt_gene),
             declared_masses = blank_na(input$tgt_mass),
-            sequence = sequence
+            sequence = sequence,
+            structure = struct$bytes,
+            structure_format = struct$format %||% NA_character_,
+            structure_source = struct$source %||% NA_character_
           )
           TRUE
         },
@@ -495,6 +716,46 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       plain_table(cmp, page_length = 15)
     })
 
+    # Compounds typed or pasted in, for the screens that do not start from a
+    # vendor plate: a few from a collaborator, or one more to follow up a
+    # hit. A name is enough; a formula after a comma also gets a mass shift.
+    observeEvent(input$save_compounds, {
+      req(has_campaign())
+      entered <- parse_compound_list(input$manual_compounds %||% "")
+      if (!nrow(entered)) {
+        toast_warn("Enter at least one compound name.")
+        return()
+      }
+
+      added <- tryCatch(
+        add_compounds(
+          path(), entered,
+          library_name = blank_na(input$manual_library) %||% "Added by hand"
+        ),
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          NA_integer_
+        }
+      )
+      if (is.na(added)) {
+        return()
+      }
+
+      if (!added) {
+        # Not an error: adding a list that is already there should say so
+        # rather than claim to have done something.
+        toast_warn("Those compounds are already in the campaign.")
+        return()
+      }
+
+      shiny::updateTextAreaInput(session, "manual_compounds", value = "")
+      bump()
+      write_log(sprintf("Campaign compounds added: %d", added))
+      toast_ok(sprintf(
+        "Added %d compound%s", added, if (added == 1L) "" else "s"
+      ))
+    })
+
     # ---- Plan -------------------------------------------------------------
     output$plan_controls <- renderUI({
       req(has_campaign())
@@ -542,11 +803,8 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
             choices = plate_format_choices(), selected = "96", width = "100%"
           )
         ),
-        p(class = "campaign-note", paste(
-          "Values are read as a comma-separated list. The units are stored",
-          "with the plate, so the plate sheet can print what goes in the",
-          "well rather than a bare number."
-        )),
+        p(class = "campaign-note",
+          "Concentrations and times are read as comma-separated lists."),
         actionButton(ns("save_plan"), "Save plates to campaign",
                      icon = icon("floppy-disk"), class = "btn-primary")
       )
@@ -687,11 +945,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         downloadButton(
           ns("download_sheet"), "Plate sheet (print to PDF)",
           icon = icon("print"), class = "btn-primary"
-        ),
-        span(class = "campaign-note", paste(
-          "Opens in the browser; Ctrl+P and Save as PDF gives one landscape",
-          "page per plate."
-        ))
+        )
       )
     })
 
@@ -804,17 +1058,51 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           )))
         ))
       }
-      div(
-        class = "campaign-toolbar",
-        span(sprintf(
-          "%d protein-compound complex(es) ready to register.",
-          length(run$kinetics)
-        )),
-        actionButton(
-          ns("register_run"), "Add this analysis to the campaign",
-          icon = icon("circle-plus"), class = "btn-primary"
-        )
+      drift <- settings_drift()
+      tagList(
+        div(
+          class = "campaign-toolbar",
+          span(sprintf(
+            "%d protein-compound complex(es) ready to register.",
+            length(run$kinetics)
+          )),
+          actionButton(
+            ns("register_run"), "Add this analysis to the campaign",
+            icon = icon("circle-plus"), class = "btn-primary"
+          )
+        ),
+        if (length(drift)) {
+          p(tags$em(sprintf(
+            paste(
+              "This analysis was run under a different %s than the campaign",
+              "records. Registering it is allowed, but the ranking then",
+              "mixes parameters."
+            ),
+            paste(drift, collapse = " and a different ")
+          )))
+        }
       )
+    })
+
+    # The three parameters that move a ranking, as the Conversion tab has
+    # them, against what the campaign recorded. Never a block -- getting a
+    # run in matters more -- but never silent either.
+    settings_drift <- reactive({
+      stored <- campaign_settings_read(path())
+      if (is.null(stored) || is.null(conversion_sidebar_vars)) {
+        return(character(0))
+      }
+      live <- list(
+        peak_tolerance = conversion_sidebar_vars$peak_tolerance(),
+        max_multiples = conversion_sidebar_vars$max_multiples(),
+        hit_preference = conversion_sidebar_vars$hit_preference()
+      )
+      differs <- vapply(names(live), function(key) {
+        value <- live[[key]]
+        length(value) && !is.na(value[1]) &&
+          !identical(as.character(stored[[key]]), as.character(value[1]))
+      }, logical(1))
+      setting_label(names(live)[differs])
     })
 
     observeEvent(input$register_run, {
@@ -974,173 +1262,304 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
     })
 
+    # ---- Settings ---------------------------------------------------------
+    #
+    # The campaign's own analysis settings, against the session's. Applying
+    # them writes a profile named for the campaign rather than over the
+    # operator's own, so moving between campaigns is reversible.
+    settings_differences <- reactive({
+      tick()
+      campaign_settings_table(path())
+    })
+
+    output$settings_controls <- renderUI({
+      req(has_campaign())
+      diffs <- settings_differences()
+      note <- if (is.null(diffs)) {
+        paste(
+          "This campaign carries no settings yet.",
+          "Take them from the session to record the ones it is ranked under."
+        )
+      } else if (!nrow(diffs)) {
+        "The session's saved settings match this campaign."
+      } else {
+        sprintf(
+          paste(
+            "%d setting(s) differ from the session's saved settings.",
+            "Experiments registered now are analysed under the session's."
+          ),
+          nrow(diffs)
+        )
+      }
+
+      tagList(
+        div(
+          class = "campaign-toolbar",
+          actionButton(
+            ns("apply_settings"), "Apply to session",
+            icon = icon("arrow-right"), class = "btn-primary"
+          ),
+          actionButton(
+            ns("store_settings"), "Take from session",
+            icon = icon("arrow-left")
+          ),
+          checkboxInput(
+            ns("settings_auto"), "Apply when opened",
+            value = campaign_auto_apply(path()), width = "180px"
+          )
+        ),
+        p(tags$em(note))
+      )
+    })
+
+    output$settings_table <- renderDT({
+      req(has_campaign())
+      diffs <- settings_differences()
+      if (is.null(diffs)) {
+        diffs <- data.frame(
+          Setting = character(0), Campaign = character(0),
+          Session = character(0), stringsAsFactors = FALSE
+        )
+      }
+      plain_table(diffs)
+    })
+
+    observeEvent(input$apply_settings, {
+      req(has_campaign())
+      if (!has_campaign_settings(path())) {
+        toast_warn("This campaign has no settings to apply.")
+        return()
+      }
+      name <- campaign_profile_name(campaign_info(path())$name)
+      ok <- tryCatch(
+        {
+          apply_campaign_settings(path())
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      if (ok) {
+        bump()
+        write_log(paste("Campaign settings applied as profile:", name))
+        toast_ok(paste("Settings profile", name, "is now active."))
+      }
+    })
+
+    observeEvent(input$store_settings, {
+      req(has_campaign())
+      ok <- tryCatch(
+        {
+          campaign_settings_write(path(), read_user_settings())
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      if (ok) {
+        bump()
+        write_log("Campaign settings taken from the session")
+        toast_ok("The campaign now carries the session's saved settings.")
+      }
+    })
+
+    # No bump(): nothing else reads the flag, and rebuilding the controls
+    # under the cursor as the box is ticked is worse than not.
+    observeEvent(input$settings_auto, {
+      req(has_campaign())
+      campaign_set_auto_apply(path(), isTRUE(input$settings_auto))
+    }, ignoreInit = TRUE)
+
     reactive(path())
   })
 }
 
 # ---- UI builders ---------------------------------------------------------
 
+# section_card(): the tabset one area of a campaign is shown in ----
+#
+# Plain tab titles -- an icon on each said nothing the word did not, and
+# widened the strip -- and a help button pushed to the right of it. Every
+# area shares one tab input id, so the server can tell which section is
+# open without caring which area it belongs to.
+section_card <- function(ns, ...) {
+  navset_card_tab(
+    id = ns("section"),
+    # An explicit height, because bslib sizes a card's contents by filling
+    # it: panes, bodies and plots are all flex items measured against the
+    # card. Nothing above this card carries a height, so without one here
+    # the whole chain resolves to zero -- the plot is built, reports 370px,
+    # and still draws into nothing. Given a height it fills the window
+    # instead, and each section scrolls inside it rather than off the page.
+    height = "calc(100vh - 170px)",
+    # And a body that is not itself a flex container, so a section taller
+    # than the card scrolls instead of its last element being laid over the
+    # one above it. Every plot in here carries its own height, so there is
+    # nothing left for the fill layout to do.
+    wrapper = function(...) card_body(..., fillable = FALSE),
+    ...,
+    nav_item(class = "campaign-tab-help", uiOutput(ns("section_help")))
+  )
+}
+
 overview_ui <- function(ns) {
-  tagList(
-    uiOutput(ns("overview_boxes")),
-    card(
-      card_header("Progress"),
-      card_body(
-        uiOutput(ns("overview_progress_text")),
-        plotlyOutput(ns("overview_progress"), height = "90px")
-      )
+  section_card(
+    ns,
+    nav_panel(
+      "Summary",
+      uiOutput(ns("overview_boxes")),
+      uiOutput(ns("overview_progress_text")),
+      plotlyOutput(ns("overview_progress"), height = "90px")
     ),
-    card(
-      card_header("History"),
-      card_body(DTOutput(ns("event_log")))
-    )
+    nav_panel("History", DTOutput(ns("event_log")))
   )
 }
 
 target_ui <- function(ns) {
-  tagList(
-    div(
-      class = "campaign-toolbar",
-      actionButton(ns("add_target"), "Add target", icon = icon("plus"),
-                   class = "btn-primary")
+  section_card(
+    ns,
+    nav_panel(
+      "Targets",
+      div(
+        class = "campaign-toolbar",
+        actionButton(ns("add_target"), "Add target", icon = icon("plus"),
+                     class = "btn-primary")
+      ),
+      uiOutput(ns("target_detail")),
+      DTOutput(ns("target_table"))
     ),
-    uiOutput(ns("target_detail")),
-    card(
-      card_header("Targets"),
-      card_body(DTOutput(ns("target_table")))
+    nav_panel(
+      "Structure",
+      uiOutput(ns("structure_controls")),
+      uiOutput(ns("structure_view_ui"))
     ),
-    card(
-      card_header("Candidate modification sites"),
-      card_body(
-        p(class = "campaign-note", paste(
-          "Every residue a covalent warhead could reach, listed from the",
-          "sequence. Which of them is ligandable is a research question;",
-          "KiwiMS does not guess at it."
-        )),
-        DTOutput(ns("residue_table"))
-      )
-    )
+    nav_panel("Sites", DTOutput(ns("residue_table")))
   )
 }
 
 library_ui <- function(ns) {
-  tagList(
-    card(
-      card_header("Import a compound library"),
-      card_body(
-        p(class = "campaign-note", paste(
-          "SDF, SMILES (.smi), CSV or Excel. Columns are matched by name --",
-          "catalogue number, SMILES, formula, plate and well are picked up",
-          "automatically where they are present."
-        )),
-        fileInput(
-          ns("library_file"), NULL, width = "100%",
-          accept = c(".sdf", ".smi", ".smiles", ".csv", ".tsv", ".txt",
-                     ".xlsx", ".xls")
+  section_card(
+    ns,
+    nav_panel("Compounds", DTOutput(ns("library_table"))),
+    nav_panel(
+      "Add",
+      textAreaInput(
+        ns("manual_compounds"), NULL, width = "100%", height = "170px",
+        placeholder = paste(
+          "One compound per line.",
+          "Add a formula after a comma to get its mass shift:",
+          "\n\nBI-8925\nMLN-4760, C12H15Cl2NO3"
+        )
+      ),
+      div(
+        class = "campaign-toolbar",
+        textInput(
+          ns("manual_library"), NULL, value = "Added by hand",
+          width = "220px"
         ),
-        uiOutput(ns("library_preview")),
-        DTOutput(ns("library_preview_table"))
+        actionButton(ns("save_compounds"), "Add to campaign",
+                     icon = icon("plus"), class = "btn-primary")
       )
     ),
-    card(
-      card_header("Compounds in this campaign"),
-      card_body(
-        p(class = "campaign-note", paste(
-          "The mass shift is what the protein gains on modification, derived",
-          "from the formula and the warhead class -- the number the",
-          "experiment config used to ask for by hand."
-        )),
-        DTOutput(ns("library_table"))
-      )
+    nav_panel(
+      "Import",
+      fileInput(
+        ns("library_file"), NULL, width = "100%",
+        accept = c(".sdf", ".smi", ".smiles", ".csv", ".tsv", ".txt",
+                   ".xlsx", ".xls")
+      ),
+      uiOutput(ns("library_preview")),
+      DTOutput(ns("library_preview_table"))
     )
   )
 }
 
 plan_ui <- function(ns) {
-  tagList(
-    card(
-      card_header("Plan plates"),
-      card_body(
-        uiOutput(ns("plan_controls")),
-        uiOutput(ns("plan_summary"))
-      )
+  section_card(
+    ns,
+    nav_panel(
+      "Design",
+      uiOutput(ns("plan_controls")),
+      uiOutput(ns("plan_summary"))
     ),
-    card(
-      card_header("Layout"),
-      card_body(DTOutput(ns("plan_table")))
-    ),
-    card(
-      card_header("Plates in this campaign"),
-      card_body(
-        DTOutput(ns("planned_plates")),
-        uiOutput(ns("sheet_controls"))
-      )
+    nav_panel("Layout", DTOutput(ns("plan_table"))),
+    nav_panel(
+      "Plates",
+      DTOutput(ns("planned_plates")),
+      uiOutput(ns("sheet_controls"))
+    )
+  )
+}
+
+settings_ui <- function(ns) {
+  section_card(
+    ns,
+    nav_panel(
+      "Analysis",
+      uiOutput(ns("settings_controls")),
+      DTOutput(ns("settings_table"))
     )
   )
 }
 
 results_ui <- function(ns) {
-  tagList(
-    card(
-      card_header("Ranking"),
-      card_body(
-        p(class = "campaign-note", paste(
-          "Compounds ordered by kinact/KI, the second-order rate constant of",
-          "the covalent reaction. Occupancy at a single time and",
-          "concentration is not comparable between plates run differently;",
-          "kinact/KI is."
-        )),
-        DTOutput(ns("ranking_table"))
+  section_card(
+    ns,
+    nav_panel("Ranking", DTOutput(ns("ranking_table"))),
+    nav_panel(
+      "Potency",
+      layout_column_wrap(
+        width = "430px",
+        plotlyOutput(ns("rank_plot"), height = "370px"),
+        plotlyOutput(ns("kinact_ki_plot"), height = "370px")
       )
     ),
-    layout_column_wrap(
-      width = "480px",
-      card(
-        card_header("Potency"),
-        card_body(plotlyOutput(ns("rank_plot"), height = "420px"))
+    nav_panel(
+      "Coverage",
+      layout_column_wrap(
+        width = "430px",
+        plotlyOutput(ns("coverage_plot"), height = "370px"),
+        plotlyOutput(ns("replicate_plot"), height = "370px")
+      )
+    ),
+    nav_panel(
+      "Experiments",
+      uiOutput(ns("register_ui")),
+      # Above the table rather than below it: a full page of experiments
+      # fills the card, and a button under the table is one an operator has
+      # to scroll to find.
+      div(
+        class = "campaign-toolbar",
+        actionButton(ns("remove_experiment"), "Remove selected",
+                     icon = icon("trash"))
       ),
-      card(
-        card_header("Reactivity against affinity"),
-        card_body(
-          p(class = "campaign-note", paste(
-            "Dotted diagonals are lines of constant kinact/KI. Two compounds",
-            "of equal potency can sit far apart along one -- tight binding",
-            "and slow chemistry, or the reverse."
-          )),
-          plotlyOutput(ns("kinact_ki_plot"), height = "420px")
-        )
-      )
-    ),
-    layout_column_wrap(
-      width = "480px",
-      card(
-        card_header("Coverage"),
-        card_body(plotlyOutput(ns("coverage_plot"), height = "420px"))
-      ),
-      card(
-        card_header("Between plates"),
-        card_body(plotlyOutput(ns("replicate_plot"), height = "420px"))
-      )
-    ),
-    card(
-      card_header("Add the current analysis"),
-      card_body(uiOutput(ns("register_ui")))
-    ),
-    card(
-      card_header("Registered experiments"),
-      card_body(
-        DTOutput(ns("experiment_table")),
-        div(
-          class = "campaign-toolbar",
-          actionButton(ns("remove_experiment"), "Remove selected",
-                       icon = icon("trash"))
-        )
-      )
+      DTOutput(ns("experiment_table"))
     )
   )
 }
 
 # ---- small helpers -------------------------------------------------------
+
+# help_id(): the help page belonging to the section now open ----
+#
+# Built from the area and the tab title rather than listed, so a new section
+# gets its help by adding one entry to campaign_help. A combination with no
+# page returns NULL and the button simply does not appear, which beats a
+# help button that opens nothing.
+help_id <- function(area, section) {
+  if (is.null(area) || is.null(section) || !length(section) ||
+        !nzchar(section)) {
+    return(NULL)
+  }
+  id <- paste0(
+    "help_", area, "_", tolower(gsub("[^A-Za-z0-9]+", "_", section))
+  )
+  if (!id %in% names(campaign_help)) NULL else id
+}
 
 fact <- function(label, value) {
   div(

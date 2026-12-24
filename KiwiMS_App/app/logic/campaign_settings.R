@@ -1,0 +1,280 @@
+# The analysis settings a campaign carries.
+#
+# Every experiment in a campaign is ranked against every other one, so they
+# have to have been analysed the same way. A peak tolerance changed halfway
+# through does not announce itself in the ranking; it just moves compounds.
+# So the campaign stores the parameters it expects, and can hand them to the
+# session that opens it.
+#
+# They live under a key in the campaign's `meta` table rather than in a
+# table of their own, and the schema version is deliberately not bumped:
+# migrate_campaign_db() refuses a file newer than the build opening it, so a
+# bump would make every campaign written here unreadable on an older
+# install. A meta key an older build has never heard of is ignored by it.
+#
+# Opening a campaign does not silently overwrite the operator's own
+# settings. The campaign's values become a profile of their own, which the
+# operator applies -- or has applied on open, if they asked for that when
+# the campaign was created.
+
+box::use(
+  jsonlite[fromJSON, toJSON],
+)
+
+box::use(
+  app / logic / campaign_db[campaign_info, campaign_meta_get,
+                            campaign_meta_set],
+  app / logic / user_settings[get_default_user_settings, migrate_settings,
+                              read_user_settings, save_user_settings],
+)
+
+SETTINGS_KEY <- "settings_json"
+AUTO_APPLY_KEY <- "settings_auto_apply"
+
+# A campaign's profile is prefixed so it is recognisable in the settings
+# list as belonging to a campaign rather than to the operator.
+PROFILE_PREFIX <- "Campaign: "
+
+# The settings worth naming when a campaign is set up. The rest are taken
+# from whatever the operator is working with, because a dialog asking for
+# twenty-five parameters before a campaign exists is a dialog nobody fills
+# in honestly.
+PROMPTED <- c("peak_tolerance", "max_multiples", "hit_preference")
+
+LABELS <- c(
+  peak_tolerance = "Peak tolerance [Da]",
+  max_multiples = "Max. stoichiometry",
+  hit_preference = "Preferred assignment",
+  deconv_startz = "Min. charge state",
+  deconv_endz = "Max. charge state",
+  deconv_minmz = "Lower range [m/z]",
+  deconv_maxmz = "Upper range [m/z]",
+  deconv_masslb = "Lower mass [Da]",
+  deconv_massub = "Upper mass [Da]",
+  deconv_peakwindow = "Detection window",
+  deconv_peaknorm = "Peak normalization",
+  deconv_peakthresh = "Peak threshold",
+  deconv_massbins = "Sample rate [Da/bin]",
+  deconv_keep_raw_output = "Keep UniDec output files",
+  deconv_input_dir = "Default input folder",
+  deconv_time_start = "Elution start [min]",
+  deconv_time_end = "Elution end [min]",
+  kinetics_curvature_alpha = "Curvature alpha",
+  kinetics_plateau_min_reached = "Plateau reached",
+  kinetics_plateau_max_spread = "Plateau spread [%]",
+  kinetics_ki_max_rel_se = "KI max. relative SE",
+  kinetics_ki_max_over_conc = "KI over highest conc.",
+  kinetics_bootstrap_n = "Bootstrap refits",
+  kinetics_bootstrap_min_success = "Bootstrap convergence"
+)
+
+# prompted_settings(): the keys offered when a campaign is created ----
+#' @export
+prompted_settings <- function() {
+  PROMPTED
+}
+
+# setting_label(): a key as it is shown to an operator ----
+#' @export
+setting_label <- function(key) {
+  key <- as.character(key)
+  out <- unname(LABELS[key])
+  ifelse(is.na(out), gsub("_", " ", key), out)
+}
+
+# campaign_profile_name(): the settings profile a campaign owns ----
+#' @export
+campaign_profile_name <- function(name) {
+  paste0(PROFILE_PREFIX, trimws(as.character(name)))
+}
+
+# coerce_like(): give a value back the type its default has ----
+#
+# JSON has one number type and no NA, so a value read back is matched to
+# the type of its default. Without this a logical setting returns as the
+# string "TRUE" and a numeric one as character, and the analysis quietly
+# runs on the wrong kind of value.
+coerce_like <- function(value, default) {
+  if (is.logical(default)) {
+    return(as.logical(value))
+  }
+  if (is.integer(default)) {
+    return(as.integer(value))
+  }
+  if (is.numeric(default)) {
+    return(as.numeric(value))
+  }
+  as.character(value)
+}
+
+# settings_snapshot(): the settings a campaign should record ----
+#
+# Taken whole rather than cherry-picked. Deconvolution parameters change the
+# masses, the conversion parameters change what is called a hit, and the
+# kinetics thresholds change which constants are reported separately -- all
+# three move a ranking, so all three belong to the campaign.
+#' @export
+settings_snapshot <- function(values = read_user_settings()) {
+  defaults <- get_default_user_settings()
+  values[names(values) %in% names(defaults)]
+}
+
+# campaign_settings_write(): store a snapshot in the campaign ----
+#' @export
+campaign_settings_write <- function(path, values) {
+  values <- settings_snapshot(values)
+  campaign_meta_set(
+    path, SETTINGS_KEY,
+    as.character(toJSON(values, auto_unbox = TRUE, na = "null", digits = NA))
+  )
+  invisible(TRUE)
+}
+
+# campaign_settings_read(): the snapshot, or NULL when there is none ----
+#
+# A campaign written before this existed simply has no key, which reads as
+# "no opinion" rather than as an error.
+#' @export
+campaign_settings_read <- function(path) {
+  raw <- campaign_meta_get(path, SETTINGS_KEY)
+  if (is.null(raw) || !length(raw) || is.na(raw) || !nzchar(raw)) {
+    return(NULL)
+  }
+  stored <- tryCatch(
+    fromJSON(raw, simplifyVector = TRUE),
+    error = function(e) NULL
+  )
+  if (!is.list(stored) || !length(stored)) {
+    return(NULL)
+  }
+
+  # The same migration the operator's own profiles go through: a campaign
+  # written by an older build has older keys, and there is no reason for a
+  # second set of rules about them.
+  stored <- migrate_settings(stored)
+
+  defaults <- get_default_user_settings()
+  out <- defaults
+  for (key in names(defaults)) {
+    if (!key %in% names(stored)) {
+      next
+    }
+    value <- stored[[key]]
+    if (is.null(value) || !length(value)) {
+      next
+    }
+    out[[key]] <- coerce_like(value, defaults[[key]])
+  }
+  out
+}
+
+# has_campaign_settings(): does this campaign carry any? ----
+#' @export
+has_campaign_settings <- function(path) {
+  !is.null(campaign_settings_read(path))
+}
+
+# format_setting(): one value, as a line of a comparison table ----
+format_setting <- function(value) {
+  if (is.null(value) || !length(value)) {
+    return("")
+  }
+  if (length(value) > 1L) {
+    return(paste(format(value), collapse = ", "))
+  }
+  if (is.na(value)) {
+    return("not set")
+  }
+  if (is.logical(value)) {
+    return(if (value) "yes" else "no")
+  }
+  if (is.numeric(value)) {
+    return(format(value, scientific = FALSE, trim = TRUE))
+  }
+  as.character(value)
+}
+
+same_setting <- function(a, b) {
+  if (length(a) != length(b)) {
+    return(FALSE)
+  }
+  if (is.numeric(a) && is.numeric(b)) {
+    both_na <- is.na(a) & is.na(b)
+    return(all(both_na | (!is.na(a) & !is.na(b) &
+                            abs(as.numeric(a) - as.numeric(b)) < 1e-12)))
+  }
+  identical(as.character(a), as.character(b))
+}
+
+# campaign_settings_table(): the campaign's settings beside the session's ----
+#
+# Only the rows that differ when `only_differences`, because a table of
+# twenty-five rows that agree hides the two that do not.
+#' @export
+campaign_settings_table <- function(path, current = read_user_settings(),
+                                    only_differences = TRUE) {
+  stored <- campaign_settings_read(path)
+  if (is.null(stored)) {
+    return(NULL)
+  }
+
+  keys <- intersect(names(stored), names(current))
+  keys <- setdiff(keys, "settings_version")
+  rows <- lapply(keys, function(key) {
+    a <- stored[[key]]
+    b <- current[[key]]
+    if (only_differences && same_setting(a, b)) {
+      return(NULL)
+    }
+    data.frame(
+      Setting = setting_label(key),
+      Campaign = format_setting(a),
+      Session = format_setting(b),
+      stringsAsFactors = FALSE
+    )
+  })
+  rows <- Filter(Negate(is.null), rows)
+  if (!length(rows)) {
+    return(data.frame(
+      Setting = character(0), Campaign = character(0),
+      Session = character(0), stringsAsFactors = FALSE
+    ))
+  }
+  do.call(rbind, rows)
+}
+
+# apply_campaign_settings(): make the campaign's settings the active ones ----
+#
+# Written as a profile of the campaign's own rather than over the operator's
+# current one. save_user_settings() creates it, makes it active and bumps
+# the revision the Conversion and Deconvolution sidebars watch, so the forms
+# that feed the next run rebuild on their own.
+#' @export
+apply_campaign_settings <- function(path) {
+  stored <- campaign_settings_read(path)
+  if (is.null(stored)) {
+    return(invisible(FALSE))
+  }
+  info <- campaign_info(path)
+  save_user_settings(stored, profile = campaign_profile_name(info$name))
+  invisible(TRUE)
+}
+
+# campaign_auto_apply(): should opening this campaign apply them? ----
+#
+# Off unless the operator asked for it. Opening a file is not a request to
+# change the settings every other tab runs on, and a silent change there is
+# the kind that costs a day to find.
+#' @export
+campaign_auto_apply <- function(path) {
+  value <- campaign_meta_get(path, AUTO_APPLY_KEY)
+  isTRUE(as.logical(value))
+}
+
+#' @export
+campaign_set_auto_apply <- function(path, value) {
+  campaign_meta_set(
+    path, AUTO_APPLY_KEY, if (isTRUE(value)) "TRUE" else "FALSE"
+  )
+  invisible(TRUE)
+}

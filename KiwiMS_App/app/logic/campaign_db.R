@@ -375,6 +375,43 @@ with_campaign_db <- function(path, fn, read_only = FALSE, create = FALSE) {
   fn(con)
 }
 
+# campaign_meta_get() / campaign_meta_set(): the campaign's key-value shelf ----
+#
+# meta already exists at schema version 1 and takes any key, which is why
+# settings go here rather than into a table of their own. A new table would
+# mean a schema bump, and migrate_campaign_db() refuses a file newer than
+# the build reading it -- so bumping would make every campaign written by
+# this version unopenable on an older install. A key an older build has
+# never heard of is simply ignored by it, and costs nothing.
+#' @export
+campaign_meta_get <- function(path, key) {
+  row <- with_campaign_db(
+    path,
+    function(con) {
+      DBI::dbGetQuery(
+        con, "SELECT value FROM meta WHERE key = ?", params = list(key)
+      )
+    },
+    read_only = TRUE
+  )
+  if (!nrow(row)) {
+    return(NULL)
+  }
+  row$value[[1]]
+}
+
+#' @export
+campaign_meta_set <- function(path, key, value) {
+  with_campaign_tx(path, function(con) {
+    DBI::dbExecute(
+      con,
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      params = list(as.character(key), as.character(value))
+    )
+  })
+  invisible(TRUE)
+}
+
 # with_campaign_tx(): `fn` inside one transaction, rolled back on error ----
 # Registering an experiment writes to five tables. Half of that landing is
 # worse than none of it: the campaign would show an experiment with no results.

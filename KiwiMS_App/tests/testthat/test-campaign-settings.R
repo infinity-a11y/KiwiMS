@@ -1,0 +1,162 @@
+# The analysis settings a campaign carries.
+#
+# Two things are worth protecting. One is that a value survives the trip
+# through JSON with the type it went in as -- a logical that comes back as
+# the string "TRUE" runs the next analysis on the wrong kind of value, and
+# nothing downstream notices. The other is that applying a campaign's
+# settings never overwrites the operator's own: it writes a profile of the
+# campaign's, which is what makes moving between campaigns reversible.
+
+box::use(
+  app / logic / campaign_db[campaign_meta_get, create_campaign_db],
+  app / logic / campaign_settings,
+  app / logic / user_settings[
+    active_settings_profile,
+    DEFAULT_SETTINGS_PROFILE,
+    get_default_user_settings,
+    list_settings_profiles,
+    read_user_settings,
+    save_user_settings,
+  ],
+)
+
+cse <- campaign_settings
+
+new_campaign_file <- function(name, envir = parent.frame()) {
+  dir <- withr::local_tempdir(.local_envir = envir)
+  file <- file.path(dir, "campaign.kiwicamp")
+  create_campaign_db(file, name = name)
+  file
+}
+
+test_that("a campaign without settings has no opinion", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  file <- new_campaign_file("Empty")
+
+  expect_null(cse$campaign_settings_read(file))
+  expect_false(cse$has_campaign_settings(file))
+  expect_null(cse$campaign_settings_table(file))
+  # Nothing to apply is not an error; it is a campaign written before this
+  # existed, or one created on an older build.
+  expect_false(cse$apply_campaign_settings(file))
+})
+
+test_that("opening does not apply settings unless that was asked for", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  file <- new_campaign_file("Quiet")
+
+  expect_false(cse$campaign_auto_apply(file))
+  cse$campaign_set_auto_apply(file, TRUE)
+  expect_true(cse$campaign_auto_apply(file))
+  cse$campaign_set_auto_apply(file, FALSE)
+  expect_false(cse$campaign_auto_apply(file))
+})
+
+test_that("a value comes back as the type it went in as", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  file <- new_campaign_file("Types")
+
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 5
+  values$max_multiples <- 6L
+  values$hit_preference <- "mass"
+  values$deconv_keep_raw_output <- TRUE
+  values$deconv_time_start <- NA_real_
+  cse$campaign_settings_write(file, values)
+
+  stored <- cse$campaign_settings_read(file)
+  expect_equal(stored$peak_tolerance, 5)
+  expect_true(is.numeric(stored$peak_tolerance))
+  expect_equal(stored$max_multiples, 6L)
+  expect_identical(stored$hit_preference, "mass")
+  # JSON has no logical of its own that survives a round trip untyped, and
+  # a "TRUE" here would be read as a path to keep raw output by anything
+  # that tests it with isTRUE().
+  expect_identical(stored$deconv_keep_raw_output, TRUE)
+  expect_true(is.na(stored$deconv_time_start))
+  expect_true(is.numeric(stored$deconv_time_start))
+})
+
+test_that("only the settings a campaign knows about are stored", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  file <- new_campaign_file("Snapshot")
+
+  values <- get_default_user_settings()
+  values$something_the_app_does_not_have <- "ignore me"
+  cse$campaign_settings_write(file, values)
+
+  stored <- cse$campaign_settings_read(file)
+  expect_false("something_the_app_does_not_have" %in% names(stored))
+  expect_true(all(names(stored) %in% names(get_default_user_settings())))
+})
+
+test_that("the table lists what differs, and nothing that agrees", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  file <- new_campaign_file("Differences")
+
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 5
+  values$hit_preference <- "mass"
+  cse$campaign_settings_write(file, values)
+
+  diffs <- cse$campaign_settings_table(file, current = get_default_user_settings())
+  expect_equal(nrow(diffs), 2L)
+  expect_setequal(
+    diffs$Setting,
+    c(cse$setting_label("peak_tolerance"), cse$setting_label("hit_preference"))
+  )
+  expect_equal(diffs$Campaign[diffs$Setting == "Peak tolerance [Da]"], "5")
+
+  # A table of twenty-five rows that agree hides the two that do not, so a
+  # matching session is an empty table rather than a full one.
+  same <- cse$campaign_settings_table(file, current = values)
+  expect_equal(nrow(same), 0L)
+  expect_named(same, c("Setting", "Campaign", "Session"))
+
+  all_rows <- cse$campaign_settings_table(
+    file, current = values, only_differences = FALSE
+  )
+  expect_gt(nrow(all_rows), nrow(same))
+})
+
+test_that("applying writes the campaign's own profile and leaves yours alone", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  save_user_settings(list(peak_tolerance = 3), profile = DEFAULT_SETTINGS_PROFILE)
+  file <- new_campaign_file("RACA fragments")
+
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 9
+  cse$campaign_settings_write(file, values)
+
+  expect_true(cse$apply_campaign_settings(file))
+
+  profile <- cse$campaign_profile_name("RACA fragments")
+  expect_identical(profile, "Campaign: RACA fragments")
+  expect_true(profile %in% list_settings_profiles())
+  expect_identical(active_settings_profile(), profile)
+  expect_equal(read_user_settings()$peak_tolerance, 9)
+
+  # The operator's own profile still holds what they put in it, which is
+  # what makes switching back a matter of picking it again.
+  expect_true(DEFAULT_SETTINGS_PROFILE %in% list_settings_profiles())
+  expect_equal(read_user_settings(DEFAULT_SETTINGS_PROFILE)$peak_tolerance, 3)
+})
+
+test_that("settings live in meta, so an older build can still open the file", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  file <- new_campaign_file("Compatibility")
+  cse$campaign_settings_write(file, get_default_user_settings())
+
+  # A key is what an older build ignores. A table, or a bumped schema
+  # version, is what makes it refuse the file outright.
+  expect_true(nzchar(campaign_meta_get(file, "settings_json")))
+  expect_equal(campaign_meta_get(file, "schema_version"), "1")
+})
+
+test_that("every prompted key has a label an operator can read", {
+  for (key in cse$prompted_settings()) {
+    label <- cse$setting_label(key)
+    expect_true(nzchar(label))
+    expect_false(grepl("_", label, fixed = TRUE))
+  }
+})

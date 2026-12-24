@@ -8,20 +8,25 @@
 # every other action writes to it.
 
 box::use(
-  bslib[sidebar],
+  bslib[sidebar, tooltip],
   shiny[
     actionButton,
+    checkboxInput,
     div,
     icon,
+    isolate,
     isTruthy,
     moduleServer,
     NS,
+    numericInput,
     observeEvent,
+    radioButtons,
     reactive,
     reactiveVal,
     reactiveValues,
     renderUI,
     req,
+    selectInput,
     showModal,
     modalDialog,
     modalButton,
@@ -40,7 +45,6 @@ box::use(
 box::use(
   app / logic / campaign_db[
     app_version,
-    campaign_counts,
     campaign_file_filter,
     CAMPAIGN_EXT,
     campaign_info,
@@ -48,8 +52,17 @@ box::use(
     is_campaign_db,
     open_campaign_db,
   ],
+  app / logic / campaign_settings[
+    apply_campaign_settings,
+    campaign_auto_apply,
+    campaign_set_auto_apply,
+    campaign_settings_write,
+    setting_label,
+  ],
+  app / logic / conversion_functions[hit_preference_choices],
   app / logic / folder_picker[folder_picker],
   app / logic / logging[write_log],
+  app / logic / user_settings[read_user_settings],
 )
 
 #' @export
@@ -60,36 +73,41 @@ ui <- function(id) {
     class = "deconvolution-sidebar",
     width = "18%",
     div(
-      class = "deconvolution-sidebar-ui",
+      class = "deconvolution-sidebar-ui campaign-sidebar",
       div(
         class = "sidebar-section",
-        div(class = "sidebar-title custom-sidebar-title", "Campaign"),
         div(
-          class = "sidebar-desc-label",
-          paste(
-            "A campaign is one file holding its target, compounds, plates",
-            "and every experiment registered against it."
+          class = "sidebar-title custom-sidebar-title campaign-file-title",
+          span("File"),
+          # What a campaign is belongs on hover, not in three lines of prose
+          # above every control. The sidebar is 270px wide; prose here costs
+          # more than it tells someone who has already opened the tab.
+          tooltip(
+            div(
+              class = "tooltip-bttn",
+              tags$button(
+                type = "button",
+                class = "btn",
+                `aria-label` = "What a campaign is",
+                icon("circle-info")
+              )
+            ),
+            paste(
+              "A campaign is one file holding its target, compounds, plates",
+              "and every experiment registered against it."
+            ),
+            placement = "right"
           )
+        ),
+        div(
+          class = "campaign-file-actions",
+          file_action(ns("new_campaign"), "plus", "New campaign"),
+          file_action(ns("open_campaign"), "folder-open", "Open campaign"),
+          file_action(ns("close_campaign"), "xmark", "Close campaign")
         ),
         uiOutput(ns("campaign_state"))
       ),
-      div(
-        class = "sidebar-section",
-        div(class = "sidebar-title custom-sidebar-title", "File"),
-        div(
-          class = "log-button repeat",
-          actionButton(ns("new_campaign"), "New", icon = icon("plus"))
-        ),
-        div(
-          class = "log-button",
-          actionButton(ns("open_campaign"), "Open", icon = icon("folder-open"))
-        ),
-        div(
-          class = "log-button",
-          actionButton(ns("close_campaign"), "Close", icon = icon("xmark"))
-        )
-      ),
-      uiOutput(ns("campaign_counts"))
+      uiOutput(ns("campaign_nav"))
     )
   )
 }
@@ -143,6 +161,14 @@ server <- function(id) {
         return()
       }
 
+      # Only when the campaign was created with that asked for. Opening a
+      # file is not by itself a request to change what every other tab runs
+      # on.
+      if (campaign_auto_apply(path)) {
+        apply_campaign_settings(path)
+        write_log(paste("Campaign settings applied on open:", info$name))
+      }
+
       campaign_path(path)
       bump()
       write_log(paste("Campaign opened:", info$name))
@@ -179,6 +205,9 @@ server <- function(id) {
 
     observeEvent(input$new_campaign, {
       new_folder("")
+      # Seeded from what the operator is already working with, so the common
+      # case is to confirm rather than to fill in.
+      seed <- read_user_settings()
       showModal(modalDialog(
         title = "New screening campaign",
         easyClose = FALSE,
@@ -204,6 +233,35 @@ server <- function(id) {
               icon = icon("folder-open")
             ),
             uiOutput(ns("new_folder_display"))
+          ),
+          # Every experiment in a campaign is ranked against every other, so
+          # the parameters that move a ranking are settled once, here, rather
+          # than drifting run by run. The rest of the settings come from the
+          # session as it stands; this records all of them.
+          #
+          # No rule above this: the dialog's body scrolls at 800px tall, and
+          # the 30px a rule and its margins cost are exactly what pushes the
+          # checkbox below the fold, where nobody finds it.
+          div(
+            class = "campaign-settings-row",
+            numericInput(
+              ns("new_peak_tolerance"), setting_label("peak_tolerance"),
+              value = seed$peak_tolerance, min = 0.1, step = 0.1
+            ),
+            numericInput(
+              ns("new_max_multiples"), setting_label("max_multiples"),
+              value = seed$max_multiples, min = 1, max = 20, step = 1
+            ),
+            selectInput(
+              ns("new_hit_preference"), setting_label("hit_preference"),
+              choices = hit_preference_choices(),
+              selected = seed$hit_preference
+            )
+          ),
+          checkboxInput(
+            ns("new_auto_apply"),
+            "Apply these settings whenever this campaign is opened",
+            value = FALSE
           )
         ),
         footer = tagList(
@@ -266,6 +324,34 @@ server <- function(id) {
         return()
       }
 
+      # Written after the file exists, and never allowed to take the campaign
+      # down with it: a campaign without settings is usable, a half-created
+      # one is not.
+      tryCatch(
+        {
+          values <- read_user_settings()
+          prompted <- list(
+            peak_tolerance = input$new_peak_tolerance,
+            max_multiples = input$new_max_multiples,
+            hit_preference = input$new_hit_preference
+          )
+          for (key in names(prompted)) {
+            value <- prompted[[key]]
+            if (length(value) && !is.na(value[1])) {
+              values[[key]] <- value[1]
+            }
+          }
+          campaign_settings_write(path, values)
+          campaign_set_auto_apply(path, isTRUE(input$new_auto_apply))
+          if (isTRUE(input$new_auto_apply)) {
+            apply_campaign_settings(path)
+          }
+        },
+        error = function(e) {
+          write_log(paste("Campaign settings not stored:", conditionMessage(e)))
+        }
+      )
+
       removeModal()
       campaign_path(path)
       bump()
@@ -315,32 +401,31 @@ server <- function(id) {
       )
     })
 
-    output$campaign_counts <- renderUI({
-      refresh()
+    # Which part of the campaign the main panel is showing. It lives in the
+    # sidebar because a campaign has five areas and each has several cards:
+    # as one tabset they were a strip of tabs over a column two screens
+    # tall. Area here, sections as tabs there, and each screen holds one
+    # thing.
+    area <- reactiveVal(CAMPAIGN_AREAS[[1]])
+    observeEvent(input$area, area(input$area))
+
+    # Rendered off the path rather than off refresh(), so writing to the
+    # campaign does not rebuild the navigation under the operator's cursor.
+    output$campaign_nav <- renderUI({
       path <- campaign_path()
-      req(nzchar(path), file.exists(path))
-
-      counts <- campaign_counts(path)
-      rows <- list(
-        c("Targets", counts$targets),
-        c("Compounds", counts$compounds),
-        c("Plates", counts$plates),
-        c("Experiments", counts$experiments),
-        c("Compounds measured", counts$compounds_measured)
-      )
-
+      if (!nzchar(path)) {
+        return(NULL)
+      }
       div(
         class = "sidebar-section",
-        div(class = "sidebar-title custom-sidebar-title", "Contents"),
         div(
-          class = "session-info",
-          lapply(rows, function(r) {
-            div(
-              class = "session-info-row",
-              span(class = "session-info-label", r[1]),
-              span(class = "session-info-value", r[2])
-            )
-          })
+          class = "result-interface-selector-ui campaign-nav",
+          radioButtons(
+            inputId = ns("area"),
+            label = NULL,
+            choices = CAMPAIGN_AREAS,
+            selected = isolate(area())
+          )
         )
       )
     })
@@ -348,9 +433,37 @@ server <- function(id) {
     reactiveValues(
       path = reactive(campaign_path()),
       refresh = reactive(refresh()),
+      area = reactive(area()),
       bump = bump
     )
   })
+}
+
+# The areas of a campaign, in the order they are worked through: define the
+# target, load the compounds, plan the plates, read the results. Overview
+# leads because it is what an operator returning to a campaign wants first.
+CAMPAIGN_AREAS <- c(
+  Overview = "overview",
+  Target = "target",
+  Library = "library",
+  Plan = "plan",
+  Results = "results",
+  Settings = "settings"
+)
+
+# One of the three file actions: an icon, with its label on hover. Three
+# labelled buttons stacked took a third of the sidebar; the words are worth
+# less here than the space, because the icons are the universal three and
+# the label is one hover away.
+file_action <- function(id, icon_name, label) {
+  tooltip(
+    div(
+      class = "campaign-file-action",
+      actionButton(id, label = NULL, icon = icon(icon_name))
+    ),
+    label,
+    placement = "bottom"
+  )
 }
 
 # A campaign name becomes a file name, and operators name campaigns with
