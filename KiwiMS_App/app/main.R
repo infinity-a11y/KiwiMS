@@ -16,6 +16,8 @@ box::use(
   app /
     logic /
     main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
+  app / view / campaign_main,
+  app / view / campaign_sidebar,
   app / view / conversion_main,
   app / view / conversion_sidebar,
   app / view / deconvolution_main,
@@ -1813,6 +1815,14 @@ ui <- function(id) {
         bslib$page_sidebar(
           sidebar = conversion_sidebar$ui(ns("conversion_sidebar")),
           conversion_main$ui(ns("conversion_main"))
+        )
+      ),
+      bslib$nav_panel(
+        title = "Campaign",
+        icon = shiny::icon("diagram-project"),
+        bslib$page_sidebar(
+          sidebar = campaign_sidebar$ui(ns("campaign_sidebar")),
+          campaign_main$ui(ns("campaign_main"))
         )
       ),
       bslib$nav_panel(
@@ -3894,6 +3904,12 @@ server <- function(id) {
       config_apply_trigger = config_apply_trigger,
       restore = restored$conv_main
     )
+
+    # Campaign servers. The sidebar owns which campaign file is open and
+    # hands the main panel a reactive path plus a refresh counter, so both
+    # redraw whether the sidebar or a panel was what wrote.
+    campaign_sidebar_vars <- campaign_sidebar$server("campaign_sidebar")
+    campaign_main$server("campaign_main", campaign_sidebar_vars)
 
     # State of the page for the one its tab opens next (session_restore.R)
     park_all <- function() {
