@@ -20,6 +20,8 @@ box::use(
   shiny[
     actionButton,
     div,
+    downloadButton,
+    downloadHandler,
     fileInput,
     h4,
     h5,
@@ -47,6 +49,7 @@ box::use(
     uiOutput,
   ],
   shinyWidgets[show_toast],
+  stats[setNames],
 )
 
 box::use(
@@ -82,6 +85,7 @@ box::use(
     logic /
     campaign_register[register_experiment, summarise_run,
                       unregister_experiment],
+  app / logic / campaign_sheet[plate_sheet_html],
   app / logic / logging[write_log],
 )
 
@@ -522,6 +526,15 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
             ns("plan_times"), "Time points", value = "10, 30, 60",
             width = "100%"
           ),
+          selectInput(
+            ns("plan_conc_unit"), "Concentration unit",
+            choices = c("M", "mM", "\u03bcM", "nM", "pM"), selected = "nM",
+            width = "100%"
+          ),
+          selectInput(
+            ns("plan_time_unit"), "Time unit",
+            choices = c("min", "s"), selected = "min", width = "100%"
+          ),
           numericInput(ns("plan_reps"), "Replicates", value = 2, min = 1,
                        max = 8, step = 1, width = "100%"),
           selectInput(
@@ -530,8 +543,9 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           )
         ),
         p(class = "campaign-note", paste(
-          "Values are read as a comma-separated list, in whatever units the",
-          "experiment config will declare."
+          "Values are read as a comma-separated list. The units are stored",
+          "with the plate, so the plate sheet can print what goes in the",
+          "well rather than a bare number."
         )),
         actionButton(ns("save_plan"), "Save plates to campaign",
                      icon = icon("floppy-disk"), class = "btn-primary")
@@ -606,8 +620,12 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
 
       ok <- tryCatch(
         {
-          save_plates(path(), plan$layout,
-                      format = as.integer(input$plan_format %||% 96))
+          save_plates(
+            path(), plan$layout,
+            format = as.integer(input$plan_format %||% 96),
+            conc_unit = input$plan_conc_unit %||% NA_character_,
+            time_unit = input$plan_time_unit %||% NA_character_
+          )
           TRUE
         },
         error = function(e) {
@@ -635,6 +653,74 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       )
       plain_table(pl)
     })
+
+    # ---- The plate sheet for the bench -------------------------------------
+    #
+    # A plan is pipetted from paper, not from a laptop at the bench, so the
+    # saved plates can be printed: the grid at plate size, the controls
+    # marked, and the target and compounds that the run needs. The operator
+    # gets an HTML file and prints it to PDF, which is a browser away and
+    # costs the installer nothing (see campaign_sheet.R).
+    planned_plate_rows <- reactive({
+      req(has_campaign())
+      tick()
+      campaign_query(
+        path(), "SELECT plate_id, label FROM plate ORDER BY plate_id"
+      )
+    })
+
+    output$sheet_controls <- renderUI({
+      pl <- planned_plate_rows()
+      if (!nrow(pl)) {
+        return(p(class = "campaign-note", paste(
+          "Save a plan above to get a plate sheet you can print and take",
+          "to the bench."
+        )))
+      }
+      div(
+        class = "campaign-toolbar",
+        selectInput(
+          ns("sheet_plates"), NULL,
+          choices = setNames(pl$plate_id, pl$label),
+          selected = pl$plate_id, multiple = TRUE, width = "320px"
+        ),
+        downloadButton(
+          ns("download_sheet"), "Plate sheet (print to PDF)",
+          icon = icon("print"), class = "btn-primary"
+        ),
+        span(class = "campaign-note", paste(
+          "Opens in the browser; Ctrl+P and Save as PDF gives one landscape",
+          "page per plate."
+        ))
+      )
+    })
+
+    output$download_sheet <- downloadHandler(
+      filename = function() {
+        sprintf(
+          "%s_plate_sheet_%s.html",
+          tools::file_path_sans_ext(basename(path())),
+          format(Sys.Date(), "%Y%m%d")
+        )
+      },
+      content = function(file) {
+        # No selection means every plate: the dropdown starts with all of
+        # them selected, and clearing it should not silently print nothing.
+        ids <- input$sheet_plates
+        if (!length(ids)) {
+          ids <- planned_plate_rows()$plate_id
+        }
+        # A binary connection with enc2utf8: the sheet carries micro, delta
+        # and em dash, and the document declares charset=utf-8, so the bytes
+        # must be UTF-8 whatever the Windows locale is.
+        con <- file(file, open = "wb")
+        on.exit(close(con), add = TRUE)
+        writeLines(
+          enc2utf8(plate_sheet_html(path(), as.integer(ids))),
+          con, useBytes = TRUE
+        )
+      }
+    )
 
     # ---- Results ----------------------------------------------------------
     fits <- reactive({
@@ -985,7 +1071,10 @@ plan_ui <- function(ns) {
     ),
     card(
       card_header("Plates in this campaign"),
-      card_body(DTOutput(ns("planned_plates")))
+      card_body(
+        DTOutput(ns("planned_plates")),
+        uiOutput(ns("sheet_controls"))
+      )
     )
   )
 }

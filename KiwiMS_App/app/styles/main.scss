@@ -5826,6 +5826,20 @@ sample-file-row .form-group {
   gap: 12px;
   flex-wrap: wrap;
   margin: 0.5rem 0;
+
+  /* Shiny gives every input a bottom margin, which lifts a button off the
+     baseline it shares with a select beside it in the toolbar. */
+  .shiny-input-container {
+    margin-bottom: 0;
+  }
+
+  /* The note explaining a toolbar takes the rest of the row rather than
+     forcing a wrap, and shrinks instead of overflowing the card. */
+  .campaign-note {
+    flex: 1 1 16rem;
+    min-width: 0;
+    margin-bottom: 0;
+  }
 }
 
 /* What prepare_library() and the mass check have to say. Warnings, not

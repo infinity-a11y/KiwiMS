@@ -29,6 +29,7 @@ box::use(
 box::use(
   app / logic / campaign_db[campaign_query, log_campaign_event, touch_campaign,
                             utc_now, with_campaign_tx],
+  app / logic / conversion_functions[get_conversion_factor, get_time_factor],
 )
 
 # Rows and columns of the formats KiwiMS can read back.
@@ -314,11 +315,33 @@ plan_summary <- function(samples, format = 96, controls = default_controls()) {
 }
 
 # save_plates(): write a planned layout into the campaign ----
+#
+# The units are stored twice, as everywhere else in the campaign: as declared,
+# because that is what goes on the bench sheet and into the pipette, and in SI,
+# because that is what compares across plates planned in different units. A
+# plan with no unit given is still saved -- the plan panel is deliberately
+# unit-agnostic -- and then only the bare number is known.
 #' @export
 save_plates <- function(path, layout, format = 96, purpose = "primary",
-                        target_id = NA_integer_) {
+                        target_id = NA_integer_, conc_unit = NA_character_,
+                        time_unit = NA_character_) {
   if (is.null(layout) || !nrow(layout)) {
     stop("There is nothing to save.", call. = FALSE)
+  }
+
+  conc_unit <- if (length(conc_unit) == 1L && !is.na(conc_unit) &&
+                     nzchar(conc_unit)) conc_unit else NA_character_
+  time_unit <- if (length(time_unit) == 1L && !is.na(time_unit) &&
+                     nzchar(time_unit)) time_unit else NA_character_
+  conc_factor <- if (is.na(conc_unit)) {
+    NA_real_
+  } else {
+    get_conversion_factor(conc_unit, "M")
+  }
+  time_factor <- if (is.na(time_unit)) {
+    NA_real_
+  } else {
+    get_time_factor(time_unit, "s")
   }
 
   ids <- with_campaign_tx(path, function(con) {
@@ -358,11 +381,11 @@ save_plates <- function(path, layout, format = 96, purpose = "primary",
           compound_name = plate$compound,
           target_id = if (is.na(target_id)) NA_integer_ else as.integer(target_id),
           concentration = plate$concentration,
-          conc_unit = NA_character_,
-          conc_m = NA_real_,
+          conc_unit = conc_unit,
+          conc_m = plate$concentration * conc_factor,
           incubation = plate$incubation,
-          time_unit = NA_character_,
-          incubation_s = NA_real_,
+          time_unit = time_unit,
+          incubation_s = plate$incubation * time_factor,
           replicate = plate$replicate,
           sample_name = NA_character_,
           stringsAsFactors = FALSE

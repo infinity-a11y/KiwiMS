@@ -12,6 +12,7 @@
 
 box::use(
   app / logic / campaign_db[campaign_query, create_campaign_db],
+  app / logic / campaign_import[import_library, prepare_library],
   app / view / campaign_main,
   app / view / campaign_sidebar,
 )
@@ -233,6 +234,51 @@ test_that("the same instrument name is not duplicated", {
 
       expect_equal(nrow(campaign_query(db, "SELECT * FROM experiment")), 2L)
       expect_equal(nrow(campaign_query(db, "SELECT * FROM instrument")), 1L)
+    }
+  )
+})
+
+test_that("the plan panel saves plates with their units and offers a sheet", {
+  db <- new_campaign_file("Plan test")
+  lib <- file.path(dirname(db), "lib.csv")
+  writeLines(
+    c("name,formula,mw",
+      "ARS-1620,C23H20ClF2N3O2,443.12",
+      "KIW-003,C12H9FO3S,252.03"),
+    lib
+  )
+  import_library(db, prepare_library(lib, ext = "csv")$compounds,
+                 name = "Pilot", vendor = "Acme")
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for(db)),
+    {
+      # Before anything is planned, the panel says where a sheet comes from.
+      expect_match(ui_text(output$sheet_controls), "Save a plan")
+
+      session$setInputs(
+        plan_compounds = c("ARS-1620", "KIW-003"),
+        plan_concs = "100, 500",
+        plan_times = "10, 30",
+        plan_conc_unit = "nM",
+        plan_time_unit = "min",
+        plan_reps = 1,
+        plan_format = "96",
+        save_plan = 1
+      )
+
+      w <- campaign_query(db, "SELECT * FROM plate_well")
+      expect_true(nrow(w) > 0L)
+      expect_true(all(w$conc_unit == "nM"))
+      expect_true(all(w$time_unit == "min"))
+      s <- w[w$role == "sample", ]
+      expect_equal(s$conc_m, s$concentration * 1e-9)
+      expect_equal(s$incubation_s, s$incubation * 60)
+
+      # And now the sheet is on offer, listing the plate by its label.
+      expect_match(ui_text(output$sheet_controls), "Plate sheet")
+      expect_match(ui_text(output$sheet_controls), "Plate 01")
     }
   )
 })
