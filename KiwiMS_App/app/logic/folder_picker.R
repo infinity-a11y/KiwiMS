@@ -233,6 +233,15 @@ folder_picker <- function(
       return()
     }
 
+    # Clear the last pick before opening the dialog. A reactiveVal does not
+    # invalidate when it is set to the value it already holds, so choosing
+    # the same path twice was a dead click: close a campaign and reopen the
+    # same file and nothing happened, and picking the folder you used for
+    # the last campaign left the New-campaign dialog still saying no folder
+    # was chosen. Every consumer already ignores a path that is empty, so
+    # the step through character() costs nothing.
+    selected(character())
+
     start <- tryCatch(initial_dir(), error = function(e) NULL)
     handle <- start_folder_dialog(start, title, filter, files_only)
 

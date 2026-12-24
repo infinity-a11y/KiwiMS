@@ -117,7 +117,7 @@ box::use(
   app / logic / help_pages[campaign_help],
   app / logic / logging[write_log],
   app / logic / palette[dark_background],
-  app / logic / user_settings[read_user_settings],
+  app / logic / user_settings[read_user_settings, user_settings_changed],
 )
 
 box::use(
@@ -430,7 +430,10 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           )))
         ))
       }
-      NGLVieweR::NGLVieweROutput(ns("structure_view"), height = "430px")
+      div(
+        class = "campaign-structure",
+        NGLVieweR::NGLVieweROutput(ns("structure_view"), height = "430px")
+      )
     })
 
     output$structure_view <- NGLVieweR::renderNGLVieweR({
@@ -1088,6 +1091,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     # them, against what the campaign recorded. Never a block -- getting a
     # run in matters more -- but never silent either.
     settings_drift <- reactive({
+      tick()
       stored <- campaign_settings_read(path())
       if (is.null(stored) || is.null(conversion_sidebar_vars)) {
         return(character(0))
@@ -1269,6 +1273,12 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     # operator's own, so moving between campaigns is reversible.
     settings_differences <- reactive({
       tick()
+      # And on the session's settings, not only the campaign's. Without this
+      # the panel keeps whatever it read when it was last computed: change a
+      # value in the Settings modal and come back, and it still says the
+      # session matches -- which is the single thing this panel exists to
+      # answer, and it would be answering it wrongly.
+      user_settings_changed()
       campaign_settings_table(path())
     })
 

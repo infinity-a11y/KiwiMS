@@ -161,17 +161,43 @@ server <- function(id) {
         return()
       }
 
-      # Only when the campaign was created with that asked for. Opening a
-      # file is not by itself a request to change what every other tab runs
-      # on.
-      if (campaign_auto_apply(path)) {
-        apply_campaign_settings(path)
-        write_log(paste("Campaign settings applied on open:", info$name))
-      }
-
       campaign_path(path)
       bump()
       write_log(paste("Campaign opened:", info$name))
+
+      # Only when the campaign was created with that asked for. Opening a
+      # file is not by itself a request to change what every other tab runs
+      # on.
+      #
+      # After the campaign is open, and guarded, both for the same reason:
+      # the settings store is a file too, and if it cannot be written -- a
+      # second KiwiMS holding it, a redirected profile that is offline --
+      # the error would escape the observer and tear the session down before
+      # campaign_path() ever ran. The operator would see a campaign that
+      # will not open, with no way to reach the switch that would stop it
+      # trying, because that switch lives inside the campaign.
+      if (campaign_auto_apply(path)) {
+        applied <- tryCatch(
+          {
+            apply_campaign_settings(path)
+            TRUE
+          },
+          error = function(e) {
+            write_log(paste(
+              "Campaign settings not applied on open:", conditionMessage(e)
+            ))
+            show_toast(
+              title = "The campaign opened, but its settings could not be applied.",
+              text = NULL, type = "warning", timer = 6000,
+              timerProgressBar = TRUE
+            )
+            FALSE
+          }
+        )
+        if (isTRUE(applied)) {
+          write_log(paste("Campaign settings applied on open:", info$name))
+        }
+      }
       show_toast(
         title = paste("Opened", info$name),
         text = NULL, type = "success", timer = 3000, timerProgressBar = TRUE

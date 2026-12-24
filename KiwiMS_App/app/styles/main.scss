@@ -6023,8 +6023,9 @@ sample-file-row .form-group {
   }
 }
 
-/* The viewer fills its tab rather than sitting in a fixed box, and keeps a
-   dark surround whatever the card behind it is doing. */
+/* The viewer fills its tab rather than sitting in a fixed box. NGL paints
+   its own black canvas, so the only thing wanted here is a rounded edge
+   that clips it to the card's corners. */
 .campaign-structure {
   width: 100%;
   border-radius: 6px;

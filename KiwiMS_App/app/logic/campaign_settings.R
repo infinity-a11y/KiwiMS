@@ -24,8 +24,9 @@ box::use(
 box::use(
   app / logic / campaign_db[campaign_info, campaign_meta_get,
                             campaign_meta_set],
-  app / logic / user_settings[get_default_user_settings, migrate_settings,
-                              read_user_settings, save_user_settings],
+  app / logic / user_settings[bump_active_profile, get_default_user_settings,
+                              migrate_settings, read_user_settings,
+                              save_user_settings],
 )
 
 SETTINGS_KEY <- "settings_json"
@@ -257,6 +258,14 @@ apply_campaign_settings <- function(path) {
   }
   info <- campaign_info(path)
   save_user_settings(stored, profile = campaign_profile_name(info$name))
+  # save_user_settings() bumps the revision the Conversion and Deconvolution
+  # sidebars watch only when the active profile's *name* changes. Applying a
+  # campaign that is already the active profile -- which is exactly the case
+  # after auto-apply on open, when the operator has since edited a value by
+  # hand and wants the campaign's back -- would otherwise write the file and
+  # leave those forms showing the edited values, so the next run would be
+  # analysed under them while the toast said the campaign's were in force.
+  bump_active_profile()
   invisible(TRUE)
 }
 

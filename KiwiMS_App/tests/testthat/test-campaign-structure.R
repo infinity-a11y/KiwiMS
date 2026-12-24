@@ -149,7 +149,64 @@ test_that("a stored structure comes back as the text the viewer is given", {
   expect_equal(got$name, "RACA")
   # Byte-for-byte what was uploaded: the viewer parses this text, so any
   # mangling in the round trip shows up as a wrong or missing structure.
-  expect_equal(got$text, up$text)
+  expect_equal(got$text[[1]], up$text)
+  # And never a single string: NGLVieweR reads one short string with no
+  # newline as a PDB accession and fetches it from RCSB. Length > 1 is the
+  # only thing that makes the file branch unconditional, so the app cannot
+  # be made to reach the network by what is in a campaign file.
+  expect_gt(length(got$text), 1L)
+  expect_equal(
+    NGLVieweR::NGLVieweR(got$text, format = got$format)$x$structures[[1]]$type,
+    "file"
+  )
+})
+
+test_that("a structure NGL would read as an accession never reaches it", {
+  # The hole this closes: NGLVieweR("HETATM") builds rcsb://HETATM.pdb and
+  # the widget goes to files.rcsb.org, in an app that is meant to be
+  # entirely offline. A truncated download is the realistic way to get such
+  # a file. It is refused at upload, and anything already stored is made
+  # safe by structure_text() returning more than one element.
+  expect_equal(
+    NGLVieweR::NGLVieweR("HETATM", format = "pdb")$x$structures[[1]]$type,
+    "code"
+  )
+
+  dir <- withr::local_tempdir()
+  for (junk in c("HETATM", "ATOM", "ATOM\n")) {
+    file <- file.path(dir, "truncated.pdb")
+    writeBin(charToRaw(junk), file)
+    expect_error(
+      cs$read_structure_upload(file, "truncated.pdb"),
+      "No atom records"
+    )
+  }
+
+  # A real record is still accepted, including one with no trailing newline.
+  file <- file.path(dir, "one_atom.pdb")
+  writeBin(charToRaw(substr(mini_pdb, 1, nchar(mini_pdb) - 4)), file)
+  expect_silent(cs$read_structure_upload(file, "one_atom.pdb"))
+})
+
+test_that("a structure with a non-UTF-8 byte is read, not called empty", {
+  # Modelling software writes a Latin-1 byte into an author or REMARK line
+  # often enough to matter. Declaring those bytes UTF-8 gives grepl() a
+  # string it refuses to match, so the file came back as "No atom records in
+  # that file" -- about a file that is nothing but atom records.
+  dir <- withr::local_tempdir()
+  file <- file.path(dir, "latin1.pdb")
+  bytes <- c(
+    charToRaw("REMARK   1 AUTHOR Jos"), as.raw(0xE9), charToRaw("\n"),
+    charToRaw(mini_pdb)
+  )
+  writeBin(bytes, file)
+
+  up <- cs$read_structure_upload(file, "latin1.pdb")
+  expect_match(up$text, "ATOM")
+  expect_true(validUTF8(up$text))
+  # The raw bytes are stored unchanged; only the text handed to the widget
+  # is sanitised, so nothing is lost from the operator's file.
+  expect_equal(up$bytes, bytes)
 })
 
 test_that("a target saved without a structure reports none, rather than empty", {
@@ -195,7 +252,14 @@ test_that("residue classes become a selection by name, never by position", {
   # No digits anywhere: the campaign's residue positions index the sequence
   # it was given, which agrees with a structure's own numbering only by
   # luck. Selecting by chemistry is a question both sides answer alike.
-  expect_false(grepl("[0-9]", cs$residue_selection(names(cs$residue_choices()))))
+  #
+  # unname(), not names(): residue_choices() is setNames(codes, labels), so
+  # names() hands over "Cysteine" and the rest, which residue_selection()
+  # does not recognise -- it returns "none" and the assertion passes however
+  # the function is rewritten. The codes are what the checkbox group sends.
+  every_class <- unname(cs$residue_choices())
+  expect_equal(cs$residue_selection(every_class), "CYS or LYS or SER or TYR or THR or HIS")
+  expect_false(grepl("[0-9]", cs$residue_selection(every_class)))
 
   # Nothing selected must select nothing, not everything.
   expect_equal(cs$residue_selection(character(0)), "none")

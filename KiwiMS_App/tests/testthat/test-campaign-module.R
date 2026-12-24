@@ -15,6 +15,7 @@ box::use(
   app / logic / campaign_import[import_library, prepare_library],
   app / logic / campaign_settings[
     campaign_auto_apply,
+    campaign_set_auto_apply,
     campaign_settings_read,
     campaign_settings_write,
   ],
@@ -455,5 +456,96 @@ test_that("creating a campaign records the settings it was set up with", {
     expect_true(campaign_auto_apply(file))
     expect_identical(active_settings_profile(), "Campaign: Setup test")
     expect_equal(read_user_settings()$peak_tolerance, 7)
+  })
+})
+
+# The sidebar opens a campaign through the native file dialog, which no test
+# can drive. Swapping folder_picker() for a reactive the test controls leaves
+# everything downstream of it -- the observer under test -- untouched.
+#
+# A box module's own namespace is locked; the names it imported live one level
+# up, in "imports:campaign_sidebar", and that environment is not.
+with_stub_picker <- function(code) {
+  env <- parent.env(environment(campaign_sidebar$server))
+  original <- get("folder_picker", envir = env)
+  picks <- shiny::reactiveVal(character())
+
+  unlockBinding("folder_picker", env)
+  assign(
+    "folder_picker",
+    function(input, session, id, ...) {
+      if (identical(id, "open_campaign")) {
+        shiny::reactive(picks())
+      } else {
+        shiny::reactive(character())
+      }
+    },
+    envir = env
+  )
+  on.exit(assign("folder_picker", original, envir = env), add = TRUE)
+
+  code(picks)
+}
+
+test_that("auto-apply on open applies, and only when the campaign asked for it", {
+  # The one path that changes the operator's active analysis settings from a
+  # plain file open. Everything it rests on is unit-tested; this covers the
+  # observer wiring, where a dropped or inverted guard would be silent.
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  folder <- withr::local_tempdir()
+
+  quiet <- file.path(folder, "quiet.kiwicamp")
+  create_campaign_db(quiet, name = "Quiet", kiwims_version = "test")
+  loud <- file.path(folder, "loud.kiwicamp")
+  create_campaign_db(loud, name = "Loud", kiwims_version = "test")
+
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 9
+  for (f in c(quiet, loud)) campaign_settings_write(f, values)
+  campaign_set_auto_apply(loud, TRUE)
+
+  with_stub_picker(function(picks) {
+    shiny::testServer(campaign_sidebar$server, {
+      picks(quiet)
+      session$flushReact()
+      expect_equal(session$returned$path(), quiet)
+      # Not asked for: the operator's own profile is still the active one.
+      expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
+
+      picks(loud)
+      session$flushReact()
+      expect_equal(session$returned$path(), loud)
+      expect_identical(active_settings_profile(), "Campaign: Loud")
+      expect_equal(read_user_settings()$peak_tolerance, 9)
+    })
+  })
+})
+
+test_that("a campaign still opens when its settings cannot be applied", {
+  # The settings store is a file too. If it cannot be written, the campaign
+  # must still open: the switch that would stop it trying lives inside the
+  # campaign, so an operator locked out of the file is locked out of the fix.
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  folder <- withr::local_tempdir()
+  db <- file.path(folder, "c.kiwicamp")
+  create_campaign_db(db, name = "Unwritable", kiwims_version = "test")
+  campaign_settings_write(db, get_default_user_settings())
+  campaign_set_auto_apply(db, TRUE)
+
+  # A settings folder that is a file is the simplest way to make every write
+  # to it fail, on any platform, without touching permissions.
+  settings_dir <- file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings")
+  dir.create(dirname(settings_dir), recursive = TRUE, showWarnings = FALSE)
+  writeLines("not a folder", settings_dir)
+
+  with_stub_picker(function(picks) {
+    shiny::testServer(campaign_sidebar$server, {
+      picks(db)
+      # saveRDS() warns "cannot open compressed file" before it errors, and
+      # the error is the point of this test. Muffled so the one deliberate
+      # failure here does not show up as noise in the suite's warning count.
+      suppressWarnings(session$flushReact())
+      expect_equal(session$returned$path(), db)
+    })
   })
 })

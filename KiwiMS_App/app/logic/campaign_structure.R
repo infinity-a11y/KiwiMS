@@ -66,14 +66,37 @@ structure_format <- function(name) {
   ext
 }
 
+# structure_to_text(): stored bytes -> text NGL can be handed ----
+#
+# Two things happen here that both have to happen everywhere bytes become
+# text, which is why it is one function rather than two copies.
+#
+# iconv() rather than a bare rawToChar(): structures written by modelling
+# software carry a Latin-1 byte in an author or REMARK line often enough to
+# matter, and declaring those bytes UTF-8 produces a string that grepl()
+# refuses to match -- so a file full of ATOM records was rejected with "No
+# atom records in that file." Substituting a space rather than dropping the
+# byte keeps PDB's fixed columns aligned, and guarantees the text that
+# reaches the widget survives JSON serialisation.
+structure_to_text <- function(bytes) {
+  iconv(rawToChar(as.raw(bytes)), from = "UTF-8", to = "UTF-8", sub = " ")
+}
+
 # has_coordinates(): does this text actually carry atoms? ----
 #
 # Deliberately lenient. The point is to catch the wrong file -- a sequence,
 # a spreadsheet, a PDF renamed .pdb -- not to validate the format, which is
 # NGL's job and which it does better.
+#
+# Lenient, but not to the point of accepting a record keyword with no record
+# after it. A file whose whole content is "HETATM" matched the old pattern,
+# and NGLVieweR reads a short string with no newline as a PDB accession:
+# NGLVieweR("HETATM") builds rcsb://HETATM.pdb and the widget goes to the
+# network. Requiring the rest of the record keeps that file out, and
+# structure_text()'s caller keeps anything already stored out as well.
 has_coordinates <- function(text, format) {
   if (format %in% c("pdb", "ent")) {
-    return(grepl("(^|\n)(ATOM|HETATM)", text))
+    return(grepl("(^|\n)(ATOM|HETATM)[ 0-9]", text))
   }
   grepl("_atom_site", text, fixed = TRUE)
 }
@@ -119,8 +142,7 @@ read_structure_upload <- function(datapath, name) {
     stop("That file is binary, not a text structure file.", call. = FALSE)
   }
 
-  text <- rawToChar(bytes)
-  Encoding(text) <- "UTF-8"
+  text <- structure_to_text(bytes)
   if (!has_coordinates(text, fmt)) {
     stop("No atom records in that file.", call. = FALSE)
   }
@@ -175,13 +197,19 @@ structure_text <- function(path, target_id) {
     return(NULL)
   }
 
-  text <- rawToChar(as.raw(bytes))
-  Encoding(text) <- "UTF-8"
+  text <- structure_to_text(bytes)
   fmt <- as.character(row$structure_format[[1]])
   if (is.na(fmt) || !nzchar(fmt)) {
     fmt <- "pdb"
   }
-  list(name = row$name[[1]], format = tolower(fmt), text = text)
+  # Two elements, never one. NGLVieweR dispatches on the string it is given:
+  # a single short string with no newline is read as a PDB accession and
+  # turned into rcsb://<it>.pdb, which sends the widget to the network --
+  # the one thing this module exists to prevent. A character vector of
+  # length > 1 is always joined and treated as file contents, whatever the
+  # bytes happen to be, so the empty second element is what makes the
+  # offline guarantee hold for anything already stored in a campaign.
+  list(name = row$name[[1]], format = tolower(fmt), text = c(text, ""))
 }
 
 # residue_choices(): the residue classes offered for highlighting ----

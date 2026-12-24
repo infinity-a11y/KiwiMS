@@ -12,6 +12,7 @@ box::use(
   app / logic / campaign_settings,
   app / logic / user_settings[
     active_settings_profile,
+    active_settings_profile_changed,
     DEFAULT_SETTINGS_PROFILE,
     get_default_user_settings,
     list_settings_profiles,
@@ -121,7 +122,12 @@ test_that("the table lists what differs, and nothing that agrees", {
 
 test_that("applying writes the campaign's own profile and leaves yours alone", {
   withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
-  save_user_settings(list(peak_tolerance = 3), profile = DEFAULT_SETTINGS_PROFILE)
+  # 3.5, not the built-in default of 3, and a second profile of the
+  # operator's own. read_settings_store() re-creates a missing "Default",
+  # so a Default holding the default value cannot tell a preserved store
+  # from one this call wiped and rebuilt.
+  save_user_settings(list(peak_tolerance = 3.5), profile = DEFAULT_SETTINGS_PROFILE)
+  save_user_settings(list(peak_tolerance = 7.5), profile = "Bench")
   file <- new_campaign_file("RACA fragments")
 
   values <- get_default_user_settings()
@@ -136,10 +142,46 @@ test_that("applying writes the campaign's own profile and leaves yours alone", {
   expect_identical(active_settings_profile(), profile)
   expect_equal(read_user_settings()$peak_tolerance, 9)
 
-  # The operator's own profile still holds what they put in it, which is
-  # what makes switching back a matter of picking it again.
-  expect_true(DEFAULT_SETTINGS_PROFILE %in% list_settings_profiles())
-  expect_equal(read_user_settings(DEFAULT_SETTINGS_PROFILE)$peak_tolerance, 3)
+  # The operator's own profiles still hold what they put in them, which is
+  # what makes switching back a matter of picking one again. Asserted on a
+  # value the store would not invent and on the profile count, so wiping
+  # the store and rebuilding it fails here instead of passing.
+  expect_setequal(
+    list_settings_profiles(),
+    c(DEFAULT_SETTINGS_PROFILE, "Bench", profile)
+  )
+  expect_equal(read_user_settings(DEFAULT_SETTINGS_PROFILE)$peak_tolerance, 3.5)
+  expect_equal(read_user_settings("Bench")$peak_tolerance, 7.5)
+})
+
+test_that("applying rebuilds the forms even when the profile is already active", {
+  # The bug this pins: save_user_settings() bumps the revision the
+  # Conversion and Deconvolution sidebars watch only when the active
+  # profile's NAME changes. Applying a campaign that is already active --
+  # the case after auto-apply on open, once the operator has edited a value
+  # by hand -- wrote the file and left those forms showing the edited
+  # values, so the next run was analysed under them while the toast said
+  # the campaign's settings were in force.
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  file <- new_campaign_file("Already active")
+
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 9
+  cse$campaign_settings_write(file, values)
+
+  shiny::reactiveConsole(TRUE)
+  on.exit(shiny::reactiveConsole(FALSE), add = TRUE)
+
+  before <- active_settings_profile_changed()
+  expect_true(cse$apply_campaign_settings(file))
+  first <- active_settings_profile_changed()
+  expect_gt(first, before)
+
+  # The second apply is the one that used to be a silent no-op: the
+  # campaign's profile is already active, so nothing switched.
+  expect_identical(active_settings_profile(), cse$campaign_profile_name("Already active"))
+  expect_true(cse$apply_campaign_settings(file))
+  expect_gt(active_settings_profile_changed(), first)
 })
 
 test_that("settings live in meta, so an older build can still open the file", {

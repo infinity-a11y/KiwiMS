@@ -189,8 +189,28 @@ active_settings_profile_changed <- function() {
   active_profile_revision()
 }
 
+#' @export
 bump_active_profile <- function() {
   active_profile_revision(isolate(active_profile_revision()) + 1L)
+}
+
+# A second counter, bumped by every save rather than only by a switch.
+#
+# The one above cannot do this job. A save-default button in the Conversion
+# sidebar writes the active profile, and rebuilding that sidebar underneath
+# the operator the moment they press save would discard every other edit
+# they had not saved yet -- so that counter deliberately stays still. But a
+# reader that is *comparing against* the saved settings, as the campaign's
+# settings panel does, has to see the new values or it reports a match that
+# is no longer true.
+settings_revision <- reactiveVal(0L)
+
+#' Reactive dependency on the saved settings themselves, whichever profile
+#' they belong to. For a reader that compares against them rather than one
+#' that is built from them.
+#' @export
+user_settings_changed <- function() {
+  settings_revision()
 }
 
 read_settings_store <- function() {
@@ -350,6 +370,7 @@ save_user_settings <- function(s, profile = NULL) {
   switched <- !identical(store$active, name)
   store$active <- name
   write_settings_store(store)
+  settings_revision(isolate(settings_revision()) + 1L)
   if (switched) {
     bump_active_profile()
   }
