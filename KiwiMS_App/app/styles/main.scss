@@ -5777,3 +5777,134 @@ sample-file-row .form-group {
   padding-left: 3px;
   font-weight: 400;
 }
+
+/* ── Campaign module ────────────────────────────────────────────────────── */
+/* The third top-level tab (app/view/campaign_main.R, campaign_sidebar.R).
+   Deliberately built from the same pieces as the rest of the app -- the card
+   grid, the sidebar sections, the session-info rows -- so a campaign screen
+   reads as part of KiwiMS rather than as a bolted-on module. Only what has no
+   equivalent elsewhere is defined here. */
+
+.campaign-main {
+  padding: 0;
+}
+
+/* Shown on every panel before a campaign file is open, and in place of any
+   table that has nothing in it yet. An empty campaign is the normal first
+   state, so it gets a sentence rather than a blank card. */
+.campaign-placeholder {
+  max-width: 540px;
+  margin: 8vh auto;
+  text-align: center;
+  opacity: 0.85;
+}
+
+.campaign-placeholder h4 {
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+}
+
+.campaign-empty {
+  padding: 1rem 0.25rem;
+  opacity: 0.85;
+}
+
+/* The main-panel equivalent of .sidebar-desc-label, without its negative
+   bottom margin -- that exists to pull sidebar inputs up under their label
+   and collapses the spacing of a card body. */
+.campaign-note {
+  font-style: italic;
+  font-size: 14px;
+  opacity: 0.75;
+  display: block;
+  margin-bottom: 0.6rem;
+}
+
+.campaign-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0.5rem 0;
+}
+
+/* What prepare_library() and the mass check have to say. Warnings, not
+   errors: the operator decides whether to go on, so these sit next to the
+   action rather than replacing it. */
+.campaign-issues {
+  margin: 0.6rem 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.campaign-issues .issue {
+  font-size: 13.5px;
+  padding: 6px 10px;
+  border-left: 3px solid #a16207;
+  background: rgba(161, 98, 7, 0.08);
+  border-radius: 3px;
+}
+
+/* Sidebar: which campaign is open. */
+.campaign-state {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 14px;
+}
+
+.campaign-state.empty,
+.campaign-state.missing {
+  font-style: italic;
+  opacity: 0.75;
+}
+
+.campaign-state.missing {
+  color: #dc2626;
+}
+
+.campaign-name {
+  font-weight: 600;
+  font-size: 15px;
+  word-break: break-word;
+}
+
+.campaign-objective {
+  font-size: 13px;
+  opacity: 0.8;
+  word-break: break-word;
+}
+
+.campaign-file {
+  font-family: monospace;
+  font-size: 12px;
+  opacity: 0.7;
+  word-break: break-all;
+}
+
+.campaign-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+/* The full path a new campaign would be written to, shown before it is. */
+.campaign-path-preview {
+  font-family: monospace;
+  font-size: 12px;
+  opacity: 0.75;
+  word-break: break-all;
+}
+
+.target-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 4px 24px;
+}
+
+.plan-summary p {
+  margin-bottom: 0.3rem;
+}

@@ -39,6 +39,7 @@ box::use(
 
 box::use(
   app / logic / campaign_db[
+    app_version,
     campaign_counts,
     campaign_file_filter,
     CAMPAIGN_EXT,
@@ -48,7 +49,6 @@ box::use(
     open_campaign_db,
   ],
   app / logic / folder_picker[folder_picker],
-  app / logic / helper_functions[get_kiwims_version],
   app / logic / logging[write_log],
 )
 
@@ -252,7 +252,7 @@ server <- function(id) {
           path,
           name = name,
           objective = trimws(input$new_objective %||% ""),
-          kiwims_version = unname(get_kiwims_version()["version"])
+          kiwims_version = app_version()
         ),
         error = function(e) {
           show_toast(

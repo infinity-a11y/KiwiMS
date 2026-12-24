@@ -50,7 +50,10 @@ box::use(
 )
 
 box::use(
-  app / logic / campaign_db[campaign_counts, campaign_query],
+  app /
+    logic /
+    campaign_db[app_version, campaign_counts, campaign_query,
+                with_campaign_tx],
   app / logic / campaign_import[
     add_target,
     count_residues,
@@ -75,8 +78,15 @@ box::use(
     rank_plot,
     replicate_plot,
   ],
-  app / logic / campaign_register[unregister_experiment],
+  app /
+    logic /
+    campaign_register[register_experiment, summarise_run,
+                      unregister_experiment],
   app / logic / logging[write_log],
+)
+
+box::use(
+  DBI[dbExecute, dbGetQuery],
 )
 
 #' @export
@@ -91,7 +101,8 @@ ui <- function(id) {
 }
 
 #' @export
-server <- function(id, campaign_vars) {
+server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
+                   conversion_main_vars = NULL) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
 
@@ -318,7 +329,7 @@ server <- function(id, campaign_vars) {
             width = "100%", height = "140px",
             placeholder = ">sp|P00000|RACA_HUMAN\nMKTCCAYK..."
           ),
-          p(class = "sidebar-desc-label", paste(
+          p(class = "campaign-note", paste(
             "With a sequence, every cysteine, lysine, serine, tyrosine,",
             "threonine and histidine is listed as a candidate site."
           ))
@@ -518,7 +529,7 @@ server <- function(id, campaign_vars) {
             choices = plate_format_choices(), selected = "96", width = "100%"
           )
         ),
-        p(class = "sidebar-desc-label", paste(
+        p(class = "campaign-note", paste(
           "Values are read as a comma-separated list, in whatever units the",
           "experiment config will declare."
         )),
@@ -680,6 +691,174 @@ server <- function(id, campaign_vars) {
       plain_table(ex)
     })
 
+    # ---- Registering the analysis that is open in the Conversion tab ------
+    #
+    # The campaign is filled from here rather than from a button on the
+    # Conversion tab: registration needs a campaign to be open, and the
+    # Conversion tab has no idea whether one is. Doing it here also means the
+    # operator sees the campaign they are adding to while they name the run.
+    current_run <- reactive({
+      if (is.null(conversion_sidebar_vars)) {
+        return(NULL)
+      }
+      conversion_sidebar_vars$result_list()
+    })
+
+    output$register_ui <- renderUI({
+      if (!has_campaign()) {
+        return(NULL)
+      }
+      run <- current_run()
+      if (is.null(run) || !length(run$kinetics %||% list())) {
+        return(div(
+          class = "campaign-empty",
+          p(tags$em(paste(
+            "Run a conversion with binding kinetics on the Conversion tab,",
+            "then come back here to add it to the campaign."
+          )))
+        ))
+      }
+      div(
+        class = "campaign-toolbar",
+        span(sprintf(
+          "%d protein-compound complex(es) ready to register.",
+          length(run$kinetics)
+        )),
+        actionButton(
+          ns("register_run"), "Add this analysis to the campaign",
+          icon = icon("circle-plus"), class = "btn-primary"
+        )
+      )
+    })
+
+    observeEvent(input$register_run, {
+      req(has_campaign())
+      run <- current_run()
+      req(run)
+
+      showModal(modalDialog(
+        title = "Add this analysis to the campaign",
+        size = "l",
+        easyClose = FALSE,
+        div(
+          textInput(
+            ns("exp_name"), "Experiment name", width = "100%",
+            value = default_experiment_name(path())
+          ),
+          layout_column_wrap(
+            width = "200px",
+            textInput(ns("exp_date"), "Run date",
+                      value = format(Sys.Date(), "%Y-%m-%d"), width = "100%"),
+            textInput(ns("exp_operator"), "Operator",
+                      value = Sys.getenv("USERNAME"), width = "100%"),
+            selectInput(
+              ns("exp_purpose"), "Purpose",
+              choices = c("Primary screen" = "primary",
+                          "Hit confirmation" = "confirmation",
+                          "Dose-response / kinetics" = "doseresponse",
+                          "Counter-screen" = "counterscreen"),
+              width = "100%"
+            ),
+            textInput(ns("exp_instrument"), "Instrument", width = "100%",
+                      placeholder = "Synapt XS")
+          ),
+          layout_column_wrap(
+            width = "200px",
+            textInput(ns("exp_method"), "Method / column", width = "100%"),
+            textInput(ns("exp_buffer"), "Buffer", width = "100%")
+          ),
+          textAreaInput(ns("exp_notes"), "Notes", width = "100%",
+                        height = "70px"),
+          p(class = "campaign-note", paste(
+            "The deconvolution parameters, the units and a checksum of the",
+            "result database are recorded with it, so this experiment stays",
+            "traceable to the data it came from."
+          ))
+        ),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton(ns("confirm_register"), "Add", class = "btn-primary")
+        )
+      ))
+    })
+
+    observeEvent(input$confirm_register, {
+      req(has_campaign())
+      run <- current_run()
+      req(run)
+
+      sample_table <- if (is.null(conversion_main_vars)) {
+        NULL
+      } else {
+        conversion_main_vars$input_list()$Samples_Table
+      }
+      db_path <- if (is.null(conversion_main_vars)) {
+        NULL
+      } else {
+        conversion_main_vars$decon_db_path()
+      }
+
+      summary <- tryCatch(
+        summarise_run(run, sample_table, run_units(run)),
+        error = function(e) {
+          toast_error(paste("Could not read the analysis:", conditionMessage(e)))
+          NULL
+        }
+      )
+      if (is.null(summary)) {
+        return()
+      }
+
+      instrument_id <- resolve_instrument(path(), input$exp_instrument)
+
+      ok <- tryCatch(
+        {
+          register_experiment(path(), summary, list(
+            name = trimws(input$exp_name %||% ""),
+            run_date = blank_na(input$exp_date),
+            operator = blank_na(input$exp_operator),
+            purpose = input$exp_purpose %||% "primary",
+            instrument_id = instrument_id,
+            method = blank_na(input$exp_method),
+            buffer = blank_na(input$exp_buffer),
+            notes = blank_na(input$exp_notes),
+            decon_db_path = db_path,
+            kiwims_version = app_version(),
+            peak_tolerance = if (is.null(conversion_sidebar_vars)) {
+              NULL
+            } else {
+              conversion_sidebar_vars$peak_tolerance()
+            },
+            max_multiples = if (is.null(conversion_sidebar_vars)) {
+              NULL
+            } else {
+              conversion_sidebar_vars$max_multiples()
+            },
+            hit_preference = if (is.null(conversion_sidebar_vars)) {
+              NULL
+            } else {
+              conversion_sidebar_vars$hit_preference()
+            }
+          ))
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      if (!ok) {
+        return()
+      }
+
+      removeModal()
+      bump()
+      write_log(paste("Experiment registered in campaign:", input$exp_name))
+      toast_ok(sprintf(
+        "Added %s (%d fit(s))", input$exp_name, nrow(summary$kinetics)
+      ))
+    })
+
     observeEvent(input$remove_experiment, {
       req(has_campaign())
       selected <- input$experiment_table_rows_selected
@@ -747,7 +926,7 @@ target_ui <- function(ns) {
     card(
       card_header("Candidate modification sites"),
       card_body(
-        p(class = "sidebar-desc-label", paste(
+        p(class = "campaign-note", paste(
           "Every residue a covalent warhead could reach, listed from the",
           "sequence. Which of them is ligandable is a research question;",
           "KiwiMS does not guess at it."
@@ -763,7 +942,7 @@ library_ui <- function(ns) {
     card(
       card_header("Import a compound library"),
       card_body(
-        p(class = "sidebar-desc-label", paste(
+        p(class = "campaign-note", paste(
           "SDF, SMILES (.smi), CSV or Excel. Columns are matched by name --",
           "catalogue number, SMILES, formula, plate and well are picked up",
           "automatically where they are present."
@@ -780,7 +959,7 @@ library_ui <- function(ns) {
     card(
       card_header("Compounds in this campaign"),
       card_body(
-        p(class = "sidebar-desc-label", paste(
+        p(class = "campaign-note", paste(
           "The mass shift is what the protein gains on modification, derived",
           "from the formula and the warhead class -- the number the",
           "experiment config used to ask for by hand."
@@ -816,7 +995,7 @@ results_ui <- function(ns) {
     card(
       card_header("Ranking"),
       card_body(
-        p(class = "sidebar-desc-label", paste(
+        p(class = "campaign-note", paste(
           "Compounds ordered by kinact/KI, the second-order rate constant of",
           "the covalent reaction. Occupancy at a single time and",
           "concentration is not comparable between plates run differently;",
@@ -834,7 +1013,7 @@ results_ui <- function(ns) {
       card(
         card_header("Reactivity against affinity"),
         card_body(
-          p(class = "sidebar-desc-label", paste(
+          p(class = "campaign-note", paste(
             "Dotted diagonals are lines of constant kinact/KI. Two compounds",
             "of equal potency can sit far apart along one -- tight binding",
             "and slow chemistry, or the reverse."
@@ -853,6 +1032,10 @@ results_ui <- function(ns) {
         card_header("Between plates"),
         card_body(plotlyOutput(ns("replicate_plot"), height = "420px"))
       )
+    ),
+    card(
+      card_header("Add the current analysis"),
+      card_body(uiOutput(ns("register_ui")))
     ),
     card(
       card_header("Registered experiments"),
@@ -910,6 +1093,68 @@ mass_note <- function(seq_mass, declared) {
       ),
       gap
     ))
+  )
+}
+
+# run_units(): which units this run's hits were declared in ----
+# The conversion module encodes them in the column labels ("Conc. [nM]"),
+# which is also where it reads them back from, so the campaign derives them
+# the same way rather than asking the operator to restate what the config
+# already said.
+run_units <- function(run) {
+  hs <- run$hits_summary
+  if (is.null(hs) || !ncol(hs)) {
+    return(character(0))
+  }
+  conc_col <- grep("^Conc", names(hs), value = TRUE)[1]
+  time_col <- grep("^Time", names(hs), value = TRUE)[1]
+  unit_of <- function(label) {
+    if (is.na(label) || !grepl("\\[", label)) {
+      return(NA_character_)
+    }
+    sub(".*\\[(.+)\\].*", "\\1", label)
+  }
+  out <- c(Concentration = unit_of(conc_col), Time = unit_of(time_col))
+  out[!is.na(out)]
+}
+
+# A name the operator will usually keep: the next free plate number in this
+# campaign, so registering three runs in a row does not mean typing three
+# names or hitting the unique-name refusal twice.
+default_experiment_name <- function(path) {
+  n <- tryCatch(
+    campaign_query(path, "SELECT COUNT(*) AS n FROM experiment")$n[[1]],
+    error = function(e) 0L
+  )
+  sprintf("Plate %02d", as.integer(n) + 1L)
+}
+
+# resolve_instrument(): the instrument row for a typed name, created once ----
+# Typing the instrument per experiment is what an operator will actually do;
+# keeping one row per distinct name means the campaign can still group by it
+# later without a separate instrument screen to maintain.
+resolve_instrument <- function(path, name) {
+  name <- trimws(as.character(name %||% ""))
+  if (!nzchar(name)) {
+    return(NULL)
+  }
+  tryCatch(
+    with_campaign_tx(path, function(con) {
+      found <- DBI::dbGetQuery(
+        con, "SELECT instrument_id FROM instrument WHERE name = ?",
+        params = list(name)
+      )
+      if (nrow(found)) {
+        return(as.integer(found$instrument_id[[1]]))
+      }
+      DBI::dbExecute(
+        con, "INSERT INTO instrument (name) VALUES (?)", params = list(name)
+      )
+      as.integer(
+        DBI::dbGetQuery(con, "SELECT last_insert_rowid() AS id")$id[[1]]
+      )
+    }),
+    error = function(e) NULL
   )
 }
 

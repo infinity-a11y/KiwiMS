@@ -1,0 +1,274 @@
+# The campaign module servers under a real Shiny session.
+#
+# The logic modules are tested on their own; this checks the wiring that only
+# exists inside the module -- that the panels read the open campaign, that
+# registering the analysis open in the Conversion tab reaches the database,
+# and that none of it errors when nothing is open, which is the state every
+# session starts in.
+#
+# Note: testServer evaluates its body inside the module server's environment,
+# so a local called `path` here would be shadowed by the module's own `path`
+# reactive. Campaign files are held in `db` for that reason.
+
+box::use(
+  app / logic / campaign_db[campaign_query, create_campaign_db],
+  app / view / campaign_main,
+  app / view / campaign_sidebar,
+)
+
+# renderUI gives testServer a list(html=, deps=), or NULL when it rendered
+# nothing. Both are awkward to match against, so flatten to the markup.
+ui_text <- function(x) {
+  if (is.null(x)) {
+    return("")
+  }
+  if (is.character(x)) {
+    return(paste(x, collapse = ""))
+  }
+  if (is.list(x) && !is.null(x$html)) {
+    return(paste(as.character(x$html), collapse = ""))
+  }
+  paste(as.character(x), collapse = "")
+}
+
+# The same shape conversion_sidebar_vars$result_list() returns.
+fake_run <- function(compound = "Cmp1", ratio = 50) {
+  params <- matrix(
+    c(3e-5, 3e-6, NA, NA, 5e-7, 5e-8, NA, NA),
+    nrow = 2, byrow = TRUE,
+    dimnames = list(
+      c("kinact", "KI"),
+      c("Estimate", "Std. Error", "t value", "Pr(>|t|)")
+    )
+  )
+  kobs <- data.frame(kobs = 4e-4, kobs_se = 5e-5, v = 1, plateau = 80)
+  rownames(kobs) <- "100"
+
+  list(
+    hits_summary = data.frame(
+      Sample = c("s1", "s2"),
+      Replicate = "R1",
+      Protein = "RACA",
+      Compound = compound,
+      `% Binding` = c(30, 60),
+      binding = c(30, 60),
+      `Conc. [nM]` = c(100, 100),
+      `Time [min]` = c(10, 30),
+      check.names = FALSE, stringsAsFactors = FALSE
+    ),
+    kinetics = stats::setNames(
+      list(list(
+        protein = "RACA",
+        compound = compound,
+        hits = data.frame(binding = c(30, 60)),
+        binding_kobs_result = list(kobs_result_table = kobs),
+        kinact_ki_result = list(
+          Params = params,
+          Ratio = c(Estimate = ratio, `Std. Error` = 5,
+                    `t value` = NA_real_, `Pr(>|t|)` = NA_real_,
+                    `CI 2.5%` = ratio * 0.8, `CI 97.5%` = ratio * 1.2),
+          Status = "saturated", Model = "hyperbolic",
+          Fit = list(n_points = 4L, n_concentrations = 1L),
+          Warnings = list()
+        )
+      )),
+      paste("RACA", compound, sep = " + ")
+    )
+  )
+}
+
+fake_conversion_vars <- function(run = NULL) {
+  list(
+    sidebar = list(
+      result_list = shiny::reactive(run),
+      peak_tolerance = shiny::reactive(3),
+      max_multiples = shiny::reactive(4),
+      hit_preference = shiny::reactive("stoichiometry")
+    ),
+    main = list(
+      input_list = shiny::reactive(list(
+        Samples_Table = data.frame(
+          Sample = c("s1", "s2"), Replicate = "R1", Well = c("A1", "A2"),
+          Protein = "RACA", Compound_1 = "Cmp1",
+          Compound_Concentration = c(100, 100),
+          Incubation_Time = c(10, 30),
+          check.names = FALSE, stringsAsFactors = FALSE
+        )
+      )),
+      decon_db_path = shiny::reactive(NULL)
+    )
+  )
+}
+
+campaign_vars_for <- function(file) {
+  refresh <- shiny::reactiveVal(0L)
+  list(
+    path = shiny::reactive(file),
+    refresh = shiny::reactive(refresh()),
+    bump = function() refresh(shiny::isolate(refresh()) + 1L)
+  )
+}
+
+new_campaign_file <- function(name, envir = parent.frame()) {
+  dir <- withr::local_tempdir(.local_envir = envir)
+  file <- file.path(dir, "c.kiwicamp")
+  create_campaign_db(file, name = name, kiwims_version = "test")
+  file
+}
+
+test_that("the sidebar starts with no campaign open", {
+  shiny::testServer(campaign_sidebar$server, {
+    expect_equal(session$returned$path(), "")
+  })
+})
+
+test_that("the main panel is quiet when no campaign is open", {
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for("")),
+    {
+      # The placeholder stands in for the panels, which req() out until a
+      # campaign is open -- a silent error, which is how Shiny renders
+      # nothing rather than an error the operator would see.
+      expect_match(ui_text(output$no_campaign), "No campaign open")
+      expect_error(output$panels, class = "shiny.silent.error")
+      expect_equal(ui_text(output$register_ui), "")
+    }
+  )
+})
+
+test_that("the main panel reads an open campaign", {
+  db <- new_campaign_file("Module test")
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for(db)),
+    {
+      expect_equal(ui_text(output$no_campaign), "")
+      expect_true(nzchar(ui_text(output$panels)))
+      expect_match(ui_text(output$target_detail), "No target yet")
+      # No analysis is open, so the invitation rather than the button.
+      expect_match(ui_text(output$register_ui), "Conversion tab")
+    }
+  )
+})
+
+test_that("registering the open analysis writes it to the campaign", {
+  db <- new_campaign_file("Register test")
+  conv <- fake_conversion_vars(fake_run("Cmp1", ratio = 50))
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(
+      campaign_vars = campaign_vars_for(db),
+      conversion_sidebar_vars = conv$sidebar,
+      conversion_main_vars = conv$main
+    ),
+    {
+      # With an analysis open, the panel offers to add it.
+      expect_match(ui_text(output$register_ui), "Add this analysis")
+
+      session$setInputs(
+        exp_name = "Plate 01",
+        exp_date = "2026-12-20",
+        exp_operator = "mf",
+        exp_purpose = "primary",
+        exp_instrument = "Synapt XS",
+        exp_method = "C4 5 min",
+        exp_buffer = "20 mM ammonium acetate",
+        exp_notes = "",
+        confirm_register = 1
+      )
+
+      ex <- campaign_query(db, "SELECT * FROM experiment")
+      expect_equal(nrow(ex), 1L)
+      expect_equal(ex$name, "Plate 01")
+      expect_equal(ex$operator, "mf")
+      expect_equal(ex$purpose, "primary")
+      # The units come from the hits columns, not from the operator.
+      expect_equal(ex$conc_unit, "nM")
+      expect_equal(ex$time_unit, "min")
+      # The settings the analysis ran with travel with it.
+      expect_equal(ex$peak_tolerance, 3)
+      expect_equal(ex$hit_preference, "stoichiometry")
+
+      # The instrument was created once, by name.
+      inst <- campaign_query(db, "SELECT * FROM instrument")
+      expect_equal(nrow(inst), 1L)
+      expect_equal(inst$name, "Synapt XS")
+      expect_equal(ex$instrument_id, inst$instrument_id)
+
+      kin <- campaign_query(db, "SELECT * FROM result_kinetics")
+      expect_equal(nrow(kin), 1L)
+      expect_equal(kin$compound, "Cmp1")
+      # Declared per nM per min, stored per M per second.
+      expect_equal(kin$ratio, 50 / (1e-9 * 60), tolerance = 1e-6)
+
+      # And the panel now has a ranking to draw.
+      expect_equal(nrow(ranking()), 1L)
+      expect_equal(ranking()$compound, "Cmp1")
+    }
+  )
+})
+
+test_that("the same instrument name is not duplicated", {
+  db <- new_campaign_file("Instrument test")
+  conv <- fake_conversion_vars(fake_run("Cmp1"))
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(
+      campaign_vars = campaign_vars_for(db),
+      conversion_sidebar_vars = conv$sidebar,
+      conversion_main_vars = conv$main
+    ),
+    {
+      session$setInputs(
+        exp_name = "Plate 01", exp_date = "2026-12-20", exp_operator = "mf",
+        exp_purpose = "primary", exp_instrument = "Synapt XS",
+        exp_method = "", exp_buffer = "", exp_notes = "",
+        confirm_register = 1
+      )
+      session$setInputs(exp_name = "Plate 02", confirm_register = 2)
+
+      expect_equal(nrow(campaign_query(db, "SELECT * FROM experiment")), 2L)
+      expect_equal(nrow(campaign_query(db, "SELECT * FROM instrument")), 1L)
+    }
+  )
+})
+
+test_that("a target added through the module reaches the database", {
+  db <- new_campaign_file("Target test")
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for(db)),
+    {
+      session$setInputs(
+        tgt_name = "RACA",
+        tgt_role = "primary",
+        tgt_uniprot = "P00000",
+        tgt_gene = "",
+        tgt_mass = "1700",
+        tgt_sequence = ">sp|P00000|RACA\nMKTCCAYK",
+        save_target = 1
+      )
+
+      tg <- campaign_query(db, "SELECT * FROM target")
+      expect_equal(nrow(tg), 1L)
+      expect_equal(tg$name, "RACA")
+      expect_equal(tg$uniprot, "P00000")
+      # FASTA header stripped, sequence kept.
+      expect_equal(tg$sequence, "MKTCCAYK")
+      # Its cysteines were listed without being asked for.
+      expect_equal(
+        nrow(campaign_query(
+          db, "SELECT * FROM target_residue WHERE aa = 'C'"
+        )),
+        2L
+      )
+      # And the target panel now shows it.
+      expect_match(ui_text(output$target_detail), "RACA")
+    }
+  )
+})

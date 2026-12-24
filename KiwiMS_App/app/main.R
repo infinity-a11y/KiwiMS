@@ -3909,7 +3909,12 @@ server <- function(id) {
     # hands the main panel a reactive path plus a refresh counter, so both
     # redraw whether the sidebar or a panel was what wrote.
     campaign_sidebar_vars <- campaign_sidebar$server("campaign_sidebar")
-    campaign_main$server("campaign_main", campaign_sidebar_vars)
+    campaign_main$server(
+      "campaign_main",
+      campaign_sidebar_vars,
+      conversion_sidebar_vars = conversion_sidebar_vars,
+      conversion_main_vars = conversion_main_vars
+    )
 
     # State of the page for the one its tab opens next (session_restore.R)
     park_all <- function() {

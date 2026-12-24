@@ -36,6 +36,9 @@ box::use(
   rlang[`%||%`],
   RSQLite[SQLite, SQLITE_RO, SQLITE_RW],
 )
+box::use(
+  app / logic / helper_functions[get_kiwims_version],
+)
 
 # The schema version this build writes. Bump it, and add a step to
 # migrate_campaign_db(), whenever the shape below changes.
@@ -395,6 +398,21 @@ with_campaign_tx <- function(path, fn) {
 #' @export
 utc_now <- function() {
   format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+}
+
+# app_version(): the build that wrote a row, for provenance only ----
+# get_kiwims_version() reads resources/version.txt relative to the working
+# directory and raises an error when it cannot. That is the right behaviour for
+# the title bar, but a campaign write must not be refused because a version
+# file is missing: the version is a note about who wrote the row, not part of
+# the row's meaning. So failure here is NA, and the experiment is still saved.
+#' @export
+app_version <- function() {
+  # The failing read warns before it errors; both are expected here.
+  suppressWarnings(tryCatch(
+    unname(get_kiwims_version()["version"]),
+    error = function(e) NA_character_
+  ))
 }
 
 # create_campaign_db(): a new, empty campaign ----

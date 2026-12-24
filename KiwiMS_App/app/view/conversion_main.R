@@ -7750,6 +7750,14 @@ server <- function(
         )
       )),
       samples_confirmed = shiny::reactive(declaration_vars$samples_confirmed),
+      # Where this conversion's deconvolution results came from, for the
+      # campaign module to stamp on a registered experiment. Set the same way
+      # by all three routes into a conversion (forwarded run, re-opened run,
+      # uploaded .db). An uploaded file has been copied into the session's
+      # temp folder by then, so the path names that copy rather than the
+      # operator's own file -- which is why the campaign stores the checksum
+      # beside it, that being what actually identifies the bytes.
+      decon_db_path = shiny::reactive(declaration_vars$result$.db_path),
       config_apply_block = config_apply_block,
       cancel_continuation = shiny::reactive(input$conversion_cont_cancel),
       activate_kinact_ki = shiny::reactive(trigger_kinact_ki())
