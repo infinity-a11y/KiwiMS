@@ -2,7 +2,11 @@
 # is made of, and the deconvolution report of a small run database.
 
 box::use(
-  app/logic/report[report_table],
+  app/logic/conversion_functions[
+    add_hits, color_key, kinetic_symbols_html, label_smart_clean,
+    convert_kinact_ki_units, make_unit_view, parse_log_lines, sort_hits_table, summarize_hits, transform_hits
+  ],
+  app/logic/report[one_break, report_table],
   app/logic/report_conversion,
   app/logic/report_deconvolution[decon_report, decon_report_elements],
   app/logic/deconvolution_functions[plate_layout, summarise_decon_metrics],
@@ -22,6 +26,69 @@ test_that("a report table escapes names and lines up its numbers", {
   html <- report_table(data.frame(Conc = c(0.0285, 1000)), digits = NA)
   expect_match(html, ">0.0285<", fixed = TRUE)
   expect_match(html, ">1000<", fixed = TRUE)
+})
+
+test_that("a table cell breaks once at most", {
+  breaks <- function(x) lengths(regmatches(x, gregexpr("<wbr>", x, fixed = TRUE)))
+  halves <- function(x) {
+    regmatches(x, gregexpr("(?<=<span>).*?(?=</span>)", x, perl = TRUE))[[1]]
+  }
+  long <- c(
+    "2026-09-18_MULI+BI-8925_2o5_3min_R1", strrep("N", 90),
+    "a & b <c> d with some more words in it", "one two"
+  )
+  out <- one_break(long)
+  expect_equal(unname(breaks(out)), c(1, 1, 1, 0))
+  # Nothing of the text is lost, and it is still escaped
+  plain <- function(x) gsub("\\s", "", paste(x, collapse = ""))
+  for (i in 1:3) {
+    expect_equal(plain(halves(out[i])), plain(htmltools::htmlEscape(long[i])))
+  }
+  # A header is HTML: the subscript stays whole
+  head <- one_break("k<sub>obs</sub> lower limit [1/min]", max = 10, html = TRUE)
+  expect_equal(unname(breaks(head)), 1)
+  expect_match(head, "k<sub>obs</sub>", fixed = TRUE)
+})
+
+test_that("kinetic symbols get their subscripts, names do not", {
+  expect_equal(
+    kinetic_symbols_html("kinact and KI from k_obs of KI-123"),
+    "k<sub>inact</sub> and K<sub>I</sub> from k<sub>obs</sub> of KI-123"
+  )
+})
+
+test_that("a fit warning names its concentration in the unit shown", {
+  units <- c(Concentration = "Concentration [μM]", Time = "Time [min]")
+  res <- list(Warnings = list(
+    list(title = "a", detail = "up to (40 μM; p = 0.4).", conc = list(value = 40, unit = "μM")),
+    list(title = "b", detail = "no concentration")
+  ))
+  view <- make_unit_view(units, conc_unit = "nM", time_unit = "s")
+  out <- convert_kinact_ki_units(res, view)$Warnings
+  expect_equal(out[[1]]$detail, "up to (40000 nM; p = 0.4).")
+  expect_equal(out[[2]]$detail, "no concentration")
+})
+
+test_that("names that are numbers are not aligned as numbers", {
+  html <- report_table(data.frame(
+    Sample = "a", `Cmp Name` = "12", Delta = c("+1.5"), Empty = NA_character_,
+    check.names = FALSE
+  ))
+  expect_match(html, "<td>12</td>", fixed = TRUE)
+  expect_match(html, '<td class="n">+1.5</td>', fixed = TRUE)
+  expect_match(html, "<td>–</td>", fixed = TRUE)
+})
+
+test_that("a warning that stands for several samples counts as several", {
+  warn <- function(x) sprintf('<span class="log-warn">⚠ %s</span>', x)
+  log <- parse_log_lines(paste(
+    "Started", warn("5 sample(s) ignored due to missing hits"),
+    warn("Omitted concentrations after filtering"), "├─ 2.5", "└─ 5",
+    warn("Something else"), '<span class="log-err">Stopped</span>',
+    sep = "<br>"
+  ))
+  expect_equal(c(log$n_err, log$n_warn, log$n_warn_total), c(1, 3, 8))
+  expect_equal(parse_log_lines("")$n_warn_total, 0)
 })
 
 test_that("the protocol log keeps its warnings but no other markup", {
@@ -111,4 +178,139 @@ test_that("the deconvolution report links samples, averages metrics and marks no
   }
   expect_equal(visible_markers("spectra"), 0)
   expect_equal(visible_markers("individual"), 2)
+})
+
+# The JSON of the figures in some HTML, parsed
+figures <- function(html) {
+  html <- paste(unlist(html), collapse = "")
+  json <- regmatches(html, gregexpr(
+    '(?<=<script type="application/json">).*?(?=</script>)', html, perl = TRUE
+  ))[[1]]
+  lapply(json, jsonlite::fromJSON, simplifyVector = FALSE)
+}
+n_labels <- function(fig) {
+  sum(vapply(fig$layout$annotations, function(a) grepl(" Da$", a$text), NA))
+}
+n_markers <- function(fig) {
+  sum(vapply(fig$data, function(t) {
+    grepl("markers", t$mode %||% "") && !isFALSE(t$visible)
+  }, NA))
+}
+
+test_that("the deconvolution report follows the plot settings of the app", {
+  db <- withr::local_tempfile(fileext = ".db")
+  samples <- run_db(db)
+  sections <- function(view) {
+    rep <- decon_report(
+      db, samples, plate_layout(samples, NULL), params = NULL,
+      selected = setdiff(decon_report_elements$id, c("raw", "parameters")),
+      individual = samples[1:3], view = view
+    )
+    html <- lapply(rep$steps, function(s) s$run())
+    split(html, vapply(rep$steps, function(s) s$section, ""))
+  }
+  # The second and third are filled into the figure of the first
+  html <- sections(list(labels = FALSE, symbols = FALSE, symbols_all = TRUE))
+  single <- figures(html$individual)
+  expect_length(single, 3)
+  expect_true(all(vapply(single, n_labels, 0) == 0))
+  expect_true(all(vapply(single, n_markers, 0) == 0))
+  expect_true(any(vapply(figures(html$spectra), n_markers, 0) > 0))
+
+  html <- sections(list(labels = TRUE, symbols = TRUE, symbols_all = FALSE))
+  single <- figures(html$individual)
+  expect_true(all(vapply(single, n_labels, 0) == 1))
+  expect_true(all(vapply(single, n_markers, 0) == 1))
+})
+
+# What conversion_main.R hands to the report, of three samples without kinetics
+conversion_ctx <- function(input = list()) {
+  spectrum <- function(mass, intensity) {
+    x <- seq(19500, 21500, 5)
+    y <- rep(0.5, length(x))
+    for (i in seq_along(mass)) y <- y + intensity[i] * exp(-((x - mass[i]) / 8)^2)
+    list(
+      mass = data.frame(mass = x, intensity = y),
+      peaks = data.frame(mass = mass, intensity = intensity)
+    )
+  }
+  result <- list(deconvolution = list(
+    S1 = spectrum(c(20000, 20300), c(60, 40)),
+    S2 = spectrum(c(20000, 20400, 21000), c(50, 40, 10)),
+    S3 = spectrum(20000, 100)
+  ))
+  samples <- data.frame(
+    Sample = names(result$deconvolution), Protein = "P",
+    `Compound 1` = c("KI-123", "B", "B"), check.names = FALSE
+  )
+  proteins <- data.frame(Protein = "P", `Mass 1` = 20000, check.names = FALSE)
+  compounds <- data.frame(
+    Compound = c("KI-123", "B"), `Mass 1` = c(300, 400), check.names = FALSE
+  )
+  result <- suppressMessages(add_hits(
+    result, samples, proteins, compounds, 3, 2,
+    list(sendCustomMessage = function(...) invisible(NULL)), identity
+  ))
+  result$max_multiples <- 2
+  result$hits_summary <- suppressMessages(summarize_hits(result, samples))
+  hits <- transform_hits(result$hits_summary)
+  hits$truncSample_ID <- label_smart_clean(hits$`Sample ID`)
+  hits <- sort_hits_table(hits, character(0))
+  key <- color_key(hits, sample_order = unique(hits$`Sample ID`))
+  list(
+    result_list = result, hits = hits, units = character(0), key = key,
+    view = report_conversion$conv_report_view(
+      input, hits, character(0), key, result$hits_summary
+    ),
+    settings = list(peak_tolerance = 3, max_multiples = 2),
+    decon_params = report_conversion$conv_decon_params(result),
+    protein_table = proteins, compound_table = compounds, sample_table = samples,
+    excluded_samples = character(0), log = character(0)
+  )
+}
+
+test_that("the conversion report follows the settings of the cards", {
+  view <- conversion_ctx()$view
+  expect_equal(view$stats$metric, "Correct")
+  expect_true(view$spectra$cubic)
+  expect_false(view$hits$sample_view)
+
+  view <- conversion_ctx(list(
+    overview_spectrum_kind = "Planar", stats_show_metric = "Unmatched",
+    stats_scatter_groupby = "not a column", hits_per_adduct = "Sample View",
+    truncate_names = FALSE
+  ))$view
+  expect_equal(view$stats$metric, "Unmatched")
+  expect_equal(view$stats$scatter_group, conversion_ctx()$view$stats$scatter_group)
+  expect_false(view$spectra$cubic)
+  expect_false(view$truncate)
+  expect_true(view$hits$sample_view)
+  # Every column deselected
+  expect_length(view$hits$columns, 0)
+})
+
+test_that("the conversion report has all protocol figures and the deconvolution", {
+  elements <- report_conversion$conv_report_elements
+  decon <- elements$id[elements$group == "Deconvolution"]
+  expect_length(decon, 5)
+  for (input in list(list(), list(hits_per_adduct = "Sample View"))) {
+    ctx <- conversion_ctx(input)
+    rep <- report_conversion$conv_report(
+      ctx,
+      setdiff(elements$id, names(report_conversion$conv_report_unavailable(ctx))),
+      samples = "S2"
+    )
+    html <- lapply(rep$steps, function(s) s$run())
+    all <- paste(unlist(html), collapse = "")
+    sections <- vapply(rep$steps, function(s) s$section, "")
+
+    # KIWI-148: the cards of the Protocol tab
+    summary <- unlist(html[sections == "summary"])
+    expect_length(gregexpr('class="tile"', summary, fixed = TRUE)[[1]], 11)
+    # KIWI-145
+    expect_true("deconvolution" %in% sections)
+    expect_gte(length(figures(html[sections == "deconvolution"])), 2)
+    # KIWI-143: no escaped subscript
+    expect_no_match(all, "&lt;/?su[bp]")
+  }
 })

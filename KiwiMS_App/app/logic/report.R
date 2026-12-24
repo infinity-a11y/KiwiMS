@@ -45,6 +45,51 @@ esc <- function(x) {
   out
 }
 
+# one_break(): Text of a table cell or header that breaks once at most ----
+# Longer text gets a single place to break, at the separator closest to its
+# middle or, without one, in the middle; both halves stay on their line. As
+# HTML, e.g. a header with a subscript, it only breaks at a space.
+#' @export
+one_break <- function(x, max = 20, html = FALSE) {
+  vapply(
+    enc2utf8(as.character(x)),
+    function(s) {
+      as_html <- if (html) identity else esc
+      n <- nchar(s)
+      if (is.na(s) || n <= max) {
+        return(as_html(s))
+      }
+      if (html) {
+        tags <- gregexpr("<(su[bp])>.*?</\\1>", s, perl = TRUE)
+        plain <- s
+        regmatches(plain, tags) <- list(strrep("x", nchar(regmatches(s, tags)[[1]])))
+        # Not inside any other tag
+        at <- if (grepl("<", plain, fixed = TRUE)) -1 else gregexpr(" ", plain)[[1]]
+      } else {
+        # Near the middle only; a hyphen may be part of a name ("BI-8925")
+        near <- function(pattern) {
+          at <- gregexpr(pattern, s, perl = TRUE)[[1]]
+          at[at > 0.3 * n & at < 0.7 * n]
+        }
+        at <- near("[_+/\\s]|[,;.](?![\\d\\s])")
+        if (!length(at)) at <- near("-")
+        if (!length(at)) at <- n %/% 2
+      }
+      at <- at[at > 0 & at < n]
+      at <- at[which.min(abs(at - n / 2))]
+      if (!length(at)) {
+        return(s)
+      }
+      paste0(
+        '<span class="two"><span>', as_html(substr(s, 1, at)),
+        "</span><wbr><span>", as_html(substr(s, at + 1, n)), "</span></span>"
+      )
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+}
+
 # A figure with its title and caption, both HTML. `built` skips plotly_build() for
 # figures that already went through it (slim_spectrum()), which is most of the
 # time a large overlay takes.
@@ -125,7 +170,8 @@ to_json <- function(x) {
 # A table of a data frame. Numeric columns are rounded to `digits` decimals (one
 # number, or one per column) and right-aligned; columns named in `html` are
 # passed through as HTML. `title`, `caption` and `labels`, the column headers,
-# are HTML; `wide` gives the table a landscape page.
+# are HTML; `wide` gives the table a landscape page and `even` its columns the
+# same widths in every table that has it.
 #' @export
 report_table <- function(
   df,
@@ -134,12 +180,23 @@ report_table <- function(
   html = character(0),
   labels = esc(names(df)),
   digits = 2,
-  wide = FALSE
+  wide = FALSE,
+  even = FALSE
 ) {
   if (is.null(df) || !nrow(df)) {
     return("")
   }
-  numeric <- vapply(df, is.numeric, logical(1))
+  # Right-aligned: numbers, also as text with gaps, but no names, which may
+  # be numbers too
+  numeric <- vapply(df, is.numeric, logical(1)) |
+    (seq_along(df) > 1 & !names(df) %in% c("Protein", "Cmp Name") & vapply(
+      df,
+      function(v) {
+        any(!is.na(v) & nzchar(v)) &&
+          all(is.na(v) | grepl("^([+-]?[0-9.,]+|N/A|)$", v))
+      },
+      logical(1)
+    ))
   digits <- rep_len(digits, ncol(df))
   cells <- lapply(seq_along(df), function(i) {
     v <- df[[i]]
@@ -158,30 +215,27 @@ report_table <- function(
     } else if (names(df)[i] %in% html) {
       v
     } else {
-      esc(v)
+      one_break(v)
     }
   })
-  # Names get the room to be read, whatever the number of columns
-  chars <- vapply(
-    df,
-    function(v) max(0, nchar(gsub("<[^>]*>", "", v)), na.rm = TRUE),
-    numeric(1)
-  )
-  text <- ifelse(chars > 40, "t", ifelse(chars > 20, "m", "s"))
-  right <- sprintf(' class="%s"', ifelse(numeric, "n", text))
+  right <- ifelse(numeric, ' class="n"', "")
   cells <- Map(function(v, cls) paste0("<td", cls, ">", v, "</td>"), cells, right)
   sortable <- nrow(df) > 10
 
   paste0(
     '<div class="table-block',
     if (wide) " wide",
+    if (even) " even",
     '">',
     if (length(title)) paste0("<h3>", title, "</h3>"),
     if (length(caption)) paste0("<p>", caption, "</p>"),
     '<div class="table-scroll"><table',
     if (sortable) ' class="sortable"',
     "><thead><tr>",
-    paste0("<th", right, ">", labels, "</th>", collapse = ""),
+    paste0(
+      "<th", right, ">", one_break(labels, 10, html = TRUE), "</th>",
+      collapse = ""
+    ),
     "</tr></thead><tbody>",
     paste0("<tr>", do.call(paste0, unname(cells)), "</tr>", collapse = "\n"),
     "</tbody></table></div></div>"
@@ -199,7 +253,7 @@ report_values <- function(rows, title = NULL) {
     if (length(title)) paste0("<h3>", esc(title), "</h3>"),
     "<dl>",
     paste0(
-      "<div><dt>", esc(rows$Parameter), "</dt><dd>", esc(rows$Value), "</dd></div>",
+      "<div><dt>", esc(rows$Parameter), "</dt><dd>", one_break(rows$Value), "</dd></div>",
       collapse = ""
     ),
     "</dl></div>"
@@ -210,9 +264,13 @@ report_values <- function(rows, title = NULL) {
 #' @export
 report_tiles <- function(tiles) {
   tiles <- Filter(length, tiles)
-  # Full rows where there is room for them: four, or three and three
+  n <- length(tiles)
+  columns <- if (n %in% c(3, 5, 6, 9)) 3 else min(n, 4)
+  # The last tile fills its row, also where four columns become two
+  last <- function(columns) columns - (n - 1) %% columns
   paste0(
-    '<div class="tiles" style="--columns:', if (length(tiles) %in% c(3, 5, 6)) 3 else 4, '">',
+    '<div class="tiles', if (columns == 4) " four",
+    '" style="--columns:', columns, ";--last:", last(columns), ";--last2:", last(2), '">',
     paste0(
       vapply(
         tiles,
@@ -299,8 +357,8 @@ write_report <- function(file, kind, title, description, meta, sections) {
       collapse = ""
     ),
     "</dl></header>",
-    "<noscript><p class=\"notes warn\">The figures of this report need ",
-    "JavaScript, which is switched off in this browser.</p></noscript>",
+    "<noscript><p class=\"notes warn\">The figures require JavaScript, which is ",
+    "disabled in this browser.</p></noscript>",
     '<div class="page"><nav><ol>',
     paste0(
       vapply(
@@ -335,7 +393,7 @@ write_report <- function(file, kind, title, description, meta, sections) {
 
 # Report elements and their marks ----
 # What a report offers is a data frame of elements - id, group, label, hint and
-# default (included or not). The id is the one the element's card uses for its
+# default (included or not); label and hint are HTML. The id is the one the element's card uses for its
 # export buttons, which is how the header toggle finds it. The marks, i.e. which
 # elements are included, are kept per session, so a panel drawn again shows its
 # toggles as they were set.
@@ -522,12 +580,12 @@ report_server <- function(
               class = "report-done",
               shiny$icon("circle-check"),
               shiny$div(
-                shiny$tags$b("The report is ready."),
+                shiny$tags$b("Report created."),
                 shiny$tags$p(
-                  "It is saved with your downloads and opens in any browser. ",
-                  "For a PDF, open it and choose ",
-                  shiny$tags$b("Print / Save as PDF", .noWS = "after"),
-                  "."
+                  "The file is in the download folder and opens in any browser. ",
+                  "PDF export: ",
+                  shiny$tags$b("Print / Save as PDF"),
+                  "in the opened report."
                 )
               )
             )
@@ -597,7 +655,7 @@ report_server <- function(
 
     if (!length(selected) && !length(unlist(picked))) {
       show_toast(
-        "Nothing selected",
+        "No element selected",
         text = "Select at least one element for the report.",
         type = "warning"
       )
@@ -643,7 +701,8 @@ report_server <- function(
           session,
           id = ns("report_progress"),
           value = value,
-          title = label
+          # Set as HTML by the progress bar
+          title = esc(label)
         )
       },
       done = function(sections, failed) {
@@ -674,7 +733,7 @@ report_server <- function(
           # domain of its own, and show_toast() would fail without one
           show_toast(
             "Report failed",
-            conditionMessage(result),
+            "The file could not be written. See the session log for details.",
             type = "error",
             session = session
           )
@@ -693,7 +752,7 @@ report_server <- function(
         if (length(failed)) {
           show_toast(
             "Report incomplete",
-            text = paste("Could not be created:", paste(failed, collapse = ", ")),
+            text = paste("Elements not created:", paste(failed, collapse = ", ")),
             type = "warning",
             timer = 8000,
             session = session
@@ -751,10 +810,10 @@ element_choices <- function(ns, elements, marks, reasons) {
               disabled = if (off) NA
             ),
             shiny$span(
-              rows$label[i],
+              shiny$HTML(rows$label[i]),
               # An element without a hint of its own keeps the plain label
               (function(hint) {
-                if (!is.na(hint)) shiny$tags$small(hint)
+                if (!is.na(hint)) shiny$tags$small(shiny$HTML(hint))
               })(if (off) reasons[[id]] else rows$hint[i])
             )
           )
