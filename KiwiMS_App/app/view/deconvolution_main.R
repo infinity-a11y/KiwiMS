@@ -431,7 +431,7 @@ server <- function(
       picks = function() {
         done <- run_done_samples()
         list(samples = list(
-          label = "Spectra of single samples",
+          label = "Individual sample spectra",
           choices = done,
           default = done
         ))
@@ -440,10 +440,10 @@ server <- function(
         done <- run_done_samples()
         out <- character(0)
         if (length(done) < 2) {
-          out[c("planar", "cubic")] <- "Only one sample was deconvoluted"
+          out[c("planar", "cubic")] <- "Requires at least two deconvoluted samples"
         }
         if (!length(decon_raw_samples(done, analysis_dest()))) {
-          out["raw"] <- "This run kept no UniDec output files"
+          out["raw"] <- "UniDec output files not retained"
         }
         out
       },
@@ -458,7 +458,13 @@ server <- function(
           dest = analysis_dest(),
           cached = if (!is.null(show_all_spectra)) {
             function() tryCatch(show_all_spectra(), error = function(e) list())
-          }
+          },
+          # As the spectrum card reads them
+          view = list(
+            labels = !isFALSE(input$spectrum_annotation),
+            symbols = !isFALSE(input$spectrum_symbols),
+            symbols_all = isTRUE(input$spectrum_symbols_all)
+          )
         )
       },
       title = function() paste("Deconvolution", run_name()),
@@ -1236,34 +1242,6 @@ server <- function(
       ))
     }
 
-    #### collapse_decon_sidebar ----
-    # Closes the deconvolution sidebar for the running interface and hides its
-    # toggle until Reset brings both back. It closes rather than toggles (a
-    # click on the first collapse toggle of the page, as before, reopened a
-    # sidebar that was collapsed already), and it targets this page's sidebar
-    # by its class, so calling it again is harmless. The toggle is hidden only
-    # after the closing transition: bslib finalises the state when the
-    # toggle's icon finishes its transition, which a hidden icon never does.
-    collapse_decon_sidebar <- function() {
-      runjs(paste0(
-        "(function() {",
-        "  var aside = document.querySelector('aside.deconvolution-sidebar');",
-        "  var layout = aside ? aside.closest('.bslib-sidebar-layout') : null;",
-        "  if (!layout) return;",
-        "  var toggle = layout.querySelector(':scope > .collapse-toggle');",
-        "  if (!layout.classList.contains('sidebar-collapsed')) {",
-        "    var sb = window.bslib && window.bslib.Sidebar &&",
-        "      window.bslib.Sidebar.getInstance(layout);",
-        "    if (sb) sb.toggle('close');",
-        "    else if (toggle) toggle.click();",
-        "  }",
-        "  if (toggle) {",
-        "    setTimeout(function() { toggle.style.display = 'none'; }, 500);",
-        "  }",
-        "})();"
-      ))
-    }
-
     #### spectrum_busy ----
     # Spinner over the Spectrum card, raised as the spectrum render starts and
     # lifted by static/js/deconvolution.js once plotly has drawn the figure,
@@ -1619,9 +1597,6 @@ server <- function(
               # Final picker (with "Show All") and Sample Distribution state
               refresh_results(final = TRUE)
 
-              # The sidebar stays hidden until Reset, however the run went
-              collapse_decon_sidebar()
-
               # update "Abort" button to "Reset"
               shiny$updateActionButton(
                 session,
@@ -1796,8 +1771,10 @@ server <- function(
       }))
 
       #### Switch to running UI ----
-      # Hide the sidebar for the run
-      collapse_decon_sidebar()
+      # The sidebar is hidden from here until Reset (main.scss). A class of the
+      # page rather than bslib's collapsed state, which bslib gives up again
+      # when the window gets narrow and wide (KIWI-140).
+      runjs("document.body.classList.add('decon-run');")
       output$deconvolution_ui <- shiny$renderUI({
         deconvolution_results_ui(ns, state)
       })
@@ -3189,31 +3166,8 @@ server <- function(
           'e.display = "none";'
         ))
 
-        # Re-open the main page sidebar
-        runjs(paste0(
-          "var aside = document.querySelector('aside.deconvolution-sidebar');",
-          "var mainSb = aside ? aside.closest('.bslib-sidebar-layout') : null;",
-          "if (mainSb && mainSb.classList.contains('sidebar-collapsed')) {",
-          "  mainSb.classList.remove('sidebar-collapsed');",
-          "  aside.removeAttribute('aria-hidden');",
-          "  var tog = mainSb.querySelector('button.collapse-toggle');",
-          "  if (tog) {",
-          "    tog.style.display = '';",
-          "    tog.setAttribute('aria-expanded', 'true');",
-          "  }",
-          "}"
-        ))
-
-        # bslib sets .transitioning during the toggle animation which hides
-        # sidebar content. Force-remove it after the animation completes so
-        # the sidebar content becomes visible again.
-        delay(
-          400,
-          runjs(paste0(
-            "document.querySelectorAll('.bslib-sidebar-layout')",
-            ".forEach(function(el){el.classList.remove('transitioning');});"
-          ))
-        )
+        # Show the sidebar again
+        runjs("document.body.classList.remove('decon-run');")
 
         # Signal sidebar module to reevaluate
         reset_button(reset_button() + 1)

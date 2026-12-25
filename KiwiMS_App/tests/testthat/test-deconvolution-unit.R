@@ -250,7 +250,7 @@ test_that("decon_failure_detail turns a failure code into a readable cause", {
   expect_equal(with_detail$detail, "boom: something broke\nsecond line")
 
   not_processed <- decon_failure_detail(db, "d")
-  expect_match(not_processed$cause, "never picked up")
+  expect_match(not_processed$cause, "not processed because the worker pool terminated")
 
   # A NULL/NA reason must still produce something rather than erroring.
   unknown <- decon_failure_detail(db, "e")

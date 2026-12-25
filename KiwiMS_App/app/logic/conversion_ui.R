@@ -10,7 +10,7 @@ box::use(
     logic /
     conversion_functions[
       color_key,
-      default_color_role,
+      default_color_variable,
       format_scientific,
       unit_symbol,
       stats_histogram,
@@ -2338,7 +2338,7 @@ hits_results_ui <- function(ns, hits_summary, units, key = NULL) {
           selected = "Adduct View"
         ),
         # Every variable the rows can differ in; opens on the experiment's
-        # main factor (see default_color_role())
+        # main factor (see default_color_variable())
         shinyWidgets::pickerInput(
           ns("hits_color_variable"),
           label = "Color Variable",
@@ -2352,22 +2352,10 @@ hits_results_ui <- function(ns, hits_summary, units, key = NULL) {
             Sample = "Samples",
             None = "None"
           ),
-          selected = switch(
-            default_color_role(
-              key %||% color_key(hits_summary),
-              c(
-                "protein",
-                "compound",
-                if ("Concentration" %in% names(units)) "concentration",
-                if ("Time" %in% names(units)) "time",
-                "sample"
-              )
-            ),
-            protein = "Protein",
-            compound = "Compounds",
-            concentration = "Concentration",
-            time = "Time",
-            "Samples"
+          selected = default_color_variable(
+            key %||% color_key(hits_summary),
+            units,
+            protein = TRUE
           )
         ),
         shinyWidgets::pickerInput(

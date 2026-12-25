@@ -3121,23 +3121,20 @@ decon_failure_detail <- function(db_path, sample) {
       cause <- switch(
         reason,
         no_output_dir = paste(
-          "UniDec produced no output for this sample.",
-          "The .raw file may be empty, corrupted, or in an unsupported format."
+          "UniDec produced no output. The raw data file may be empty,",
+          "corrupted or in an unsupported format."
         ),
         path_too_long = paste(
-          "The output path for this sample exceeded Windows' 260-character",
-          "path limit. Shorten the sample's file name, choose a shorter",
-          "destination folder, or move the destination closer to the drive",
-          "root, then rerun this sample."
+          "The output path exceeds the 260-character limit of Windows. A shorter",
+          "file name or destination folder is required."
         ),
         conf_missing = paste(
-          "The base configuration this run was started with is gone.",
-          "Upload it again under Settings > Deconvolution Input Values,",
-          "or clear it, then rerun this sample."
+          "The base configuration of this run is no longer available. It can be",
+          "uploaded again or cleared under Settings > Deconvolution Input Values."
         ),
         not_processed = paste(
-          "This sample was never picked up by a worker",
-          "(the worker pool broke down before reaching it)."
+          "The sample was not processed because the worker pool terminated",
+          "prematurely."
         ),
         error = "UniDec raised an error while processing this sample.",
         if (nzchar(reason)) reason else "Deconvolution failed for this sample."
@@ -3201,10 +3198,6 @@ process_plot_data_db <- function(
         if (nrow(mass) < 3) {
           return(NULL)
         }
-        mass <- mass[-c(1, nrow(mass)), ]
-        mass$intensity <- (mass$intensity - min(mass$intensity)) /
-          (max(mass$intensity) - min(mass$intensity)) *
-          100
 
         peaks <- if (DBI::dbExistsTable(con, "peaks")) {
           DBI::dbGetQuery(
@@ -3216,8 +3209,7 @@ process_plot_data_db <- function(
           data.frame(mass = numeric(0), intensity = numeric(0))
         }
 
-        highlight_peaks <- mass[mass$mass %in% peaks$mass, ]
-        return(list(mass = mass, highlight_peaks = highlight_peaks))
+        return(scale_spectrum(mass, peaks))
       }
     },
     error = function(e) {
@@ -3341,14 +3333,28 @@ read_decon_metrics <- function(db_path, sample, result_dir = NULL) {
   )
 }
 
+# scale_spectrum(): A deconvoluted spectrum on 0 to 100 % with its peaks ----
+# mass and peaks as UniDec wrote them (mass, intensity); NULL without a signal.
+#' @export
+scale_spectrum <- function(mass, peaks) {
+  mass <- mass[mass$intensity != 0, ]
+  if (nrow(mass) < 3) {
+    return(NULL)
+  }
+  mass <- mass[-c(1, nrow(mass)), ]
+  mass$intensity <- (mass$intensity - min(mass$intensity)) /
+    (max(mass$intensity) - min(mass$intensity)) *
+    100
+  list(mass = mass, highlight_peaks = mass[mass$mass %in% peaks$mass, ])
+}
+
 # summarise_decon_metrics(): Mean and SD of the fit statistics of samples ----
 # For "Show All": one row per statistic over `samples`, from the run
 # database's error table. Value is "mean ± SD" ready for add_side_tables().
 #' @export
 summarise_decon_metrics <- function(db_path, samples) {
-  empty <- data.frame(Parameter = character(0), Value = character(0))
   if (length(samples) == 0 || is.null(db_path) || !file.exists(db_path)) {
-    return(empty)
+    return(mean_decon_metrics(data.frame()))
   }
 
   rows <- tryCatch(
@@ -3375,6 +3381,14 @@ summarise_decon_metrics <- function(db_path, samples) {
     },
     error = function(e) data.frame()
   )
+  mean_decon_metrics(rows)
+}
+
+# The same from the statistics themselves: `rows` has the sample and the Value
+# of each, in UniDec's order
+#' @export
+mean_decon_metrics <- function(rows) {
+  empty <- data.frame(Parameter = character(0), Value = character(0))
   if (nrow(rows) == 0) {
     return(empty)
   }

@@ -29,7 +29,8 @@ box::use(
       conv_report_elements,
       conv_report_unavailable,
       conv_kinetic_complexes,
-      conv_decon_params
+      conv_decon_params,
+      conv_report_view
     ],
   app /
     logic /
@@ -57,6 +58,7 @@ box::use(
       hits_base_col,
       hits_col_choices,
       hits_view_table,
+      sample_view_columns,
       sort_hits_table,
       transform_per_adduct,
       checkboxColumn,
@@ -83,7 +85,10 @@ box::use(
       key_colors,
       key_marker_symbols,
       key_symbols,
-      default_color_role,
+      default_color_variable,
+      kinetic_symbols_html,
+      parse_log_lines,
+      stats_groups,
       sample_view_colors,
       sample_level_colors,
       render_table_view,
@@ -172,15 +177,6 @@ box::use(
       popover_autoclose,
     ],
 )
-
-# Fit warnings and log entries are plain text (they also go to the protocol
-# log); set the kinetic parameters with their subscripts where shown as HTML
-kinetic_symbols_html <- function(x) {
-  x <- htmltools::htmlEscape(x)
-  x <- gsub("\\bkinact\\b", "k<sub>inact</sub>", x, perl = TRUE)
-  x <- gsub("\\bKI\\b", "K<sub>I</sub>", x, perl = TRUE)
-  gsub("\\bk_obs\\b", "k<sub>obs</sub>", x, perl = TRUE)
-}
 
 #' @export
 ui <- function(id) {
@@ -3381,7 +3377,7 @@ server <- function(
                 hits_summary$`Sample ID` %in% input$conversion_sample_picker
               ]
               if (length(sample_total) && all(is.na(sample_total))) {
-                "No protein or complex peak found"
+                "No protein or complex peak detected"
               } else {
                 "No binding events"
               }
@@ -4234,28 +4230,12 @@ server <- function(
                 Time = if ("Time" %in% names(units)) "Time",
                 Sample = "Samples"
               )
-              role <- default_color_role(
-                ckey,
-                c(
-                  "compound",
-                  if ("Concentration" %in% names(units)) "concentration",
-                  if ("Time" %in% names(units)) "time",
-                  "sample"
-                )
-              )
-
               bslib::tooltip(
                 shiny::selectInput(
                   ns("color_variable"),
                   label = NULL,
                   choices = choices,
-                  selected = switch(
-                    role,
-                    compound = "Compounds",
-                    concentration = "Concentration",
-                    time = "Time",
-                    "Samples"
-                  ),
+                  selected = default_color_variable(ckey, units),
                   width = "140px"
                 ),
                 "Color mapping",
@@ -4319,7 +4299,7 @@ server <- function(
                   class = "kinetics-unavailable",
                   bslib::card_body(
                     shiny::h4(kinetics_complex$key),
-                    shiny::p(paste0(
+                    shiny::p(shiny::HTML(kinetic_symbols_html(paste0(
                       "No binding kinetics for this complex: ",
                       if (is.null(kinetics_complex$reason)) {
                         "no k_obs could be fitted"
@@ -4327,7 +4307,7 @@ server <- function(
                         kinetics_complex$reason
                       },
                       ". The protocol log has the details."
-                    ))
+                    ))))
                   )
                 )
               )
@@ -4546,7 +4526,7 @@ server <- function(
                       " ",
                       conc_unit,
                       "</b> — ",
-                      skipped$reason[i]
+                      kinetic_symbols_html(skipped$reason[i])
                     )
                   },
                   character(1)
@@ -4763,9 +4743,9 @@ server <- function(
                 kinetic_value(
                   fmt_num(ratio[["Estimate"]]),
                   paste0(
-                    unit_view()$time_unit,
-                    "⁻¹ ",
                     unit_view()$conc_unit,
+                    "⁻¹ ",
+                    unit_view()$time_unit,
                     "⁻¹"
                   )
                 ),
@@ -6469,29 +6449,8 @@ server <- function(
               )
             })
 
-            # Shared helpers for Alerts / Warnings cards
-            clean_log_msg <- function(x) {
-              x <- gsub("<[^>]+>", "", x)
-              x <- gsub("&amp;", "&", x, fixed = TRUE)
-              x <- gsub("&lt;", "<", x, fixed = TRUE)
-              x <- gsub("&gt;", ">", x, fixed = TRUE)
-              x <- sub("^.*?⚠\\s*", "", x)
-              x <- trimws(x)
-              x <- sub("^Hit duplicates at .+$", "Hit duplicates", x)
-              # One entry per resolution, counted over peaks and samples
-              x <- sub(
-                "^Ambiguous assignment at .+? Da \\((.+)\\)$",
-                "Ambiguous assignment: a peak fits several readings, \\1",
-                x
-              )
-              x <- sub(
-                "^(\\d+) sample\\(s\\) ignored due to missing hits$",
-                "Samples ignored due to missing hits ×\\1",
-                x
-              )
-              x
-            }
-
+            # Shared helpers for Alerts / Warnings cards; the messages come
+            # from parse_log_lines()
             # The card only shows the count; the messages are listed in a
             # tooltip, each with its title (the text before the first ": ")
             # in bold, the explanation below it and how often it occurred.
@@ -6593,81 +6552,6 @@ server <- function(
               )
             }
 
-            parse_log_lines <- function(snapshot) {
-              n_err <- 0L
-              n_warn <- 0L
-              err_msgs <- character(0)
-              warn_msgs <- character(0)
-              lines <- character(0)
-              if (!is.null(snapshot) && nzchar(snapshot)) {
-                lines <- strsplit(snapshot, "<br>", fixed = TRUE)[[1]]
-                err_idx <- grep("class=\"log-err\"", lines, fixed = TRUE)
-                warn_idx <- grep("class=\"log-warn\"", lines, fixed = TRUE)
-                excl_idx <- grep("Unmatched:|Correct:", lines)
-                warn_idx <- setdiff(warn_idx, excl_idx)
-                n_err <- length(err_idx)
-                n_warn <- length(warn_idx)
-                if (n_err > 0) {
-                  err_msgs <- clean_log_msg(lines[err_idx])
-                }
-                if (n_warn > 0) {
-                  omit_label <- "Omitted concentrations after filtering"
-                  warn_msgs <- vapply(
-                    warn_idx,
-                    function(wi) {
-                      msg <- clean_log_msg(lines[wi])
-                      if (msg == omit_label) {
-                        cnt <- 0L
-                        j <- wi + 1L
-                        while (j <= length(lines)) {
-                          plain <- gsub("<[^>]+>", "", lines[j])
-                          if (grepl("[├└]─\\s*\\S", plain)) {
-                            cnt <- cnt + 1L
-                          } else {
-                            break
-                          }
-                          j <- j + 1L
-                        }
-                        if (cnt > 0L) {
-                          sprintf("%s ×%d", omit_label, cnt)
-                        } else {
-                          msg
-                        }
-                      } else {
-                        msg
-                      }
-                    },
-                    character(1)
-                  )
-                }
-              }
-              # Sum true event counts: messages with embedded ×N contribute N,
-              # plain messages contribute 1 each.
-              n_warn_total <- if (length(warn_msgs) == 0L) {
-                0L
-              } else {
-                sum(vapply(
-                  warn_msgs,
-                  function(msg) {
-                    m <- regmatches(msg, regexpr("×(\\d+)$", msg))
-                    if (length(m) > 0L && nzchar(m)) {
-                      as.integer(sub("^×", "", m))
-                    } else {
-                      1L
-                    }
-                  },
-                  integer(1)
-                ))
-              }
-              list(
-                n_err = n_err,
-                n_warn = n_warn,
-                n_warn_total = n_warn_total,
-                err_msgs = err_msgs,
-                warn_msgs = warn_msgs
-              )
-            }
-
             output$pstat_alerts <- shiny::renderUI({
               shiny::req(conversion_sidebar_vars$console_log_snapshot())
               parsed <- parse_log_lines(conversion_sidebar_vars$console_log_snapshot())
@@ -6720,9 +6604,10 @@ server <- function(
             })
 
             output$pstat_n_proteins <- shiny::renderUI({
-              detected <- length(unique(stats::na.omit(hits_summary[[
-                "Protein"
-              ]])))
+              # Not one whose samples have no protein or complex peak
+              detected <- length(unique(stats::na.omit(
+                hits_summary$Protein[!is.na(hits_summary$`Total % Binding`)]
+              )))
               declared <- sum(
                 !is.na(protein_table_data()$Protein) &
                   nzchar(trimws(as.character(protein_table_data()$Protein)))
@@ -6770,32 +6655,9 @@ server <- function(
               rl <- conversion_sidebar_vars$result_list()
               shiny::req(rl, rl$hits_summary)
               hs <- rl$hits_summary
-              conc_col <- grep("^Concentration", names(hs), value = TRUE)[1]
-              time_col <- grep("^Time", names(hs), value = TRUE)[1]
-              # Every variable the samples can differ in; opens on the
-              # experiment's main factor, as every coloured view does
-              choices <- c(
-                Protein = "Protein",
-                Compound = "Compound",
-                Concentration = if (!is.na(conc_col)) conc_col,
-                Time = if (!is.na(time_col)) time_col
-              )
-              default_grp <- switch(
-                default_color_role(
-                  conversion_vars$color_key %||% color_key(hs),
-                  c(
-                    "protein",
-                    "compound",
-                    if (!is.na(conc_col)) "concentration",
-                    if (!is.na(time_col)) "time"
-                  )
-                ),
-                protein = "Protein",
-                compound = "Compound",
-                concentration = conc_col,
-                time = time_col,
-                "Compound"
-              )
+              groups <- stats_groups(hs, conversion_vars$color_key %||% color_key(hs))
+              choices <- groups$choices
+              default_grp <- groups$default
               # Isolated: reacting to the inputs updated below would re-trigger
               # this observer with every selection it sends
               cur_violin <- shiny::isolate(input$stats_violin_groupby)
@@ -6903,21 +6765,9 @@ server <- function(
                   compounds = input$hits_tab_compound_select,
                   samples = input$hits_tab_sample_select
                 )
-                # Binding, total and mass-shift columns are always shown; a
-                # picked column brings the columns of all proteoforms
-                always_cols <- c(
-                  "Tot. Binding [%]",
-                  names(hits_table)[
-                    !is.na(sample_view_col_kind(names(hits_table)))
-                  ]
-                )
-                hits_table <- filter_hits_table(
+                hits_table <- sample_view_columns(
                   hits_table,
-                  selected_cols = names(hits_table)[
-                    names(hits_table) %in% always_cols |
-                      hits_base_col(names(hits_table)) %in%
-                        hits_col_selection()
-                  ],
+                  hits_col_selection(),
                   units = units
                 )
               } else {
@@ -7754,7 +7604,6 @@ server <- function(
         color_key(hits, sample_order = sort_hits_table(hits, units)$`Sample ID`)
 
       log <- conversion_sidebar_vars$console_log_snapshot()
-      lines <- if (length(log)) strsplit(log, "<br>", fixed = TRUE)[[1]]
       settings <- result_list$settings %||% list(
         peak_tolerance = conversion_sidebar_vars$peak_tolerance(),
         hit_preference = conversion_sidebar_vars$hit_preference()
@@ -7782,10 +7631,9 @@ server <- function(
           as.character(samples$Sample[!sample_inclusion(samples)])
         },
         log = log,
-        log_counts = list(
-          n_err = length(grep("class=\"log-err\"", lines, fixed = TRUE)),
-          n_warn = length(grep("class=\"log-warn\"", lines, fixed = TRUE))
-        ),
+        log_counts = if (length(log)) parse_log_lines(log),
+        # Every element is drawn with the settings of its card
+        view = conv_report_view(input, hits, units, key, result_list$hits_summary),
         current_complex = conversion_sidebar_vars$complex(),
         modified_results = conversion_vars$modified_results,
         proteoform_fit = if (
@@ -7806,13 +7654,13 @@ server <- function(
         complexes <- conv_kinetic_complexes(ctx)
         c(
           list(samples = list(
-            label = "Spectra of single samples",
+            label = "Individual sample spectra",
             choices = unique(as.character(ctx$hits$`Sample ID`)),
             default = character(0)
           )),
           if (length(complexes) > 1) {
             list(complexes = list(
-              label = "Kinetics of these complexes",
+              label = "Complexes with kinetics",
               choices = complexes,
               default = intersect(ctx$current_complex, complexes)
             ))

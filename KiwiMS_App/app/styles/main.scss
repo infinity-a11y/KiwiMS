@@ -284,6 +284,16 @@ th {
   border-bottom-right-radius: 7px;
 }
 
+// The deconvolution sidebar while a run and its results are shown (body class
+// set by deconvolution_main.R)
+body.decon-run div[data-value="Deconvolution"] .bslib-sidebar-layout:has(> .deconvolution-sidebar) {
+  grid-template-columns: 0 minmax(0, 1fr);
+
+  > .sidebar {
+    display: none;
+  }
+}
+
 .bslib-sidebar-layout .sidebar-title {
   font-size: 1.5em;
   border-color: lightgrey;
@@ -1111,7 +1121,8 @@ input[type="checkbox"]:disabled,
   background-color: unset;
 }
 
-.tooltip-bttn button:focus:not(:focus-visible) {
+.tooltip-bttn button:focus:not(:focus-visible),
+.report-toggle:focus:not(:focus-visible) {
   background-color: unset !important;
   box-shadow: unset !important;
 }
@@ -3113,6 +3124,8 @@ div[data-value="Conversion"] .tab-pane {
 }
 
 .protocol-stat-body {
+  // The spinner is higher than the card in a low window
+  overflow: hidden !important;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -969,7 +969,7 @@ deconvolution_status_controls <- function(ns, state = NULL) {
                 ),
                 # One text for both states: the tooltip is built once, while
                 # the button is enabled when the run ends
-                "Create a report of this run, once it has finished",
+                "Create a report of the finished run",
                 placement = "top"
               )
             ),

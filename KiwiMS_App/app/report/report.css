@@ -78,13 +78,14 @@ h3.group { padding-top: 14px; border-top: 1px solid var(--line); font-size: 19px
 
 .tiles {
   display: grid;
-  /* As many as --columns, fewer where they would get too narrow */
-  grid-template-columns: repeat(auto-fill, minmax(max(200px, 100% / var(--columns) - 14px), 1fr));
+  /* The full width; a tile with a long value takes more of it */
+  grid-template-columns: repeat(var(--columns), minmax(min-content, 1fr));
   gap: 14px;
 }
+.tile:last-child { grid-column: span var(--last); }
 .tile { padding: 14px 16px; border-radius: 8px; background: var(--soft); break-inside: avoid; }
 .tile span, .tile small { display: block; color: var(--muted); font-size: 13px; }
-.tile strong { display: block; font-size: 24px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.tile strong { display: block; white-space: nowrap; font-size: 24px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .tile em { font-size: 16px; font-style: normal; white-space: nowrap; }
 
 .notes { padding: 14px 18px; border-radius: 8px; background: var(--soft); break-inside: avoid; }
@@ -98,7 +99,9 @@ h3.group { padding-top: 14px; border-top: 1px solid var(--line); font-size: 19px
   display: flex; justify-content: space-between; gap: 20px;
   padding: 7px 0; border-bottom: 1px solid var(--line); break-inside: avoid;
 }
-.values dt { color: var(--muted); }
+/* A long value has the whole width, and never presses its label */
+.values dl > div:has(.two) { column-span: all; }
+.values dt { flex: none; color: var(--muted); }
 .values dd { font-weight: 600; text-align: right; }
 .terms { display: grid; grid-template-columns: max-content minmax(0, 80ch); gap: 8px 28px; }
 .terms dt { font-weight: 600; }
@@ -117,14 +120,16 @@ h3.group { padding-top: 14px; border-top: 1px solid var(--line); font-size: 19px
 
 .table-scroll { max-height: 560px; margin-top: 8px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-th, td { padding: 7px 12px; text-align: left; vertical-align: top; }
-th { position: sticky; top: 0; z-index: 1; background: var(--soft); white-space: nowrap; box-shadow: inset 0 -1px var(--line); }
-td { border-top: 1px solid var(--line); min-width: 60px; }
-td.t { min-width: 280px; }
-td.s, td.m { white-space: nowrap; }
+th, td { padding: 7px 12px; text-align: left; vertical-align: top; white-space: nowrap; }
+/* One break at most, between the two halves of one_break() */
+.two { white-space: normal; }
+.two > span { white-space: nowrap; }
+th { position: sticky; top: 0; z-index: 1; background: var(--soft); vertical-align: bottom; box-shadow: inset 0 -1px var(--line); }
+td { border-top: 1px solid var(--line); }
+.even th { width: 25%; }
+.even th:first-child { width: 50%; }
 td a { color: var(--brand); }
 .n { text-align: right; }
-td.n { white-space: nowrap; }
 .sortable th { cursor: pointer; }
 .sortable th[aria-sort]::after { content: " \2191"; }
 .sortable th[aria-sort="descending"]::after { content: " \2193"; }
@@ -133,8 +138,8 @@ td.n { white-space: nowrap; }
 footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-size: 13px; }
 
 /* Four tiles are two and two where they do not fit one row */
-@media print, (max-width: 1200px) {
-  .tiles[style*=":4"] { grid-template-columns: repeat(auto-fill, minmax(max(200px, 34%), 1fr)); }
+@media screen and (max-width: 1200px) {
+  .four { --columns: 2 !important; --last: var(--last2) !important; }
 }
 @media (max-width: 1000px) {
   .page { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px 18px; }
@@ -143,11 +148,23 @@ footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-
   .terms { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .terms dd { margin-bottom: 10px; }
 }
+@media screen and (max-width: 600px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile:last-child { grid-column: span var(--last2); }
+  .tile strong, .values .two > span { white-space: normal; }
+  .values dl > div:has(.two) { display: block; }
+  .values div:has(> dd .two) dd { text-align: left; }
+}
 /* A figure keeps a width it can be read at and scrolls instead */
 @media screen and (max-width: 1000px) {
   .fig { overflow-x: auto; }
   .kplot { min-width: 520px; }
 }
+
+/* Tables on paper. A class, not a media query, so that report.js can measure
+   them before the page is laid out. */
+.paper table { font-size: 8pt; }
+.paper th, .paper td { padding: 3px 5px; }
 
 @page { size: A4; margin: 14mm 12mm; }
 @page wide { size: A4 landscape; }
@@ -166,7 +183,11 @@ footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-
   .fig, .kplot { width: 100%; }
   .grid2 h3 { font-size: 11px; }
   .grid2 figcaption p { font-size: 10.5px; }
-  .tiles { break-inside: avoid; }
+  .tiles { break-inside: avoid; gap: 10px; }
+  .tile { padding: 9px 12px; }
+  .tile strong { font-size: 18px; }
+  .tile em { font-size: 12px; }
+  .tile span, .tile small { font-size: 11px; }
   .key ul { font-size: 8pt; line-height: 1.35; }
   .terms { display: block; }
   .terms dt { break-after: avoid; }
@@ -176,16 +197,7 @@ footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-
   .log { max-height: none; overflow: visible; }
   /* With its heading, which would be left on a page of its own */
   section:has(.table-block.wide) { page: wide; }
-  table { font-size: 8pt; }
-  .wide table { font-size: 6.5pt; }
-  th { position: static; white-space: normal; }
-  td.n, td.s, td.m { white-space: normal; }
-  th, td.s { overflow-wrap: break-word; }
-  .wide th.n { overflow-wrap: anywhere; }
-  th, td { padding: 3px 5px; min-width: 0; }
-  .wide th, .wide td { padding: 3px 2px; min-width: 35px; }
-  .wide th { font-size: 5.8pt; }
-  .wide td.m, .wide td.t { min-width: 90px; }
+  th { position: static; }
   .fig:target h3 { color: inherit; }
   thead { display: table-header-group; }
   tr { break-inside: avoid; }

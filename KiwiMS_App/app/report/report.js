@@ -329,7 +329,25 @@
   var button = document.getElementById('print');
   // Two of the others fit a page, unless the legend needs more.
   var PAGE = 700, PAGE_HEIGHT = 390, HALF = 340, HALF_DRAWN = 500;
+  // Tables wider than the page are scaled down to it, as a browser would cut
+  // them off
+  var tables = document.querySelectorAll('table');
+  function fitTables() {
+    document.body.classList.add('paper');
+    tables.forEach(function (t) {
+      t.style.zoom = '';
+      t.style.width = 'min-content';
+      var width = t.offsetWidth, page = t.closest('.wide') ? 1030 : PAGE;
+      t.style.width = '';
+      if (width > page) t.style.zoom = page / width;
+    });
+  }
+  function freeTables() {
+    document.body.classList.remove('paper');
+    tables.forEach(function (t) { t.style.zoom = ''; });
+  }
   async function prepare() {
+    fitTables();
     for (var i = 0; i < plots.length; i++) {
       var el = plots[i];
       if (i % 10 === 0) {
@@ -362,6 +380,7 @@
     printing = false;
     button.disabled = false;
     button.textContent = 'Print / Save as PDF';
+    freeTables();
     plots.forEach(function (el) {
       discard(el);
       el.style.zoom = '';
@@ -391,6 +410,11 @@
   // Printed from the browser's menu: there is no time to wait here, but
   // plotly draws a 2D figure before it returns
   window.addEventListener('beforeprint', function () {
-    if (!printing) plots.forEach(function (el) { draw(el); });
+    if (printing) return;
+    fitTables();
+    plots.forEach(function (el) { draw(el); });
+  });
+  window.addEventListener('afterprint', function () {
+    if (!printing) freeTables();
   });
 })();
