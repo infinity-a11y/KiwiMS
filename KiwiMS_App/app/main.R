@@ -183,6 +183,13 @@ ui <- function(id) {
           "static/js/hidden_outputs.js?v=",
           get_kiwims_version()["version"]
         )
+      ),
+      # Report dialog and the include toggles of the card headers
+      shiny$tags$script(
+        src = paste0(
+          "static/js/report.js?v=",
+          get_kiwims_version()["version"]
+        )
       )
     ),
     shiny$div(id = "blocking-overlay"),

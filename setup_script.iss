@@ -83,11 +83,13 @@ Source: "KiwiMS_App\renv.lock"; DestDir: "{app}";
 Source: "KiwiMS_App\renv\*"; DestDir: "{app}\renv"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "KiwiMS_App\rhino.yml"; DestDir: "{app}";
 Source: "KiwiMS_App\R-Portable\*"; DestDir: "{app}\R-Portable"; Flags: ignoreversion recursesubdirs createallsubdirs
-; app\report ships with the rest of app\ rather than into the user's Documents:
-; a folder there was created on every install even though nobody had asked for
-; a report, and it outlived the uninstall as soon as a render had left anything
-; behind it. The app copies the report files to a temp folder to render them,
-; so they no longer have to live somewhere writable.
+; app\report holds the report stylesheet and script, which the app reads at run
+; time and embeds in the generated HTML. They ship with the rest of app\ rather
+; than into the user's Documents: a folder there was created on every install
+; even though nobody had asked for a report, and it outlived the uninstall as
+; soon as a render had left anything behind it. The report itself is written to
+; a temp file and goes wherever the user saves it, so nothing here has to live
+; somewhere writable.
 Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "KiwiMS_App\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs;
 Source: "setup\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
