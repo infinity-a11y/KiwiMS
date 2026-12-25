@@ -62,6 +62,10 @@ box::use(
     campaign_db[app_version, campaign_counts, campaign_info, campaign_query,
                 with_campaign_tx],
   app / logic / campaign_chem[warhead_choices],
+  app /
+    logic /
+    campaign_ligandability[score_method, store_ligandability,
+                           target_ligandability],
   app / logic / campaign_import[
     add_compounds,
     add_target,
@@ -510,11 +514,158 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         path(),
         "SELECT t.name AS Target, r.aa AS Residue, r.position AS Position,
                 CASE r.selected WHEN 1 THEN 'yes' ELSE '' END AS Selected,
-                r.source AS Source
+                r.source AS Source,
+                ROUND(r.score, 4) AS Score,
+                COALESCE(r.rationale, '') AS Why
            FROM target_residue r JOIN target t USING (target_id)
           ORDER BY t.name, r.position"
       )
       plain_table(res, page_length = 15)
+    })
+
+    # ---- Ligandability ----------------------------------------------------
+    # Scoring is on a button rather than on selecting a target. It reads
+    # every atom of the structure, and a panel that recomputed whenever the
+    # dropdown moved would make an operator wait for an answer they were
+    # only passing through.
+    ligandability <- reactiveVal(NULL)
+
+    output$ligandability_controls <- renderUI({
+      req(has_campaign())
+      if (!has_structures()) {
+        return(div(
+          class = "campaign-empty",
+          p("No structure to score yet."),
+          p(tags$em(paste(
+            "Attach a PDB or mmCIF file to a target, and its cysteines can",
+            "be ranked by how reachable the structure makes them look."
+          )))
+        ))
+      }
+      found <- structure_list()
+      div(
+        class = "campaign-toolbar",
+        selectInput(
+          ns("ligandability_target"), NULL, width = "210px",
+          choices = setNames(found$target_id, found$name)
+        ),
+        actionButton(ns("score_cysteines"), "Score cysteines",
+                     icon = icon("flask"), class = "btn-primary"),
+        actionButton(ns("save_scores"), "Save to sites",
+                     icon = icon("floppy-disk"))
+      )
+    })
+
+    observeEvent(input$ligandability_target, {
+      ligandability(NULL)
+    })
+
+    observeEvent(input$score_cysteines, {
+      req(has_campaign(), input$ligandability_target)
+      found <- tryCatch(
+        target_ligandability(path(), as.integer(input$ligandability_target)),
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          NULL
+        }
+      )
+      req(!is.null(found))
+      ligandability(found)
+      if (!nrow(found)) {
+        toast_warn("No cysteine in that structure.")
+      }
+    })
+
+    observeEvent(input$save_scores, {
+      found <- ligandability()
+      if (is.null(found) || !nrow(found)) {
+        toast_warn("Score a structure first.")
+        return()
+      }
+      written <- tryCatch(
+        store_ligandability(
+          path(), as.integer(input$ligandability_target), found
+        ),
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          NULL
+        }
+      )
+      req(!is.null(written))
+      if (!written) {
+        toast_warn(paste(
+          "No site matched. The structure's residues are not in the",
+          "sequence this target was given."
+        ))
+        return()
+      }
+      tick(tick() + 1L)
+      toast_ok(sprintf("%d site%s scored.", written,
+                       if (written == 1L) "" else "s"))
+    })
+
+    output$ligandability_note <- renderUI({
+      found <- ligandability()
+      if (is.null(found)) {
+        return(NULL)
+      }
+      if (!nrow(found)) {
+        return(p(class = "campaign-note",
+                 "That structure contains no cysteine."))
+      }
+
+      # The agreement figure is the one number that says whether any of the
+      # rest can be trusted: it is how much of the structure the sequence
+      # explains, and a low one means the file is a different protein.
+      agreement <- suppressWarnings(min(found$agreement, na.rm = TRUE))
+      matched <- if (!is.finite(agreement)) {
+        paste(
+          "This target has no sequence, so the structure's own residue",
+          "numbers are all there is and nothing can be saved to Sites."
+        )
+      } else if (agreement < 0.9) {
+        sprintf(paste(
+          "Only %.0f%% of the structure matches this target's sequence.",
+          "Check the file is the right protein before reading the ranking."
+        ), 100 * agreement)
+      } else {
+        sprintf(
+          "The structure matches the sequence for %.0f%% of its residues.",
+          100 * agreement
+        )
+      }
+
+      tagList(
+        p(class = "campaign-note", matched),
+        p(class = "campaign-note", paste(
+          "A rank, not a verdict.", score_method(), "scores a cysteine from",
+          "how exposed its thiol is and what surrounds it, both measured",
+          "from one conformation of one crystal. Cysteines already in a",
+          "disulfide are listed last and left unscored: there is no free",
+          "thiol for a warhead to reach."
+        ))
+      )
+    })
+
+    output$ligandability_table <- renderDT({
+      found <- ligandability()
+      req(!is.null(found), nrow(found) > 0L)
+      plain_table(
+        data.frame(
+          Chain = found$chain,
+          `In structure` = found$resno,
+          Position = found$position,
+          `SASA (A2)` = found$sasa,
+          Neighbours = found$neighbours,
+          Basic = found$basic,
+          `Nearest ligand (A)` = found$ligand,
+          Disulfide = ifelse(found$disulfide, "yes", ""),
+          Score = ifelse(found$disulfide, NA_real_, found$score),
+          check.names = FALSE,
+          stringsAsFactors = FALSE
+        ),
+        page_length = 15
+      )
     })
 
     # ---- Structure --------------------------------------------------------
@@ -1871,6 +2022,12 @@ target_ui <- function(ns) {
       "Structure",
       uiOutput(ns("structure_controls")),
       uiOutput(ns("structure_view_ui"))
+    ),
+    nav_panel(
+      "Ligandability",
+      uiOutput(ns("ligandability_controls")),
+      uiOutput(ns("ligandability_note")),
+      DTOutput(ns("ligandability_table"))
     ),
     nav_panel("Sites", DTOutput(ns("residue_table")))
   )

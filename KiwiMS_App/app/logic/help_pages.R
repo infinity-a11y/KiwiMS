@@ -2794,6 +2794,90 @@ campaign_sites_page <- function() {
   )
 }
 
+campaign_ligandability_page <- function() {
+  help_modal(
+    "Ranking Cysteines by Ligandability",
+    shiny::p(
+      "Which cysteine on this target is worth aiming a covalent warhead ",
+      "at. Everything here is measured from the structure attached to the ",
+      "target, and it is a ranking rather than an answer: it exists so a ",
+      "screen starts with four or five cysteines rather than with all ",
+      "nineteen."
+    ),
+    help_section(
+      "What the columns mean",
+      shiny::tags$ul(
+        shiny::tags$li(
+          shiny::tags$b("In structure"), " -- the residue number the file ",
+          "uses, which is what to type into the viewer. ",
+          shiny::tags$b("Position"), " is the same residue counted along ",
+          "the sequence, which is how the campaign lists it under Sites."
+        ),
+        shiny::tags$li(
+          shiny::tags$b("SASA"), " -- how much of the thiol sulfur a water ",
+          "can touch, in square angstrom. A fully exposed one is about 128; ",
+          "zero means it is buried in this conformation."
+        ),
+        shiny::tags$li(
+          shiny::tags$b("Neighbours"), " and ", shiny::tags$b("Basic"),
+          " -- residues with a backbone carbon within 8 angstrom of the ",
+          "sulfur, and how many of those are lysine, arginine or histidine. ",
+          "A basic neighbour lowers a thiol's pKa, which is what makes it ",
+          "nucleophilic enough to react."
+        ),
+        shiny::tags$li(
+          shiny::tags$b("Nearest ligand"), " -- distance to the closest ",
+          "heteroatom that is not water. Around 1.8 angstrom means ",
+          "something is already covalently bound to that cysteine, which is ",
+          "the strongest evidence a structure can offer."
+        )
+      )
+    ),
+    help_section(
+      "Where the score comes from",
+      shiny::p(
+        "CovCysPredictor, published by Reimer and colleagues in the Journal ",
+        "of Chemical Information and Modeling in 2025. It is a logistic ",
+        "regression over the surface of the thiol and the residues around ",
+        "it, and its coefficients are built into KiwiMS."
+      ),
+      shiny::p(
+        "One term of the published model is missing: whether the cysteine ",
+        "falls inside a pocket, which needs software that has no Windows ",
+        "build. Leaving it out subtracts the same amount from every ",
+        "cysteine, so the order they come in is unchanged -- but the ",
+        "published cutoff between ligandable and not no longer applies. ",
+        "Read the column as a rank, never as a yes or a no."
+      )
+    ),
+    help_section(
+      "Disulfides",
+      shiny::p(
+        "A cysteine already bonded to another has no free thiol, so no ",
+        "warhead reaches it however exposed it looks. Those are listed ",
+        "last and left unscored. The model itself knows nothing about ",
+        "disulfides and would rank an exposed one first."
+      )
+    ),
+    help_section(
+      "Saving",
+      shiny::p(
+        "Save to sites writes each score onto the matching residue under ",
+        "Sites, along with the measurements behind it. A cysteine the ",
+        "structure has and the sequence does not -- an expression tag, a ",
+        "fusion partner -- lands nowhere, and the message says how many ",
+        "did."
+      )
+    ),
+    help_note(
+      "A structure is one conformation of one construct in one crystal. A ",
+      "cysteine buried in it may be exposed in solution, and one the model ",
+      "likes may be chemically inert for reasons no geometry shows. The ",
+      "screen is what settles it."
+    )
+  )
+}
+
 campaign_compounds_page <- function() {
   help_modal(
     "Compounds in this Campaign",
@@ -3066,6 +3150,7 @@ campaign_help <- list(
   help_overview_history = campaign_history_page,
   help_target_targets = campaign_targets_page,
   help_target_structure = campaign_structure_page,
+  help_target_ligandability = campaign_ligandability_page,
   help_target_sites = campaign_sites_page,
   help_library_compounds = campaign_compounds_page,
   help_library_structure = campaign_compound_structure_page,

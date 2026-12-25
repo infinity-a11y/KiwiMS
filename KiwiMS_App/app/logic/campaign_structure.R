@@ -292,17 +292,50 @@ residue_frame <- function(chain, resno, aa) {
   df[!is.na(df$resno) & nzchar(df$aa), , drop = FALSE]
 }
 
-empty_residues <- function() {
-  residue_frame(character(), integer(), character())
+# A single table of atoms is what both of this module's structural questions
+# are asked of: which residues are present, and -- for anything that has to
+# measure a side chain -- where they are. One parser rather than two, so the
+# two answers can never disagree about which model, which conformation or
+# which chain naming they were reading.
+atom_frame <- function(record, name, alt, res3, chain, resno, icode,
+                       x, y, z, element) {
+  element <- toupper(trimws(element))
+  # A file written without the element column is common enough to handle
+  # rather than reject: PDB right-justifies the element into the first two
+  # of the four atom-name columns, so " CA " is carbon and "CA  " is
+  # calcium, and stripping digits turns "1HB" into hydrogen.
+  bare <- !nzchar(element)
+  if (any(bare)) {
+    element[bare] <- gsub("[^A-Z]", "", toupper(substr(name[bare], 1, 2)))
+  }
+  data.frame(
+    record = as.character(record),
+    name = trimws(as.character(name)),
+    alt = as.character(alt),
+    res3 = trimws(toupper(as.character(res3))),
+    chain = as.character(chain),
+    resno = as.integer(resno),
+    icode = as.character(icode),
+    x = as.numeric(x), y = as.numeric(y), z = as.numeric(z),
+    element = element,
+    stringsAsFactors = FALSE
+  )
 }
 
-# One CA per residue is the whole point: it is the one atom every amino acid
-# has exactly once, so counting CAs counts residues without a grouping pass.
-# Alternate conformations and insertion codes are dropped rather than
-# resolved -- an alternate is the same residue twice, and a residue behind
-# an insertion code is by definition one the author could not fit into a
-# constant offset, so it has no vote to cast.
-pdb_residues <- function(lines) {
+empty_atoms <- function() {
+  atom_frame(character(), character(), character(), character(), character(),
+             integer(), character(), numeric(), numeric(), numeric(),
+             character())
+}
+
+# PDB counts its columns, so this does too -- splitting on whitespace is the
+# classic way to read a PDB file wrongly, because a four-character atom name
+# runs into the residue name and a coordinate of -100.000 runs into the one
+# before it.
+pdb_atoms <- function(lines) {
+  # One model. An NMR ensemble is the same protein twenty times over, and
+  # reading them all would give every residue twenty votes and every atom
+  # twenty neighbours of itself.
   stop_at <- which(startsWith(lines, "ENDMDL"))
   if (length(stop_at)) {
     lines <- lines[seq_len(stop_at[1] - 1L)]
@@ -310,18 +343,25 @@ pdb_residues <- function(lines) {
   lines <- lines[nchar(lines) >= 27L &
                    (startsWith(lines, "ATOM  ") | startsWith(lines, "HETATM"))]
   if (!length(lines)) {
-    return(empty_residues())
+    return(empty_atoms())
   }
 
-  lines <- lines[trimws(substr(lines, 13, 16)) == "CA" &
-                   substr(lines, 17, 17) %in% c(" ", "A") &
-                   substr(lines, 27, 27) == " "]
-  res3 <- trimws(substr(lines, 18, 20))
-  ok <- res3 %in% names(AA3)
-  residue_frame(
-    chain = trimws(substr(lines[ok], 22, 22)),
-    resno = suppressWarnings(as.integer(substr(lines[ok], 23, 26))),
-    aa = unname(AA3[res3[ok]])
+  # Coordinates come back NA rather than dropping the atom: a truncated line
+  # still says the residue is there, which is all the residue list needs,
+  # and anything that measures a distance filters on them anyway.
+  num <- function(from, to) {
+    suppressWarnings(as.numeric(trimws(substr(lines, from, to))))
+  }
+  atom_frame(
+    record = trimws(substr(lines, 1, 6)),
+    name = substr(lines, 13, 16),
+    alt = trimws(substr(lines, 17, 17)),
+    res3 = substr(lines, 18, 20),
+    chain = trimws(substr(lines, 22, 22)),
+    resno = suppressWarnings(as.integer(trimws(substr(lines, 23, 26)))),
+    icode = trimws(substr(lines, 27, 27)),
+    x = num(31, 38), y = num(39, 46), z = num(47, 54),
+    element = substr(lines, 77, 78)
   )
 }
 
@@ -329,11 +369,11 @@ pdb_residues <- function(lines) {
 # read first and the fields are looked up by name. auth_* before label_*:
 # the author numbering is the one printed in papers, shown by the viewer and
 # typed into a selection, and it is the numbering an offset has to explain.
-cif_residues <- function(lines) {
+cif_atoms <- function(lines) {
   lines <- trimws(lines)
   first <- which(startsWith(lines, "_atom_site."))
   if (!length(first)) {
-    return(empty_residues())
+    return(empty_atoms())
   }
   first <- first[1]
   n <- 0L
@@ -351,7 +391,7 @@ cif_residues <- function(lines) {
     to <- to + 1L
   }
   if (to <= from) {
-    return(empty_residues())
+    return(empty_atoms())
   }
 
   # A row whose field count does not match the header wrapped onto a second
@@ -360,7 +400,7 @@ cif_residues <- function(lines) {
   parts <- strsplit(lines[seq(from, to - 1L)], "[ \t]+")
   parts <- parts[lengths(parts) == length(columns)]
   if (!length(parts)) {
-    return(empty_residues())
+    return(empty_atoms())
   }
 
   pick <- function(...) {
@@ -373,6 +413,9 @@ cif_residues <- function(lines) {
     }
     gsub("^['\"]|['\"]$", "", vapply(parts, function(p) p[[j]], ""))
   }
+  # mmCIF writes an absent value as . or ?, which mean "not applicable" and
+  # "unknown". Both are empty as far as anything here is concerned.
+  blank <- function(x) ifelse(x %in% c(".", "?"), "", x)
 
   at <- c(
     atom = pick("label_atom_id", "auth_atom_id"),
@@ -381,22 +424,43 @@ cif_residues <- function(lines) {
     seq = pick("auth_seq_id", "label_seq_id")
   )
   if (anyNA(at)) {
-    return(empty_residues())
+    return(empty_atoms())
   }
 
   model <- field(pick("pdbx_PDB_model_num"))
-  keep <- field(at[["atom"]]) == "CA" &
-    field(pick("label_alt_id")) %in% c(".", "?", "", "A") &
-    field(pick("pdbx_PDB_ins_code")) %in% c(".", "?", "") &
-    model == model[1]
+  keep <- model == model[1]
+  num <- function(j) suppressWarnings(as.numeric(blank(field(j))))
 
-  res3 <- field(at[["comp"]])
-  keep <- keep & res3 %in% names(AA3)
-  residue_frame(
-    chain = field(at[["chain"]])[keep],
-    resno = suppressWarnings(as.integer(field(at[["seq"]])[keep])),
-    aa = unname(AA3[res3[keep]])
+  out <- atom_frame(
+    record = field(pick("group_PDB")),
+    name = field(at[["atom"]]),
+    alt = blank(field(pick("label_alt_id"))),
+    res3 = field(at[["comp"]]),
+    chain = field(at[["chain"]]),
+    resno = suppressWarnings(as.integer(blank(field(at[["seq"]])))),
+    icode = blank(field(pick("pdbx_PDB_ins_code"))),
+    x = num(pick("Cartn_x")), y = num(pick("Cartn_y")),
+    z = num(pick("Cartn_z")),
+    element = field(pick("type_symbol"))
   )
+  out[keep, , drop = FALSE]
+}
+
+# structure_atoms(): every atom of the first model, as a table ----
+#
+# Alternate conformations past the first are dropped here rather than by
+# each caller: an alternate is the same atom twice, and both the residue
+# list and any distance measured from a side chain want it counted once.
+#' @export
+structure_atoms <- function(text, format = "pdb") {
+  text <- paste(as.character(text), collapse = "\n")
+  lines <- strsplit(text, "\r?\n")[[1]]
+  out <- if (tolower(format) %in% c("pdb", "ent")) {
+    pdb_atoms(lines)
+  } else {
+    cif_atoms(lines)
+  }
+  out[out$alt %in% c("", "A"), , drop = FALSE]
 }
 
 # structure_residues(): the residues a structure actually contains ----
@@ -405,15 +469,19 @@ cif_residues <- function(lines) {
 # residue, in file order. This is the observed half of the numbering
 # question: what the structure says it has, before anything is matched to
 # the sequence the campaign was given.
+#
+# One CA per residue is the whole trick: it is the one atom every amino acid
+# has exactly once, so counting CAs counts residues without a grouping pass.
+# A residue behind an insertion code is dropped -- by definition it is one
+# the author could not fit into a constant numbering, so it has no vote to
+# cast -- and so is anything that is not an amino acid, which is what keeps
+# waters and ligands out.
 #' @export
 structure_residues <- function(text, format = "pdb") {
-  text <- paste(as.character(text), collapse = "\n")
-  lines <- strsplit(text, "\r?\n")[[1]]
-  out <- if (tolower(format) %in% c("pdb", "ent")) {
-    pdb_residues(lines)
-  } else {
-    cif_residues(lines)
-  }
+  at <- structure_atoms(text, format)
+  at <- at[at$name == "CA" & !nzchar(at$icode) & at$res3 %in% names(AA3), ,
+           drop = FALSE]
+  out <- residue_frame(at$chain, at$resno, unname(AA3[at$res3]))
   out[!duplicated(out[c("chain", "resno")]), , drop = FALSE]
 }
 
