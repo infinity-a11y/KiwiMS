@@ -1,28 +1,29 @@
 # app/view/deconvolution_sidebar.R
 
 box::use(
-  bslib[sidebar, tooltip],
+  bslib[tooltip],
   fs[path_home],
   shiny[
     actionButton,
     checkboxInput,
     div,
-    hr,
     icon,
     moduleServer,
     NS,
+    p,
     reactiveValues,
     renderUI,
+    tagList,
+    tags,
     uiOutput,
+    verbatimTextOutput,
   ],
-  shinyjs[disable, disabled, enable, runjs],
-  shinyWidgets[radioGroupButtons],
+  shinyjs[disabled],
 )
 
 box::use(
   app / logic / folder_picker[folder_picker],
   app / logic / helper_functions[config_badge, config_icon, config_mass_range],
-  app / logic / logging[get_log],
   app /
     logic /
     ms_formats[
@@ -35,94 +36,62 @@ box::use(
       ms_format_label,
       ms_formats_phrase
     ],
+  app /
+    logic /
+    ui_components[
+      save_button,
+      sidebar_section,
+      status_line,
+      workspace_sidebar,
+    ],
 )
 
+# A path to choose: what is known about it (`check`), the button opening the
+# folder dialog, the button storing it as the default, and the path itself.
+# Its border takes the colour of the status line in `check`.
+path_field <- function(ns, check, button, save, path, hint) {
+  div(
+    class = "path-field",
+    uiOutput(ns(check)),
+    div(
+      class = "file-row",
+      tooltip(button, hint, placement = "top"),
+      save_button(ns, save)
+    ),
+    verbatimTextOutput(ns(path))
+  )
+}
 
 #' @export
 ui <- function(id) {
   ns <- NS(id)
 
-  sidebar(
+  workspace_sidebar(
     class = "deconvolution-sidebar",
-    # width = "23rem",
-    width = "18%",
-    div(
-      class = "deconvolution-sidebar-ui",
-
-      # --- Section 1: File Selection ---
-      div(
-        class = "sidebar-section",
-        div(class = "sidebar-title custom-sidebar-title", "Select Files"),
-        shiny::uiOutput(ns("dir_check")),
-        shiny::tags$div(
-          class = "sample-file-row",
-          shiny::div(
-            bslib::tooltip(
-              actionButton(
-                ns("folder"),
-                "Select Input",
-                icon = shiny::icon("file-import")
-              ),
-              "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML",
-              placement = "top"
-            ),
-            bslib::tooltip(
-              shiny::div(
-                class = "save-button",
-                actionButton(
-                  ns("save_input_dir"),
-                  label = NULL,
-                  icon = icon("floppy-disk"),
-                  class = "btn-default"
-                )
-              ),
-              "Save Setting",
-              placement = "top"
-            )
-          ),
-          shiny::verbatimTextOutput(ns("path_selected"))
-        ),
-        shiny::uiOutput(ns("targetpath_check")),
-        shiny::div(
-          class = "dest-folder-row",
-          shiny::div(
-            bslib::tooltip(
-              actionButton(
-                ns("target_folder"),
-                "Select Output Path",
-                icon = shiny::icon("file-export")
-              ),
-              "Select the output path for deconvolution results",
-              placement = "top"
-            ),
-            bslib::tooltip(
-              shiny::div(
-                class = "save-button",
-                actionButton(
-                  ns("save_output_dir"),
-                  label = NULL,
-                  icon = icon("floppy-disk"),
-                  class = "btn-default"
-                )
-              ),
-              "Save Setting",
-              placement = "top"
-            )
-          ),
-          shiny::verbatimTextOutput(ns("targetpath_selected"))
-        )
+    sidebar_section(
+      "Select Files",
+      path_field(
+        ns,
+        "dir_check",
+        actionButton(ns("folder"), "Select Input", icon = icon("file-import")),
+        "save_input_dir",
+        "path_selected",
+        "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML"
       ),
-
-      # --- Section 2: Experiment Configuration ---
-      div(
-        class = "sidebar-section",
-        div(
-          class = "sidebar-title custom-sidebar-title",
-          "Experiment Configuration"
+      path_field(
+        ns,
+        "targetpath_check",
+        actionButton(
+          ns("target_folder"),
+          "Select Output Path",
+          icon = icon("file-export")
         ),
-        uiOutput(ns("config_status_ui"))
+        "save_output_dir",
+        "targetpath_selected",
+        "Select the output path for deconvolution results"
       )
-    )
+    ),
+    uiOutput(ns("config_status_ui"))
   )
 }
 
@@ -225,126 +194,73 @@ server <- function(
     })
 
     # Render file selection information field (reacts to rootdir for default path on startup)
-    output$dir_check <- shiny::renderUI({
+    output$dir_check <- renderUI({
       rd <- rootdir()
-      if (!is.null(rd) && length(rd) > 0 && nzchar(rd)) {
-        if (is_ms_input(rd)) {
-          runjs(paste0(
-            '$("#app-deconvolution_pars-path_selected").css({"border-color": "#8BC34A"})'
-          ))
-          shiny::p(shiny::HTML(paste0(
-            '<i class="fa-solid fa-circle-check" style="font-size:1em; c',
-            'olor:#000000; margin-right: 10px;"></i>',
-            paste0(
-              "Selected input is a valid ",
-              ms_format_label(rd),
-              " sample."
-            )
-          )))
-        } else {
-          # Not a sample: a directory to scan, or -- since the picker can now
-          # return a file -- something unreadable, which still has to say so
-          # rather than leave the last message and its green border standing.
-          inputs <- if (dir.exists(rd)) list_ms_inputs(rd) else character(0)
-          if (length(inputs)) {
-            # Not blocking here: only the samples actually queued matter, and
-            # deselecting one of a pair is enough. The start dialog enforces it.
-            dups <- ms_duplicate_samples(inputs)
-            runjs(paste0(
-              '$("#app-deconvolution_pars-path_selected").css({"border-color": "',
-              if (length(dups)) "#D17050" else "#8BC34A",
-              '"})'
-            ))
-            shiny::p(shiny::HTML(paste0(
-              '<i class="fa-solid fa-circle-check" style="font-size:1em; col',
-              'or:#000000; margin-right: 10px;"></i>',
-              paste0(
-                "<b>",
-                length(inputs),
-                "</b> samples in directory (",
-                describe_ms_inputs(inputs),
-                ")."
-              ),
-              if (length(dups)) {
-                paste0(
-                  "<br/>",
-                  '<i class="fa-solid fa-circle-exclamation" style="font-size:',
-                  '1em; color:black; margin-right: 10px;"></i>',
-                  "Same sample name for several files: ",
-                  htmltools::htmlEscape(describe_duplicate_samples(dups)),
-                  ". Only one of each can be deconvoluted."
-                )
-              }
-            )))
-          } else {
-            runjs(paste0(
-              '$("#app-deconvolution_pars-path_selected").css({"border-color": "#D17050"})'
-            ))
-            shiny::p(shiny::HTML(paste0(
-              '<i class="fa-solid fa-circle-exclamation" style="font-size:1e',
-              'm; color:black; margin-right: 10px;"></i>',
-              if (dir.exists(rd)) {
-                "<b>No</b> readable samples in directory."
-              } else {
-                "<b>Not</b> a readable sample."
-              }
-            )))
-          }
-        }
-      } else {
-        shiny::p(shiny::HTML(paste0(
-          "Select a sample or a directory containing ",
-          ms_formats_phrase(),
-          "."
-        )))
+      if (!length(rd) || !nzchar(rd)) {
+        return(status_line(
+          "info",
+          paste0(
+            "Select a sample or a directory containing ",
+            ms_formats_phrase(),
+            "."
+          )
+        ))
       }
+      if (is_ms_input(rd)) {
+        return(status_line(
+          "ok",
+          paste0("Selected input is a valid ", ms_format_label(rd), " sample.")
+        ))
+      }
+      # Not a sample: a directory to scan, or -- since the picker can now
+      # return a file -- something unreadable, which still has to say so
+      # rather than leave the last message and its green border standing.
+      inputs <- if (dir.exists(rd)) list_ms_inputs(rd) else character(0)
+      if (!length(inputs)) {
+        return(
+          if (dir.exists(rd)) {
+            status_line("warn", tags$b("No"), "readable samples in directory.")
+          } else {
+            status_line("warn", tags$b("Not"), "a readable sample.")
+          }
+        )
+      }
+      # Not blocking here: only the samples actually queued matter, and
+      # deselecting one of a pair is enough. The start dialog enforces it.
+      dups <- ms_duplicate_samples(inputs)
+      tagList(
+        status_line(
+          "ok",
+          tags$b(length(inputs)),
+          paste0("samples in directory (", describe_ms_inputs(inputs), ").")
+        ),
+        if (length(dups)) {
+          status_line(
+            "warn",
+            paste0(
+              "Same sample name for several files: ",
+              describe_duplicate_samples(dups),
+              ". Only one of each can be deconvoluted."
+            )
+          )
+        }
+      )
     })
 
-    output$targetpath_check <- shiny::renderUI({
+    output$targetpath_check <- renderUI({
       reset_button()
       tp <- targetpath()
-
       if (length(tp) && nzchar(tp)) {
-        runjs(paste0(
-          '$("#app-deconvolution_pars-targetpath_selected").css({"border-color": "#8BC34A"})'
-        ))
-
-        shiny::p(
-          shiny::HTML(
-            paste0(
-              '<i class="fa-solid fa-circle-check" style="font-size:1em; c',
-              'olor:#000000; margin-right: 10px;"></i>',
-              "Output path is valid."
-            )
-          )
-        )
+        status_line("ok", "Output path is valid.")
       } else {
-        runjs(paste0(
-          '$("#app-deconvolution_pars-targetpath_selected").css({"border-color": ""})'
-        ))
-
-        shiny::p(
-          shiny::HTML(
-            "Choose where to save the resulting files."
-          )
-        )
+        status_line("info", "Choose where to save the resulting files.")
       }
     })
 
-    # Initial file selection feedback
-    output$path_selected <- shiny::renderPrint({
+    # The chosen paths
+    output$path_selected <- shiny::renderText({
       rd <- rootdir()
-      if (length(rd) > 0 && nzchar(rd)) {
-        runjs(paste0(
-          '$("#app-deconvolution_pars-path_selected").css({"border-color": "#8BC34A"})'
-        ))
-        cat(rd)
-      } else {
-        runjs(paste0(
-          '$("#app-deconvolution_pars-path_selected").css({"border-color": ""})'
-        ))
-        cat("Nothing selected")
-      }
+      if (length(rd) > 0 && nzchar(rd)) rd else "Nothing selected"
     })
     output$targetpath_selected <- shiny::renderText({
       tp <- targetpath()
@@ -366,11 +282,6 @@ server <- function(
     # Experiment configuration status panel
     output$config_status_ui <- renderUI({
       active <- !is.null(config_file())
-      badge <- if (active) {
-        config_badge("ok", "Active", config_filename())
-      } else {
-        config_badge("err", "Not loaded")
-      }
       chk <- checkboxInput(
         ns("use_config"),
         "Use Config in Analysis",
@@ -385,36 +296,35 @@ server <- function(
         ns("magic_fill_btn"),
         "Mass Range from Config",
         icon = icon("wand-magic-sparkles"),
-        class = "btn btn-sm btn-default"
+        class = "w-100"
       )
-      div(
-        class = "sidebar-config-status",
-        shiny::tags$p(
-          class = "sidebar-config-description",
+      sidebar_section(
+        "Experiment Configuration",
+        p(
+          class = "small text-muted mb-0",
           "Maps samples to experimental metadata e.g. plate well positions."
         ),
-        badge,
+        if (active) {
+          config_badge("ok", "Active", config_filename())
+        } else {
+          config_badge("err", "Not loaded")
+        },
         actionButton(
           ns("open_config_btn"),
           "Configuration",
           icon = config_icon(),
-          class = "btn btn-sm btn-default"
+          class = "w-100"
         ),
+        # A disabled button has no hover events, its wrapper has
         tooltip(
-          div(
-            if (has_masses) {
-              fill_btn
-            } else {
-              shinyjs::disabled(fill_btn)
-            }
-          ),
+          div(if (has_masses) fill_btn else disabled(fill_btn)),
           paste(
             "Sets the deconvolution mass range from the Protein_Mass and",
             "Compound_*_Mass columns of the config."
           ),
           placement = "top"
         ),
-        if (active) chk else shinyjs::disabled(chk)
+        if (active) chk else disabled(chk)
       )
     })
 
@@ -424,7 +334,6 @@ server <- function(
     shiny::outputOptions(output, "targetpath_check", suspendWhenHidden = FALSE)
     shiny::outputOptions(output, "config_status_ui", suspendWhenHidden = FALSE)
 
-    # Return paths and config state
     # The chosen paths, for a page reloaded after a dropped connection
     # (session_restore.R)
     park <- function() {

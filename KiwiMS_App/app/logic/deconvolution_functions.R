@@ -1734,7 +1734,7 @@ plate_heatmap <- function(
         zeroline = FALSE,
         automargin = FALSE
       ),
-      margin = list(t = 25, r = 0, b = 0, l = 30),
+      margin = list(t = 25, r = 8, b = 0, l = 30),
       plot_bgcolor = tile_bg,
       paper_bgcolor = "rgba(0,0,0,0)"
     ) |>

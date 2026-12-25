@@ -3,7 +3,7 @@
 box::use(
   ggplot2,
   grid[gpar, grid.text, unit],
-  httr[add_headers, content, GET, status_code, timeout],
+  httr[content, GET, status_code, timeout],
   minpack.lm[nlsLM],
   plyr[ddply, rename],
   openxlsx[
@@ -17,12 +17,13 @@ box::use(
     writeData
   ],
   readxl[read_excel],
-  shiny[div, HTML, icon, NS, span],
+  shiny[icon, span, tags],
   stringr[str_split_fixed],
 )
 
 box::use(
   app / logic / conversion_constants[run_limits],
+  app / logic / ui_components[status_line],
 )
 
 #' @export
@@ -1376,19 +1377,10 @@ match_declared_in_sample <- function(sample_name, declared) {
   hits[!vapply(seq_along(hits), covered, logical(1))]
 }
 
+# State of the experiment config; `body` are the details, joined in one line
 #' @export
 config_badge <- function(type, label, body = NULL) {
-  bg <- if (type == "ok") "#7CB342" else "#D17050"
-  badge <- paste0(
-    '<span class="config-badge-pill" style="background:', bg, ';">', label, "</span>"
-  )
-  detail <- if (!is.null(body)) {
-    paste0(
-      '<span class="config-badge-detail">',
-      paste0(body, collapse = " \u00b7 "), "</span>"
-    )
-  } else ""
-  div(class = "config-badge-wrapper", HTML(paste0(badge, detail)))
+  status_line(type, tags$b(label), paste(body, collapse = " \u00b7 "))
 }
 
 # Experiment config glyph — the same icon everywhere the config appears so it
@@ -1397,10 +1389,10 @@ config_badge <- function(type, label, body = NULL) {
 #' @export
 config_icon <- function(apply = FALSE) {
   if (!apply) {
-    return(icon("table-list", class = "config-icon"))
+    return(icon("table-list"))
   }
   span(
-    class = "config-icon config-icon--apply",
+    class = "config-icon--apply",
     icon("table-list"),
     icon("wand-magic-sparkles", class = "config-icon-badge")
   )

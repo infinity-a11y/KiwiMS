@@ -1,0 +1,236 @@
+// Class names of DataTables and Handsontable
+/* stylelint-disable selector-class-pattern */
+
+// DataTables ----
+// A table fills its card: the head stays, the body scrolls in what is left.
+// DataTables writes sizes and borders inline, hence the !important here.
+
+.workspace table.dataTable {
+  --bs-table-bg: transparent;
+
+  margin: 0 !important;
+  font-size: 0.8rem;
+  color: var(--kiwi-ink);
+
+  thead th {
+    padding: 0.3rem 0.4rem;
+    border-bottom: 2px solid #a9adab !important;
+    background: #dfe4e0;
+    box-shadow: inset -1px 0 0 #bbb;
+    font-weight: 500;
+    text-align: center !important;
+    vertical-align: middle;
+  }
+
+  // Sortable: room for the arrows
+  thead :is(.sorting, .sorting_asc, .sorting_desc) {
+    padding-right: 1.2rem;
+
+    &::before,
+    &::after {
+      right: 0.35rem;
+    }
+  }
+
+  tbody td {
+    padding: 0.25rem 0.4rem !important;
+    border: 0;
+    border-right: 1px solid #bbb;
+    border-bottom: 1px solid #bbb;
+    vertical-align: middle;
+  }
+
+  > tbody > tr.selected > * {
+    box-shadow: inset 0 0 0 9999px var(--kiwi-indigo) !important;
+  }
+
+  // Row groups
+  tr.dtrg-group th {
+    padding: 0.3rem 0.6rem;
+    background: #dfe4e0;
+    font-weight: 600;
+  }
+}
+
+.workspace .datatables {
+  flex: 1 1 auto;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0;
+
+  .dataTables_wrapper,
+  .dataTables_scroll {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .dataTables_scrollHead {
+    flex: none;
+    width: 100% !important;
+  }
+
+  .dataTables_scrollBody {
+    flex: 0 1 auto;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0;
+    max-height: none !important;
+    overflow: auto !important;
+    border: 0 !important;
+  }
+}
+
+// Hits table: count, help and search in a line above it, the pages below
+.workspace .dataTables_wrapper:has(> .dataTables_filter) {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / auto auto 1fr;
+
+  > .dataTables_info,
+  > .icon-button,
+  > .dataTables_filter {
+    grid-row: 1;
+    align-self: center;
+    margin: 0.4rem 0.75rem;
+    padding: 0;
+  }
+
+  > .icon-button {
+    grid-column: 2;
+    justify-self: start;
+    margin-left: 0;
+  }
+
+  > .dataTables_filter {
+    grid-column: 3;
+    justify-self: end;
+  }
+
+  > :is(.dataTables_scroll, .dataTables_paginate) {
+    grid-column: 1 / -1;
+  }
+
+  > .dataTables_paginate {
+    padding: 0.4rem 0.75rem;
+  }
+
+  // The sample stays in view
+  :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+  }
+
+  td:first-child {
+    background: inherit;
+    white-space: nowrap;
+  }
+}
+
+.clickable-column {
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+// Value as a bar in its cell
+.bar-chart-col {
+  min-width: 3rem;
+}
+
+.bar-chart-bar {
+  display: flex;
+  align-items: center;
+  height: 1.1rem;
+  border: 1px solid #4f4f4f;
+  background: rgb(0 0 0 / 20%);
+}
+
+.bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  overflow: hidden;
+  background: #ebebeb;
+
+  &:has(.bar-label-inside) {
+    min-width: 2.6rem;
+  }
+}
+
+.bar-label-inside,
+.bar-label-outside {
+  padding-inline: 0.25rem;
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+.bar-label-inside {
+  color: #000;
+}
+
+// Handsontable ----
+
+// The table scrolls in what its tab leaves
+.rhandsontable > .ht_master {
+  height: 100%;
+}
+
+.handsontable {
+  color: var(--kiwi-ink);
+  color-scheme: light;
+
+  th {
+    background: #dfe4e0;
+  }
+
+  th.ht__active_highlight {
+    background: var(--kiwi-indigo);
+    color: #fff;
+  }
+
+  .wtBorder.corner,
+  .wtBorder.current {
+    background-color: var(--kiwi-indigo) !important; // set inline
+  }
+
+  &.listbox td {
+    cursor: pointer;
+
+    &.current.highlight {
+      background: var(--kiwi-indigo);
+      color: #fff;
+    }
+  }
+
+  :is(.sample-include-all, .htCheckboxRendererInput) {
+    margin: 0;
+    vertical-align: middle;
+    accent-color: var(--kiwi-indigo);
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+    }
+  }
+}
+
+.handsontableInput {
+  box-shadow: inset 0 0 0 2px var(--kiwi-indigo);
+}
+
+// Text of a cell measured by the editor, in a page that is a flex column
+body > .autoResize {
+  align-self: flex-start;
+}
+
+.handsontable .autocompleteEditor {
+  padding-right: 0;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+
+  .ht_master .wtHolder {
+    overflow: visible;
+  }
+}

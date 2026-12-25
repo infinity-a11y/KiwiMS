@@ -10,7 +10,6 @@ box::use(
       plate_format,
       slim_spectrum,
       spectrum_focus_range,
-      spectrum_plot,
       spectrum_x_meta,
       process_plot_data,
       unmatched_marker,
@@ -30,11 +29,11 @@ box::use(
       shift_multiple_limits
     ],
   app / logic / ms_formats[ms_sample_base],
+  app / logic / ui_components[status_line],
   app / logic / user_settings[resolve_kinetics_settings],
   app /
     logic /
     palette[
-      categorical_colors,
       categorical_palette,
       color_alpha,
       concentration_symbols,
@@ -44,7 +43,6 @@ box::use(
       ramp_colorscale,
       sample_colors,
       status_colors,
-      tier_pattern,
       tier_symbol,
       tint,
     ],
@@ -761,6 +759,36 @@ set_selected_tab <- function(tab_name, session, id = "tabs") {
   )
 }
 
+# The declaration tables have no height of their own: they fill their container,
+# which has a definite height and overflow: hidden. Handsontable measures it
+# when it draws, so a table shown or resized since is drawn again. Attached once
+# per table instance, which outlives re-renders of the widget.
+fill_height_js <- "function(el, x) {
+    var hot = this.hot;
+    if (hot._fillHeightAttached) return;
+    hot._fillHeightAttached = true;
+    new ResizeObserver(function() {
+      if (el.clientHeight) hot.render();
+    }).observe(el);
+    // Handsontable opens a cell's list upwards only at the end of the table,
+    // not at the end of the part in view
+    var editor = Handsontable.editors.AutocompleteEditor.prototype;
+    if (editor._flipsInView) return;
+    editor._flipsInView = true;
+    var flip = editor.flipDropdownIfNeeded;
+    editor.flipDropdownIfNeeded = function() {
+      if (flip.call(this)) return true;
+      var height = this.getDropdownHeight();
+      var view = this.instance.rootElement.getBoundingClientRect();
+      var cell = this.TEXTAREA.getBoundingClientRect();
+      if (cell.bottom + height <= view.bottom || cell.top - view.top <= height) {
+        return false;
+      }
+      this.flipDropdown(height);
+      return true;
+    };
+  }"
+
 # Render function for protein/compound declaration tables
 #' @export
 prot_comp_handsontable <- function(
@@ -783,10 +811,7 @@ prot_comp_handsontable <- function(
   renderer_js <- sprintf(
     "function(instance, td, row, col, prop, value, cellProperties) {
       Handsontable.renderers.TextRenderer.apply(this, arguments);
-      
-      td.style.background = ''; // Clear existing background
-      td.style.color = '';      // Clear existing text color
-      
+
       var GLOBAL_TOLERANCE = %s; 
       // A peak matches a mass within the tolerance, so two masses can claim
       // the same peak once they are no more than twice the tolerance apart -
@@ -846,15 +871,14 @@ prot_comp_handsontable <- function(
         }
       }
       
+      // The classes of the legend below the table; Handsontable clears them
+      // before every rendering
       if (isSameRowProximate) {
-        td.style.background = 'repeating-linear-gradient(-45deg, #fbfbe7, #fbfbe7 5px, #ffa50000 5px, #ffa50073 10px)';
-      } 
-      else if (isDiffRowProximate) {
-        td.style.background = 'rgb(251 251 231)';
-      } 
-      else if (isNameDuplicated) {
-        td.style.background = 'orange';
-        td.style.color = 'white';
+        td.classList.add('duplicated-mass');
+      } else if (isDiffRowProximate) {
+        td.classList.add('duplicated-mass-between');
+      } else if (isNameDuplicated) {
+        td.classList.add('duplicated-names');
       }
     }",
     js_tolerance_value
@@ -864,8 +888,7 @@ prot_comp_handsontable <- function(
   table <- rhandsontable::rhandsontable(
     tab,
     rowHeaders = NULL,
-    height = 28 + 23 * ifelse(nrow(tab > 14), 14, nrow(tab)),
-    stretchH = ifelse(disabled, "none", "all")
+    stretchH = "all"
   ) |>
     rhandsontable::hot_cols(fixedColumnsLeft = 1, renderer = renderer_js) |>
     rhandsontable::hot_cols(
@@ -887,9 +910,10 @@ prot_comp_handsontable <- function(
       allowRemoveColumn = FALSE,
       highlightCol = TRUE,
       highlightRow = TRUE,
-      stretchH = ifelse(disabled, "none", "all")
+      stretchH = "all"
     ) |>
-    htmlwidgets::onRender(paste_hook_js)
+    htmlwidgets::onRender(paste_hook_js) |>
+    htmlwidgets::onRender(fill_height_js)
 
   if (disabled) {
     table <- rhandsontable::hot_cols(table, readOnly = TRUE)
@@ -953,8 +977,6 @@ sample_handsontable <- function(
       "function(instance, td, row, col, prop, value, cellProperties) {
     Handsontable.renderers.TextRenderer.apply(this, arguments);
 
-    td.style.background = ''; // Clear existing background for new rendering
-
     // Samples left out of the conversion are not checked
     var includeCol = %d;
     if (includeCol >= 0 && instance.getDataAtCell(row, includeCol) === false) {
@@ -1013,11 +1035,11 @@ sample_handsontable <- function(
       }
     }
 
-    // --- 4. Apply Styles based on Priority ---
+    // --- 4. Mark by Priority, with the classes of the table's legend ---
     if (!isValid) {
-      td.style.background = 'red';
+      td.classList.add('numeric-mass');
     } else if (isDuplicated) {
-      td.style.background = 'orange';
+      td.classList.add('duplicated-names');
     }
   }",
       include_col_js,
@@ -1044,7 +1066,6 @@ sample_handsontable <- function(
     display_tab,
     rowHeaders = NULL,
     allowed_per_col = allowed_per_col,
-    height = 28 + 23 * ifelse(nrow(tab > 15), 15, nrow(tab)),
     stretchH = "all"
   ) |>
     rhandsontable::hot_cols(
@@ -1056,7 +1077,7 @@ sample_handsontable <- function(
     rhandsontable::hot_col(
       col = "Protein",
       type = "autocomplete",
-      source = proteins,
+      source = as.list(proteins),
       strict = FALSE
     ) |>
     rhandsontable::hot_col(
@@ -1067,13 +1088,14 @@ sample_handsontable <- function(
     rhandsontable::hot_col(
       col = min(cmp_cols):max(cmp_cols),
       type = "autocomplete",
-      source = compounds,
+      source = as.list(compounds),
       strict = FALSE
     ) |>
     rhandsontable::hot_table(
       contextMenu = FALSE,
       stretchH = "all"
-    )
+    ) |>
+    htmlwidgets::onRender(fill_height_js)
 
   if (has_replicate) {
     handsontable <- rhandsontable::hot_col(
@@ -3213,18 +3235,15 @@ strip_html <- function(x) {
 
 ellipsis_html <- function(hidden, sep) {
   sprintf(
-    "<span data-bs-toggle=\"tooltip\" title=\"%s\" style=\"cursor: help;\">…</span>",
+    "<span data-bs-toggle=\"tooltip\" class=\"has-hint\" title=\"%s\">…</span>",
     htmltools::htmlEscape(paste(strip_html(hidden), collapse = sep), TRUE)
   )
 }
 
-# The separator is an element so the card CSS can tell a pill right after it
-# from one at the start of the line. It is bound to the value before it, so a
-# line too long for its card breaks after a bar, never before one.
+# The separator is bound to the value before it, so a line too long for its
+# card breaks after a bar, never before one.
 #' @export
-collapse_species <- function(values,
-                             max_shown = 2,
-                             sep = "&nbsp;<span class=\"species-sep\">|</span> ") {
+collapse_species <- function(values, max_shown = 2, sep = "&nbsp;| ") {
   if (length(values) <= max_shown) {
     return(paste(values, collapse = sep))
   }
@@ -3243,73 +3262,13 @@ collapse_species <- function(values,
 #' @export
 sample_info_rows <- function(labels, values) {
   htmltools::div(
-    class = "conversion-sample-protein-box",
+    class = "stat-text info-rows",
     lapply(seq_along(labels), function(i) {
       htmltools::tagList(
-        htmltools::div(class = "conversion-sample-protein-names", labels[i]),
-        htmltools::div(
-          class = "conversion-sample-protein",
-          htmltools::HTML(values[i])
-        )
+        htmltools::div(class = "text-nowrap text-muted", labels[i]),
+        htmltools::div(htmltools::HTML(values[i]))
       )
     })
-  )
-}
-
-# One line per declared species: theoretical mass and, next to it, the range of
-# the unbound signals detected for it. Returns the lines as HTML and the matching
-# label column, since both columns of a card have to stay line-aligned.
-#' @export
-species_mw_lines <- function(theor, measured, max_shown = 2) {
-  theor <- suppressWarnings(as.numeric(as.character(theor)))
-  measured <- suppressWarnings(as.numeric(as.character(measured)))
-  species <- sort(unique(theor[!is.na(theor)]))
-
-  fmt <- function(x) {
-    format(round(x, 1), big.mark = ",", nsmall = 1, scientific = FALSE)
-  }
-
-  lines <- vapply(
-    species,
-    function(mw) {
-      signals <- measured[theor %in% mw & !is.na(measured)]
-      range <- if (!length(signals)) {
-        "no signal"
-      } else if (min(signals) == max(signals)) {
-        fmt(signals[1])
-      } else {
-        paste0(fmt(min(signals)), " &ndash; ", fmt(max(signals)))
-      }
-      title <- if (length(signals) > 1) {
-        " data-bs-toggle=\"tooltip\" title=\"Range of the detected signals\""
-      } else if (length(signals) == 1) {
-        " data-bs-toggle=\"tooltip\" title=\"Detected signal\""
-      } else {
-        ""
-      }
-      sprintf(
-        "%s Da <span class=\"conversion-sample-protein-names\"%s>(%s)</span>",
-        fmt(mw),
-        title,
-        range
-      )
-    },
-    character(1)
-  )
-
-  if (length(lines) > max_shown) {
-    lines <- c(
-      lines[seq_len(max_shown)],
-      ellipsis_html(lines[-seq_len(max_shown)], "\n")
-    )
-  }
-
-  list(
-    html = paste(lines, collapse = "<br>"),
-    labels = paste(
-      c("Mw", rep("&nbsp;", max(length(lines) - 1, 0))),
-      collapse = "<br>"
-    )
   )
 }
 
@@ -3558,18 +3517,11 @@ compound_mass_entries <- function(hits, compounds, compound_table = NULL) {
 
 # Mass Shifts card content from mass_entries(): the first `max_lines` entries,
 # then a "N more" hint listing the rest on hover, up to `max_tooltip_lines` of
-# them. Entries without a peak are greyed out and say so on hover. The hover
-# lists are styled inline like the Protocol tab's warning tooltip, as bslib
-# reparents them into a popup where stylesheet classes are unreliable.
+# them. Entries without a peak are greyed out and say so on hover.
 #' @export
-mass_shift_card <- function(
-  entries,
-  max_lines = 3,
-  max_tooltip_lines = 20,
-  accent = "#7777f9"
-) {
+mass_shift_card <- function(entries, max_lines = 3, max_tooltip_lines = 20) {
   if (!nrow(entries)) {
-    return(shiny::div("N/A", class = "na-placeholder"))
+    return(shiny::div(class = "stat-text", "N/A"))
   }
 
   absent_hint <- "Declared, but not assigned to any peak"
@@ -3581,12 +3533,13 @@ mass_shift_card <- function(
   }
 
   line <- function(i) {
+    label <- shiny::span(class = "text-truncate", shiny::HTML(entries$label[i]))
     if (entries$present[i]) {
       return(shiny::div(
-        class = "mass-shift-line",
-        shiny::span(class = "mass-shift-label", shiny::HTML(entries$label[i])),
+        class = "mw-100 d-flex align-items-baseline gap-2",
+        label,
         shiny::span(
-          class = "mass-shift-count",
+          class = "small opacity-75 has-hint",
           `data-bs-toggle` = "tooltip",
           title = count_hint(entries$count[i]),
           paste0("×", entries$count[i])
@@ -3594,10 +3547,7 @@ mass_shift_card <- function(
       ))
     }
     bslib::tooltip(
-      shiny::div(
-        class = "mass-shift-line mass-shift-absent",
-        shiny::span(class = "mass-shift-label", shiny::HTML(entries$label[i]))
-      ),
+      shiny::div(class = "mw-100 d-flex opacity-50 has-hint", label),
       absent_hint,
       placement = "auto"
     )
@@ -3609,60 +3559,21 @@ mass_shift_card <- function(
   unlisted <- length(hidden) - length(listed)
 
   tooltip_items <- lapply(listed, function(i) {
-    color <- if (entries$present[i]) accent else "#9a9a9a"
-    shiny::div(
-      style = paste(
-        "display:flex; justify-content:space-between; align-items:baseline;",
-        "gap:0.6rem; padding-left:0.4rem; border-left:2px solid",
-        paste0(color, ";"),
-        "color:",
-        paste0(color, ";"),
-        "font-weight:",
-        if (entries$present[i]) "700;" else "400;",
-        "white-space:nowrap;"
-      ),
-      shiny::span(
-        style = "min-width:0; overflow:hidden; text-overflow:ellipsis;",
-        shiny::HTML(entries$label[i])
-      ),
-      if (entries$present[i]) {
-        shiny::span(
-          style = paste(
-            "flex-shrink:0; font-weight:400; opacity:0.8;",
-            "font-variant-numeric:tabular-nums;"
-          ),
-          paste0("×", entries$count[i])
-        )
-      }
+    present <- entries$present[i]
+    tip_item(
+      if (present) "info" else "muted",
+      shiny::HTML(entries$label[i]),
+      count = if (present) entries$count[i]
     )
   })
 
-  tooltip_footer <- shiny::div(
-    style = paste(
-      "margin-top:0.25rem; color:#fff; opacity:0.85;",
-      "white-space:nowrap;"
-    ),
-    if (unlisted) {
-      shiny::tagList(
-        shiny::div("…"),
-        shiny::div(sprintf("%d more not listed", unlisted))
-      )
-    },
-    if (any(!entries$present[listed])) {
-      shiny::div(
-        style = "color:#9a9a9a;",
-        "Grey: declared, but not assigned to any peak"
-      )
-    }
-  )
-
   shiny::div(
-    class = "mass-shift-list",
+    class = "stat-text d-flex flex-column align-items-center",
     lapply(shown, line),
     if (length(hidden)) {
       bslib::tooltip(
         shiny::div(
-          class = "mass-shift-more",
+          class = "small opacity-75 has-hint",
           shiny::icon("circle-info"),
           sprintf("%d more", length(hidden)),
           if (any(!entries$present[hidden])) {
@@ -3670,17 +3581,38 @@ mass_shift_card <- function(
           }
         ),
         shiny::div(
-          style = paste(
-            "display:flex; flex-direction:column; gap:0.1rem;",
-            "max-width:22rem; width:max-content; text-align:left;",
-            "font-size:0.7rem; line-height:1.25;"
-          ),
+          class = "tip-list tip-list-dense",
           tooltip_items,
-          tooltip_footer
+          if (unlisted) {
+            shiny::div("…", shiny::br(), sprintf("%d more not listed", unlisted))
+          },
+          if (any(!entries$present[listed])) {
+            shiny::div("Grey: declared, but not assigned to any peak")
+          }
         ),
         placement = "auto"
       )
     }
+  )
+}
+
+# An entry of a hover list (.tip-list): its title in the colour of its state,
+# how often it occurred, and what there is to say below it
+#' @export
+tip_item <- function(
+  state = c("warn", "err", "info", "muted"),
+  title,
+  detail = NULL,
+  count = NULL
+) {
+  shiny::div(
+    class = paste0("tip-item tip-", match.arg(state)),
+    shiny::div(
+      class = "tip-title",
+      shiny::span(title),
+      if (!is.null(count)) shiny::span(class = "tip-count", paste0("×", count))
+    ),
+    if (!is.null(detail)) shiny::div(detail)
   )
 }
 
@@ -3970,7 +3902,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
         return(x)
       }
       sprintf(
-        "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">not meaningful</span>",
+        "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">not meaningful</span>",
         paste(
           "More than half of the values are at a detection limit; the fit",
           "reflects the limit, not the proteoform"
@@ -4039,7 +3971,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
       limit = paste0(
         if (unreliable) {
           sprintf(
-            "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d / %d</span>",
+            "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d / %d</span>",
             "More than half of the values are at a detection limit",
             k$n_limit,
             k$n_samples
@@ -4050,7 +3982,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
         # Samples left out of the fit as not resolvable
         if (isTRUE(k$n_shared > 0)) {
           sprintf(
-            " · <span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d not resolvable</span>",
+            " · <span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d not resolvable</span>",
             "Samples whose complex peak also fits another proteoform; excluded from this fit",
             k$n_shared
           )
@@ -4898,17 +4830,15 @@ log_mass_ambiguities <- function(amb, tolerance) {
 
 .col_warn <- function(x) {
   if (!is.null(shiny::getDefaultReactiveDomain())) {
-    # Colour by class (see .log-warn in main.scss): the Protocol tab and the
-    # sidebar console show the log on different backgrounds, and the Alerts
-    # and Warnings counts find the lines by this class
-    paste0('<span class="log-warn" style="font-weight: bold;">', x, "</span>")
+    # The Alerts and Warnings counts find the lines by this class
+    paste0('<span class="log-warn">', x, "</span>")
   } else {
     paste0("\033[33m", x, "\033[39m")
   }
 }
 .col_err <- function(x) {
   if (!is.null(shiny::getDefaultReactiveDomain())) {
-    paste0('<span class="log-err" style="font-weight: bold;">', x, "</span>")
+    paste0('<span class="log-err">', x, "</span>")
   } else {
     paste0("\033[31m", x, "\033[39m")
   }
@@ -7643,7 +7573,7 @@ make_binding_surface_plot <- function(
         ),
         aspectmode = "manual",
         aspectratio = list(x = 1.15, y = 1, z = 0.7),
-        camera = list(eye = list(x = 1.95, y = -2.05, z = 1.05))
+        camera = list(eye = list(x = 2.24, y = -2.36, z = 1.21))
       )
 
   # TRIAL: how the axes are named (scene_axis_titles())
@@ -9813,7 +9743,7 @@ format_scientific <- function(number, digits = 2) {
       htmltools::tagList(
         mantissa,
         " \u00D7 10",
-        htmltools::tags$sup(exponent_val)
+        htmltools::tags$sup(exponent_val, .noWS = "outside")
       )
     )
   } else {
@@ -11309,6 +11239,7 @@ multiple_spectra <- function(
               y = ifelse(n_levels < 4, 0.075, -0.05),
               z = 0.05
             ),
+            # Far enough for the axis titles to fit into a small card
             eye = if (n_levels <= 3) {
               list(
                 x = 1 +
@@ -11322,7 +11253,7 @@ multiple_spectra <- function(
                   ifelse(labels_show, 0.2, 0)
               )
             } else {
-              list(x = 1.13, y = 0.74, z = 1.58)
+              list(x = 1.30, y = 0.85, z = 1.82)
             },
             up = list(x = -0.28, y = 0.9, z = -0.33)
           )
@@ -12861,7 +12792,7 @@ render_hits_table <- function(
         "    if(hiddenCols.includes(i)){ visOffset++; continue; }",
         "    var vi = i - visOffset;",
         "    if(data[i] === null){",
-        "      $('td:eq('+vi+')', row).html('N/A').css({'color': 'inherit'});",
+        "      $('td:eq('+vi+')', row).html('N/A').addClass('text-reset');",
         "    }",
         "    if(targets.includes(i) && data[i] !== null){",
         "      var isValid = validConc === null || validConc.includes(parseFloat(data[i]));",
@@ -12885,7 +12816,7 @@ render_hits_table <- function(
       "  for(var i=0; i<data.length; i++){",
       "    if(hiddenCols.includes(i)){ visOffset++; continue; }",
       "    if(data[i] === null){",
-      "      $('td:eq('+(i-visOffset)+')', row).html('N/A').css({'color': 'inherit'});",
+      "      $('td:eq('+(i-visOffset)+')', row).html('N/A').addClass('text-reset');",
       "    }",
       "  }",
       "}"
@@ -12959,7 +12890,7 @@ render_hits_table <- function(
           targets = 0,
           className = 'dt-left',
           createdCell = htmlwidgets::JS(
-            "function(td) { td.style.textAlign = 'left'; }"
+            "function(td) { td.classList.add('text-start'); }"
           )
         ),
         if (length(bar_chart) > 0 & any(bar_chart %in% names(hits_table))) {
@@ -13291,38 +13222,7 @@ confirm_ui_changes <- function(
   # Disable clear button
   shinyjs::disable(paste0("clear_", tab_low))
 
-  # Disable unit selectors (Samples tab only)
-  if (tab_low == "samples") {
-    shinyjs::disable("conc_unit")
-    shinyjs::addClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-conc_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-    shinyjs::disable("time_unit")
-    shinyjs::addClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-time_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-  }
-
-  # Disable file upload
-  shinyjs::disable(paste0(tab_low, "_fileinput"))
-  shinyjs::addClass(
-    selector = paste0(
-      ".btn-file:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput)"
-    ),
-    class = "custom-disable"
-  )
-  shinyjs::addClass(
-    selector = paste0(
-      ".input-group:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput) > .form-control"
-    ),
-    class = "custom-disable"
-  )
+  lock_tab_inputs(tab_low, TRUE)
 
   # Show table message
   output[[paste0(tab_low, "_table_info")]] <- shiny::renderText("Table saved!")
@@ -13333,6 +13233,45 @@ confirm_ui_changes <- function(
     tab,
     '\']").classList.add("done");'
   ))
+}
+
+# Lock or unlock the file upload of a declaration tab. Its visible parts are not
+# the input itself, so they are greyed out as well.
+#' @export
+lock_file_input <- function(tab_low, locked) {
+  id <- paste0(tab_low, "_fileinput")
+  shinyjs::toggleState(id, !locked)
+  shinyjs::toggleClass(
+    selector = sprintf(
+      paste0(
+        ".btn-file:has(#app-conversion_main-%1$s), ",
+        ".input-group:has(#app-conversion_main-%1$s) > .form-control"
+      ),
+      id
+    ),
+    class = "custom-disable",
+    condition = locked
+  )
+}
+
+# The same with the unit selectors of the samples
+#' @export
+lock_tab_inputs <- function(tab_low, locked) {
+  lock_file_input(tab_low, locked)
+  if (tab_low != "samples") {
+    return(invisible(NULL))
+  }
+  for (id in c("conc_unit", "time_unit")) {
+    shinyjs::toggleState(id, !locked)
+    shinyjs::toggleClass(
+      selector = sprintf(
+        ".shiny-input-container:has(#app-conversion_main-%s) .bootstrap-select",
+        id
+      ),
+      class = "custom-disable",
+      condition = locked
+    )
+  }
 }
 
 # UI changes when conversion declaration tab is edited
@@ -13361,38 +13300,7 @@ edit_ui_changes <- function(
   # Enable clear button
   shinyjs::enable(paste0("clear_", tab_low))
 
-  # Enable unit selectors (Samples tab only)
-  if (tab_low == "samples") {
-    shinyjs::enable("conc_unit")
-    shinyjs::removeClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-conc_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-    shinyjs::enable("time_unit")
-    shinyjs::removeClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-time_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-  }
-
-  # Enable file upload
-  shinyjs::enable(paste0(tab_low, "_fileinput"))
-  shinyjs::removeClass(
-    selector = paste0(
-      ".btn-file:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput)"
-    ),
-    class = "custom-disable"
-  )
-  shinyjs::removeClass(
-    selector = paste0(
-      ".input-group:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput) > .form-control"
-    ),
-    class = "custom-disable"
-  )
+  lock_tab_inputs(tab_low, FALSE)
 
   # Mark tab as undone
   shinyjs::runjs(paste0(
@@ -13405,29 +13313,22 @@ edit_ui_changes <- function(
 # One-line hint above a declaration table. A long explanation (`details`, one
 # line each, then `note`) goes into the tooltip of an info icon, so the hint
 # itself stays within the table width.
-table_hint <- function(class, msg, details = NULL, note = NULL) {
-  has_details <- length(details) || length(note)
-  hint <- shiny::div(
-    class = paste(class, if (has_details) "table-hint-has-details"),
-    tabindex = if (has_details) "0",
-    shiny::icon("triangle-exclamation"),
-    shiny::span(class = "table-hint-text", as.character(msg)),
-    # Cue that the hint has details; the whole hint shows them on hover
-    if (has_details) {
-      shiny::span(class = "table-hint-details", shiny::icon("circle-info"))
-    }
-  )
-  if (!has_details) {
+table_hint <- function(state, msg, details = NULL, note = NULL) {
+  hint <- status_line(state, as.character(msg))
+  if (!length(details) && !length(note)) {
     return(hint)
   }
+  # The icon is the cue that the hint has details; the whole hint shows them
   bslib::tooltip(
-    hint,
+    hint |>
+      htmltools::tagAppendChild(shiny::icon("circle-info")) |>
+      htmltools::tagAppendAttributes(class = "has-hint", tabindex = "0"),
     shiny::tagList(
       lapply(details, shiny::div),
-      if (length(note)) shiny::div(class = "table-hint-note", note)
+      if (length(note)) shiny::div(class = "mt-2 fst-italic", note)
     ),
     placement = "bottom",
-    options = list(customClass = "table-hint-tooltip")
+    options = list(customClass = "tooltip-wide")
   )
 }
 
@@ -13515,7 +13416,7 @@ table_observe <- function(
         output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
           if (!is.null(attr(check, "warning"))) {
             table_hint(
-              "table-hint table-hint-orange",
+              "warn",
               attr(check, "warning"),
               details = attr(check, "details"),
               note = attr(check, "note")
@@ -13544,14 +13445,9 @@ table_observe <- function(
       )
       local({
         msg <- table_check
-        hint_class <- if (grepl("^Duplicated", msg)) {
-          "table-hint table-hint-orange"
-        } else {
-          "table-hint table-hint-red"
-        }
         output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
           table_hint(
-            hint_class,
+            if (grepl("^Duplicated", msg)) "warn" else "err",
             msg,
             details = attr(msg, "details"),
             note = attr(msg, "note")
@@ -14226,53 +14122,6 @@ key_symbols <- function(key, levels = NULL) {
   )
   stats::setNames(out, as.character(levels))
 }
-
-# JS function for conversion process tracking
-#' @export
-conversion_tracking_js <- "
-    var el = document.getElementById('%s');
-    var btn = document.getElementById('%s');
-    
-    el.innerHTML = '';
-    btn.style.setProperty('display', 'none', 'important'); 
-    var isAutoScrolling = false;
-
-    el.doAutoScroll = function() {
-      // Check if user is near bottom
-      var isAtBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 150;
-      
-      if (isAtBottom) {
-        isAutoScrolling = true;
-        // Instant scroll is more reliable for high-frequency logs, 
-        // but if you want smooth, we use a 'double-tap' to ensure it hits bottom.
-        el.scrollTo({top: el.scrollHeight, behavior: 'auto'}); 
-        
-        // Brief timeout to prevent the onscroll event from flickering the button
-        setTimeout(function() { isAutoScrolling = false; }, 50);
-      }
-    };
-
-    el.onscroll = function() {
-      if (isAutoScrolling) return;
-
-      // Only scrollable if content is significantly larger than box (e.g. > 30px)
-      var isScrollable = el.scrollHeight > (el.clientHeight + 30);
-      var isAtBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 50;
-      
-      if (isScrollable && !isAtBottom) {
-        btn.style.display = 'block';
-      } else {
-        btn.style.display = 'none';
-      }
-    };
-
-    btn.onclick = function() {
-      isAutoScrolling = true;
-      el.scrollTo({top: el.scrollHeight, behavior: 'smooth'});
-      btn.style.display = 'none';
-      setTimeout(function() { isAutoScrolling = false; }, 500);
-    };
-  "
 
 # Unmatched [%] of the rows' samples as numbers (NA without the column): the
 # share of the spectrum no protein or complex peak explains, one value per
@@ -15677,12 +15526,19 @@ stats_boxplot <- function(
       if (length(nm) == 4 && diff(range(metric_vals_bp)) < 0.005) {
         sprintf("All values: %s%%", txt)
       } else {
-        sprintf("%s: %s%%", paste(nm, collapse = " = "), txt)
+        # A shared label takes two lines: the card can be narrow
+        sprintf(
+          "%s:%s%s%%",
+          paste(nm, collapse = " = "),
+          if (length(nm) > 1) "<br>" else " ",
+          txt
+        )
       }
     },
     character(1)
   )
-  min_gap_bp <- 0.075 * diff(y_range_bp)
+  min_gap_bp <- (if (any(lengths(label_groups) > 1)) 0.12 else 0.075) *
+    diff(y_range_bp)
   label_ys <- spread_label_positions(
     label_vals,
     min_gap = min_gap_bp,
@@ -15725,6 +15581,7 @@ stats_boxplot <- function(
         xshift = label_shift_px,
         text = txt,
         showarrow = FALSE,
+        align = "left",
         xanchor = "left",
         yanchor = "middle",
         font = sa_font

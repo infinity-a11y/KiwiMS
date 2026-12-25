@@ -437,12 +437,18 @@ test_that("every default the Settings modal resets has an input and is saved", {
   save_body <- body_of("save_settings_fields <- function\\(profile = NULL\\) \\{")
   expect_match(save_body, "current\\$deconv_peakthresh")
 
-  for (fn in c("do_reset_deconv", "do_reset_conv")) {
-    keys <- reset_body(fn)
+  # do_reset_deconv() loops over deconv_param_settings
+  box::use(app / logic / deconvolution_ui[deconv_param_settings])
+  resets <- list(
+    do_reset_deconv = paste0("settings_", names(deconv_param_settings)),
+    do_reset_conv = reset_body("do_reset_conv")
+  )
+  for (fn in names(resets)) {
+    keys <- resets[[fn]]
     expect_gt(length(keys), 0)
     for (key in keys) {
       expect_true(
-        grepl(paste0('ns\\("', key, '"\\)'), src),
+        grepl(paste0('(ns\\(|settings_number\\(\\s*)"', key, '"'), src),
         info = paste(fn, key, "has no input in the modal")
       )
       expect_true(

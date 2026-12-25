@@ -1,0 +1,477 @@
+// Buttons, inputs and the small parts every interface is made of
+
+// Text ----
+
+pre {
+  margin: 0;
+  background: rgb(255 255 255 / 65%);
+}
+
+code {
+  font-size: 0.85em;
+}
+
+// Explained by a tooltip
+.has-hint {
+  cursor: help;
+}
+
+// Buttons ----
+
+.btn {
+  --bs-btn-padding-y: 0.3rem;
+  --bs-btn-padding-x: 0.9rem;
+  --bs-btn-font-size: 0.9rem;
+  --bs-btn-border-radius: 4px;
+  --bs-btn-disabled-opacity: 0.45;
+}
+
+.btn-default:not(.btn-primary),
+[data-bs-theme="light"] .btn-default:not(.btn-primary) {
+  --bs-btn-color: var(--kiwi-ink);
+  --bs-btn-bg: rgb(255 255 255 / 55%);
+  --bs-btn-border-color: rgb(20 21 31 / 45%);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--kiwi-indigo);
+  --bs-btn-hover-border-color: var(--kiwi-indigo);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--kiwi-indigo);
+  --bs-btn-active-border-color: var(--kiwi-indigo);
+  --bs-btn-disabled-color: var(--kiwi-ink);
+  --bs-btn-disabled-bg: rgb(255 255 255 / 55%);
+  --bs-btn-disabled-border-color: rgb(20 21 31 / 45%);
+}
+
+// On the gradient
+.toolbar .btn-default:not(.btn-primary) {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: rgb(255 255 255 / 10%);
+  --bs-btn-border-color: rgb(255 255 255 / 50%);
+  --bs-btn-hover-color: var(--kiwi-ink);
+  --bs-btn-hover-bg: var(--kiwi-mint);
+  --bs-btn-hover-border-color: var(--kiwi-mint);
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-border-color: rgb(255 255 255 / 50%);
+}
+
+// Help, save, settings and export: the icon alone
+.icon-button,
+.icon-button.btn:not(.btn-primary) {
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-color: var(--kiwi-indigo);
+  --bs-btn-hover-bg: transparent;
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-border-color: transparent;
+
+  padding: 0;
+  border: 0;
+  font-size: 0.95rem;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.75;
+
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+  }
+}
+
+// Choices as a row of buttons (radioGroupButtons)
+.btn-group .radiobtn,
+.bs-actionsbox .btn {
+  --bs-btn-color: var(--kiwi-ink);
+  --bs-btn-bg: rgb(255 255 255 / 65%);
+  --bs-btn-border-color: rgb(20 21 31 / 45%);
+
+  white-space: nowrap;
+
+  &.active,
+  &:is(.btn-check:checked + *) {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--kiwi-violet);
+    --bs-btn-active-bg: var(--kiwi-violet);
+    --bs-btn-active-border-color: rgb(20 21 31 / 45%);
+  }
+}
+
+// Inputs ----
+
+.shiny-input-container {
+  :is(.workspace, .sidebar, .popover, .modal) & {
+    width: 100%;
+  }
+
+  :is(.workspace, .sidebar) & {
+    margin-bottom: 0;
+  }
+
+  .checkbox,
+  .radio,
+  .form-switch {
+    margin: 0;
+  }
+}
+
+.control-label,
+.form-label {
+  margin-bottom: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--bs-secondary-color);
+}
+
+// Label with the save and help buttons of its input at the right end
+.control-label:has(.label-tools) {
+  width: 100%;
+}
+
+.label-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.form-control,
+.selectize-control .selectize-input,
+.bootstrap-select > .dropdown-toggle.btn {
+  min-height: 2.2rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid rgb(20 21 31 / 35%);
+  border-radius: 4px;
+  background-color: #f1f3f1;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--kiwi-ink);
+  text-overflow: ellipsis;
+}
+
+.form-control:focus,
+.selectize-control .selectize-input.focus,
+.bootstrap-select > .dropdown-toggle.btn:focus {
+  border-color: var(--kiwi-indigo);
+  outline: 0;
+  box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
+}
+
+.form-control::placeholder {
+  color: rgb(20 21 31 / 50%);
+}
+
+.form-control:disabled,
+.selectize-control .selectize-input.disabled {
+  opacity: 0.5;
+}
+
+.form-check-input,
+.shiny-input-container :is(.checkbox, .radio, .radio-inline) input {
+  &:checked {
+    border-color: var(--kiwi-violet);
+    background-color: var(--kiwi-violet);
+  }
+}
+
+.custom-disable {
+  pointer-events: none;
+  opacity: 0.35;
+}
+
+.selectize-control {
+  margin-bottom: 0;
+
+  .selectize-input {
+    vertical-align: top;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+
+    > .item {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: bottom;
+    }
+  }
+
+  // A choice, not a search field: no text cursor
+  &.single .selectize-input {
+    padding-right: 1.8rem;
+  }
+
+  &.single .selectize-input input:not(:read-only) {
+    width: 0 !important; // set inline by selectize
+    opacity: 0;
+  }
+}
+
+.selectize-dropdown {
+  .option {
+    white-space: nowrap;
+  }
+
+  .selected {
+    background: var(--kiwi-indigo);
+    color: #fff;
+  }
+}
+
+// Never wider than the room it is given; the choice is cut instead
+.bootstrap-select {
+  width: 100% !important; // bootstrap-select's own rules are !important too
+
+  > .dropdown-toggle.btn:focus {
+    outline: 0 !important;
+  }
+
+  .filter-option-inner-inner {
+    text-overflow: ellipsis;
+  }
+
+  .dropdown-menu {
+    max-width: min(40rem, 80vw);
+    box-shadow: 0 0.3rem 1rem rgb(0 0 0 / 40%);
+
+    &.inner {
+      max-height: min(22rem, 45vh) !important; // set inline
+      box-shadow: none;
+    }
+
+    // Notes on an option ("No hits") at the right end, clear of the check mark
+    li a span.text {
+      display: flex;
+      gap: 1em;
+      align-items: baseline;
+      margin-right: 34px;
+
+      small.text-muted {
+        margin-left: auto;
+        white-space: nowrap;
+      }
+    }
+
+    li.selected.active small.text-muted {
+      color: inherit !important; // Bootstrap's utility
+    }
+  }
+
+  .bs-actionsbox .btn-group {
+    display: flex;
+    gap: 0.25rem;
+
+    .btn {
+      padding-inline: 0.3rem;
+    }
+  }
+}
+
+// As high as the field next to it
+.input-group-btn .btn-file {
+  height: 100%;
+}
+
+// Local files: read at once
+.shiny-file-input-progress {
+  display: none;
+}
+
+// A setting that does not apply to the current view
+.setting-off {
+  opacity: 0.45;
+  cursor: not-allowed;
+
+  > * {
+    pointer-events: none;
+  }
+
+  .custom-disable {
+    opacity: 1;
+  }
+}
+
+// Bars and lines ----
+
+// A row of controls, over the content (or below it: .toolbar-bottom)
+.toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem 1rem;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--kiwi-line);
+  background: var(--kiwi-shade);
+  color: #fff;
+
+  .btn {
+    min-height: 2.2rem;
+    white-space: nowrap;
+  }
+
+  pre {
+    background: rgb(20 21 31 / 45%);
+    color: inherit;
+  }
+
+  &.toolbar-bottom {
+    flex-wrap: nowrap;
+    border-top: 1px solid var(--kiwi-line);
+    border-bottom: 0;
+  }
+
+  // Controls share the row, action buttons keep their size
+  > .shiny-input-container {
+    flex: 1 1 9rem;
+    width: auto;
+    min-width: 0;
+  }
+
+  > .shiny-input-container:has(.checkbox) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-height: 2.2rem;
+  }
+
+  .status-line {
+    align-items: center;
+    min-height: 2.2rem;
+  }
+}
+
+.status-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  font-size: 0.9rem;
+
+  > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.status-ok > i {
+  color: var(--status-ok);
+}
+
+.status-warn > i {
+  color: var(--status-warn);
+}
+
+.status-err > i {
+  color: var(--status-err);
+}
+
+// Popovers ----
+
+.popover {
+  box-shadow: 0 0.4rem 1.6rem rgb(0 0 0 / 45%);
+
+  .shiny-input-container:not(:last-child) {
+    margin-bottom: 0.7rem;
+  }
+}
+
+// Entries of a hover list, each with a bar in the colour of its state
+.tip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.tip-item {
+  --tip: var(--kiwi-warn);
+
+  padding: 0.3rem 0 0.3rem 0.6rem;
+  border-left: 3px solid var(--tip);
+  line-height: 1.35;
+
+  &.tip-err {
+    --tip: var(--kiwi-err);
+  }
+
+  &.tip-info {
+    --tip: #a2a2f5;
+  }
+
+  &.tip-muted {
+    --tip: #b5b5b5;
+  }
+}
+
+.tip-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-weight: 600;
+  color: var(--tip);
+
+  > :first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.tip-count {
+  flex: none;
+  font-weight: 400;
+}
+
+// Long lists of short entries
+.tip-list-dense {
+  gap: 0.1rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+
+  .tip-item {
+    padding-block: 0;
+  }
+}
+
+.tooltip-wide {
+  --bs-tooltip-max-width: min(46rem, 90vw);
+}
+
+.export-buttons {
+  display: flex;
+  gap: 0.35rem;
+
+  > * {
+    flex: 1;
+    white-space: nowrap;
+  }
+}
+
+.tooltip-inner {
+  border: 1px solid rgb(255 255 255 / 12%);
+  box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 35%);
+  line-height: 1.4;
+  text-align: left;
+}
+
+// Plots ----
+
+.js-plotly-plot .plotly svg {
+  background: none !important; // set inline by plotly
+}
+
+.js-plotly-plot .plotly .modebar-group {
+  background: rgb(0 0 0 / 50%) !important; // set by a <style> of the plot
+
+  .modebar-btn .icon path {
+    fill: rgb(255 255 255 / 75%) !important; // likewise
+  }
+}
+
+// Copies drawn for an export
+.plotly-dl-offscreen {
+  position: absolute;
+  left: -9999px;
+}

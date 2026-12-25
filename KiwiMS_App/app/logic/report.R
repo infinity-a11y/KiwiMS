@@ -444,7 +444,7 @@ report_toggle <- function(ns, id) {
   bslib::tooltip(
     shiny$tags$button(
       type = "button",
-      class = "report-toggle",
+      class = "btn icon-button report-toggle",
       `data-report` = ns(id),
       `data-ns` = ns(""),
       `aria-pressed` = tolower(on),
@@ -539,20 +539,18 @@ report_server <- function(
             class = "report-dialog",
             `data-state` = "options",
             shiny$div(
-              class = "report-options",
+              `data-show` = "options",
               shiny$div(
                 class = "report-fields",
-                shiny$textInput(ns("report_title"), "Title", title(), "100%"),
+                shiny$textInput(ns("report_title"), "Title", title()),
                 shiny$textInput(
                   ns("report_author"),
                   "Author",
-                  read_user_settings()$report_author %||% "",
-                  "100%"
+                  read_user_settings()$report_author %||% ""
                 ),
                 shiny$textAreaInput(
                   ns("report_description"),
                   "Description",
-                  width = "100%",
                   rows = 2,
                   placeholder = "Optional, shown below the title"
                 )
@@ -566,7 +564,6 @@ report_server <- function(
                   choices = pick$choices,
                   selected = picked_now(name, pick),
                   multiple = TRUE,
-                  width = "100%",
                   options = pickerOptions(
                     actionsBox = TRUE,
                     liveSearch = length(pick$choices) > 10,
@@ -580,6 +577,7 @@ report_server <- function(
             ),
             shiny$div(
               class = "report-progress",
+              `data-show` = "running",
               progressBar(
                 ns("report_progress"),
                 value = 0,
@@ -589,6 +587,7 @@ report_server <- function(
             ),
             shiny$div(
               class = "report-done",
+              `data-show` = "done",
               shiny$icon("circle-check"),
               shiny$div(
                 shiny$tags$b("Report created."),
@@ -601,14 +600,12 @@ report_server <- function(
               )
             )
           ),
-          # The dialog opens in the options state, so the buttons of the other
-          # two states start hidden. From then on static/js/report.js sets the
-          # display of every one of them on each state change.
+          # data-show: the state of the dialog a button belongs to
           footer = shiny$tagList(
             footer_button("options", shiny$modalButton("Dismiss")),
             footer_button(
               "options",
-              shiny$actionButton(ns("report_generate"), "Create", class = "load-db")
+              shiny$actionButton(ns("report_generate"), "Create", class = "btn-primary")
             ),
             footer_button(
               "running",
@@ -621,7 +618,7 @@ report_server <- function(
             ),
             footer_button(
               "done",
-              shiny$actionButton(ns("report_open"), "Open", class = "load-db")
+              shiny$actionButton(ns("report_open"), "Open", class = "btn-primary")
             )
           )
         )
@@ -789,12 +786,7 @@ report_server <- function(
 
 # A button of the dialog footer, shown in one state of the dialog
 footer_button <- function(state, button) {
-  shiny$div(
-    class = "modal-button report-footer",
-    `data-show` = state,
-    style = if (state != "options") "display:none",
-    button
-  )
+  shiny$div(`data-show` = state, button)
 }
 
 # The elements as check boxes, by group. They and the toggles of the card

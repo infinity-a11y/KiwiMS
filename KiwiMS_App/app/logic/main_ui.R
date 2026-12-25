@@ -5,16 +5,21 @@ box::use(
   shiny,
 )
 
-# GPL-3 requires KiwiMS to make its license text available to users of the
-# app, not just to whoever reads the repo - this is what backs the "License"
-# nav entry. The installer copies LICENSE next to the app (setup_script.iss,
-# [Files]) and the launcher (dev/launcher/KiwiMS.Launcher.cs) runs R with that directory as its working directory,
-# so an installed session always finds it. A missing file here therefore means
-# either a dev checkout running without KIWIMS_DEV_MODE set (LICENSE lives only
-# at the repo root, one level above KiwiMS_App) or a damaged install - read
-# defensively either way instead of letting readLines() throw a raw warning
-# into every session's log, and never leave the notice blank: falling back to
-# the canonical GPL text is itself part of satisfying the requirement.
+box::use(
+  app / logic / help_modal[help_note],
+)
+
+# GPL-3 requires KiwiMS to make its license text available to users of the app,
+# not just to whoever reads the repo - this is what backs the "License" nav
+# entry. The installer copies LICENSE next to the app (setup_script.iss,
+# [Files]) and the launcher (dev/launcher/KiwiMS.Launcher.cs) runs R with that
+# directory as its working directory, so an installed session always finds it. A
+# missing file here therefore means either a dev checkout running without
+# KIWIMS_DEV_MODE set (LICENSE lives only at the repo root, one level above
+# KiwiMS_App) or a damaged install - read defensively either way instead of
+# letting readLines() throw a raw warning into every session's log, and never
+# leave the notice blank: falling back to the canonical GPL text is itself part
+# of satisfying the requirement.
 license_text <- function(path = "LICENSE") {
   fallback <- paste(
     "LICENSE file not found in the installation folder.",
@@ -44,14 +49,9 @@ license_text <- function(path = "LICENSE") {
 #' @export
 licence_modal_body <- function() {
   shiny$div(
-    style = "font-size: 14px;",
-    shiny$tags$p("KiwiMS is released under the following license:"),
-    shiny$tags$pre(
-      style = paste0(
-        "height: 400px; overflow-y: scroll; background-color: #f8f9fa;",
-        " font-size: 11px; padding: 30px; border: 1px solid #ddd;",
-        " width: fit-content; margin: 0; justify-self: center;"
-      ),
+    shiny$p("KiwiMS is released under the following license:"),
+    shiny$pre(
+      class = "licence-text",
       if (Sys.getenv("KIWIMS_DEV_MODE") != "TRUE") {
         license_text()
       }
@@ -62,7 +62,6 @@ licence_modal_body <- function() {
 #' @export
 unidec_modal_body <- function() {
   shiny$div(
-    style = "font-size: 14px;",
     shiny$HTML(
       '
 <p>The deconvolution and peak picking algorithms within this software are powered by
@@ -72,44 +71,24 @@ unidec_modal_body <- function() {
 <p>We gratefully acknowledge the work of <b>Marty et al.</b> in developing these
 Bayesian deconvolution methods.</p>
 
-<hr style="margin: 1rem 0;">
+<hr>
 
-<h5 style="color: #2c3e50;">Citation Request</h5>
+<h5>Citation Request</h5>
 <p>If you utilize the deconvolution or peak picking results from this software in
 your research or publications, the authors of UniDec request that you cite their original paper:</p>
-
-<div style="background-color: #f8f9fa; padding: 15px; border-left: 5px solid #007bff; margin-bottom: 10px;">
-  M. T. Marty, A. J. Baldwin, E. G. Marklund, G. K. A. Hochberg, J. L. P. Benesch, C. V. Robinson.
-  <br><b>"UniDec: Universal Deconvolution of Mass and Ion Mobility Spectra."</b>
-  <br><i>Anal. Chem.</i> 2015, 87, 4370-4376.
-</div>
 '
     ),
+    help_note(shiny$HTML(
+      'M. T. Marty, A. J. Baldwin, E. G. Marklund, G. K. A. Hochberg, J. L. P. Benesch, C. V. Robinson.
+<br><b>"UniDec: Universal Deconvolution of Mass and Ion Mobility Spectra."</b>
+<br><i>Anal. Chem.</i> 2015, 87, 4370-4376.'
+    )),
     shiny$div(
-      shiny$tags$textarea(
-        id = "bibtex_unidec",
-        readonly = "readonly",
-        style = paste0(
-          "width: 100%; height: 140px; font-family: monospace; font-size: 12px;",
-          " background-color: #f4f4f4; padding: 10px;",
-          " resize: none; border: 1px solid #ccc; border-radius: 4px;"
-        ),
-        "@article{Marty2015UniDec,
-  author = {Marty, Michael T. and Baldwin, Andrew J. and Marklund, Erik G. and Hochberg, Georg K. A. and Benesch, Justin L. P. and Robinson, Carol V.},
-  title = {UniDec: Universal Deconvolution of Mass and Ion Mobility Spectra},
-  journal = {Analytical Chemistry},
-  volume = {87},
-  number = {8},
-  pages = {4370-4376},
-  year = {2015},
-  doi = {10.1021/acs.analchem.5b00140}
-}"
-      ),
+      class = "text-end mb-2",
       shiny$tags$button(
         "Copy",
         id = "copy_btn",
         class = "btn btn-default btn-sm",
-        style = "position: absolute; bottom: 40px; right: 2.5rem; z-index: 10; opacity: 0.8;",
         onclick = "
 var textArea = document.getElementById('bibtex_unidec');
 textArea.select();
@@ -119,33 +98,42 @@ btn.innerHTML = 'Copied!';
 setTimeout(function(){ btn.innerHTML = 'Copy'; }, 2000);
 "
       )
+    ),
+    shiny$tags$textarea(
+      id = "bibtex_unidec",
+      readonly = "readonly",
+      rows = 14,
+      class = "form-control font-monospace",
+      "@article{Marty2015UniDec,
+  author = {Marty, Michael T. and Baldwin, Andrew J. and Marklund, Erik G. and Hochberg, Georg K. A. and Benesch, Justin L. P. and Robinson, Carol V.},
+  title = {UniDec: Universal Deconvolution of Mass and Ion Mobility Spectra},
+  journal = {Analytical Chemistry},
+  volume = {87},
+  number = {8},
+  pages = {4370-4376},
+  year = {2015},
+  doi = {10.1021/acs.analchem.5b00140}
+}"
     )
   )
 }
 
 #' @export
 update_modal_body <- function(local_version, release, message, link, hint) {
-  shiny$fluidRow(
-    shiny$br(),
-    shiny$column(
-      width = 11,
-      shiny$fluidRow(
-        shiny$column(width = 6, shiny$p("Current Version")),
-        shiny$column(width = 6, shiny$p(local_version, style = "font-style: italic"))
-      ),
-      shiny$fluidRow(
-        shiny$column(width = 6, shiny$p("Release date")),
-        shiny$column(width = 6, shiny$p(release, style = "font-style: italic"))
-      ),
-      shiny$br(),
-      shiny$fluidRow(
-        shiny$column(
-          width = 12,
-          shiny$h6(message, style = "font-weight: bold"),
-          shiny$p(shiny$HTML(hint), style = "font-style: italic; margin-top: 1rem;"),
-          shiny$tags$a(href = link, link, target = "_blank")
-        )
-      )
+  detail <- function(label, value) {
+    shiny$tagList(
+      shiny$div(class = "col-6", label),
+      shiny$div(class = "col-6 fst-italic", value)
     )
+  }
+  shiny$div(
+    shiny$div(
+      class = "row g-3 mb-4",
+      detail("Current Version", local_version),
+      detail("Release date", release)
+    ),
+    shiny$p(class = "fw-bold", message),
+    shiny$p(class = "fst-italic", shiny$HTML(hint)),
+    shiny$a(href = link, link, target = "_blank")
   )
 }

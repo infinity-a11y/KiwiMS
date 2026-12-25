@@ -3,7 +3,7 @@
 # Building blocks of the Help modals. Every Help button of the app opens one of
 # these, so they share one layout: a page-like dialog that is as tall as its
 # content and never taller than the window, with sections, definition lists,
-# notes and display formulas styled alike (.help-modal in main.scss). The
+# notes and display formulas styled alike (_help.scss). The
 # content of the modals lives in help_pages.R.
 #
 # Formulas are plain HTML (fraction bars, sub- and superscripts) rather than
