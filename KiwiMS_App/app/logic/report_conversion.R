@@ -681,6 +681,9 @@ conv_kinetics <- function(ctx, key) {
   species_fits <- function() {
     if (is.null(fits)) {
       fit <- if (identical(key, ctx$current_complex)) ctx$proteoform_fit
+      if (!length(excluded)) {
+        fit <- fit %||% rl$proteoform_fit
+      }
       fit <- fit %||% proteoform_kinetics(
         rl$kinetics_hits,
         units = vapply(

@@ -5138,8 +5138,11 @@ server <- function(
 
             # Fitting every proteoform takes seconds, and Shiny sends the outputs
             # of a flush together: the panel is shown with the pooled fit first
-            # and the curve redrawn with the overlay once it is on screen.
-            kobs_overlay_due <- shiny::reactiveVal(!show_proteoforms)
+            # and the curve redrawn with the overlay once it is on screen. Not
+            # needed for the complex fitted during the run.
+            kobs_overlay_due <- shiny::reactiveVal(
+              !show_proteoforms || !is.null(result_list$proteoform_fit)
+            )
 
             output$kobs_plot <- plotly::renderPlotly({
               shiny::req(result_list)
@@ -5222,6 +5225,14 @@ server <- function(
               # pooled fit currently includes, so both compare like for like
               proteoform_fit <- shiny::reactive({
                 select <- conversion_vars$select_concentration
+                # Fitted during the run (add_proteoform_fit())
+                if (
+                  !is.null(result_list$proteoform_fit) &&
+                    is.null(conversion_vars$modified_results) &&
+                    all(select)
+                ) {
+                  return(result_list$proteoform_fit)
+                }
                 proteoform_kinetics(
                   result_list$hits_summary,
                   units = c(

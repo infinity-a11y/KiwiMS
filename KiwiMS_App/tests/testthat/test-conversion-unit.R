@@ -54,6 +54,7 @@ box::use(
     render_hits_table,
     render_hits_view,
     select_complex_kinetics,
+    add_proteoform_fit,
     stats_boxplot,
     stats_histogram,
     stats_scatter,
@@ -1209,6 +1210,29 @@ test_that("the kinetics shown are those of the picked complex", {
   expect_null(picked$kinact_ki_result)
   expect_equal(picked$kinetics_hits, "hits A")
   expect_equal(picked$kinetics_complex$reason, "no fit")
+})
+
+test_that("a proteoform fit of the run stays with its complex", {
+  result_list <- select_complex_kinetics(list(kinetics = list(
+    "P + A" = list(binding_kobs_result = "kobs", proteoform_fit = "fit"),
+    "P + B" = list(binding_kobs_result = "kobs")
+  )))
+  expect_equal(result_list$proteoform_fit, "fit")
+  expect_null(select_complex_kinetics(result_list, "P + B")$proteoform_fit)
+
+  # Nothing to fit, and a fit that fails, leave the run as it is
+  none <- list(binding_kobs_result = NULL)
+  expect_identical(add_proteoform_fit(none, "c", "u"), none)
+  broken <- select_complex_kinetics(list(kinetics = list(
+    "P + A" = list(
+      binding_kobs_result = list(kobs_result_table = data.frame(a = 1)),
+      hits = "no table"
+    )
+  )))
+  units <- c(Concentration = "µM", Time = "min")
+  expect_null(
+    add_proteoform_fit(broken, c("Conc.", "Time"), units)$proteoform_fit
+  )
 })
 
 test_that("the kinetics log of a complex closes its branches", {

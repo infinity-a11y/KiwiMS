@@ -5969,8 +5969,40 @@ select_complex_kinetics <- function(result_list, key = NULL) {
   result_list$binding_kobs_result <- k$binding_kobs_result
   result_list$kinact_ki_result <- k$kinact_ki_result
   result_list$kinetics_hits <- k$hits
+  result_list$proteoform_fit <- k$proteoform_fit
   result_list$kinetics_complex <- k[c("protein", "compound", "reason")]
   result_list$kinetics_complex$key <- key
+  result_list
+}
+
+# Fits the proteoforms of the selected complex as part of the run, so that its
+# Kinetics panel and the report need not. Only of that complex: every further
+# one would add seconds to the run, and is fitted once it is picked. Over all
+# fitted concentrations, the selection the panel opens with.
+#' @export
+add_proteoform_fit <- function(result_list, conc_time, units) {
+  kobs <- result_list$binding_kobs_result
+  if (is.null(kobs)) {
+    return(result_list)
+  }
+
+  # proteoform_kinetics() takes the column names of the displayed hits
+  conc_time <- sub("^Concentration", "Conc.", conc_time)
+  names(conc_time) <- names(units)
+  key <- result_list$kinetics_complex$key
+  # Without a fit here the panel runs its own
+  fit <- tryCatch(
+    proteoform_kinetics(
+      result_list$kinetics_hits,
+      units = units,
+      conc_time = conc_time,
+      concentrations_select = rownames(kobs$kobs_result_table),
+      settings = result_list$kinact_ki_result$Settings
+    ),
+    error = function(e) NULL
+  )
+  result_list$kinetics[[key]]$proteoform_fit <- fit
+  result_list$proteoform_fit <- fit
   result_list
 }
 
