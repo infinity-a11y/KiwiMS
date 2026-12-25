@@ -65,7 +65,13 @@ column_synonyms <- list(
     "cat", "sku", "productid", "productnumber", "vendorid", "enaminid",
     "idnumber"
   ),
-  smiles = c("smiles", "canonicalsmiles", "isomericsmiles", "structure", "smi"),
+  # connectivitysmiles is PubChem's current name for what it used to call
+  # CanonicalSMILES. Both spellings are in circulation -- a CSV downloaded
+  # last year has one header and the same request today has the other --
+  # and a compound whose SMILES is not recognised has no warhead guess and
+  # therefore no mass shift, which is the number the campaign exists for.
+  smiles = c("smiles", "canonicalsmiles", "connectivitysmiles",
+             "isomericsmiles", "structure", "smi"),
   inchikey = c("inchikey", "inchi key", "standardinchikey"),
   formula = c(
     "formula", "molecularformula", "molformula", "chemicalformula",
