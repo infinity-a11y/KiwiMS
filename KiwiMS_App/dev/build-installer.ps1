@@ -47,6 +47,23 @@ foreach ($required in @(
     }
 }
 
+# The library is copied into the installer as it stands, so a package that is
+# recorded in renv.lock but was never installed here does not fail the build -
+# it fails on the end user's machine, at startup, with "there is no package
+# called X". Compare the two before building rather than after shipping.
+$recorded = (Get-Content (Join-Path $appRoot 'renv.lock') -Raw |
+    ConvertFrom-Json).Packages.PSObject.Properties.Name
+$installed = Get-ChildItem -Directory -Recurse -Depth 4 -Path `
+        (Join-Path $appRoot 'renv\library'), (Join-Path $appRoot 'R-Portable\library') |
+    Where-Object { Test-Path (Join-Path $_.FullName 'DESCRIPTION') } |
+    Select-Object -ExpandProperty Name -Unique
+$missing = @($recorded | Where-Object { $installed -notcontains $_ })
+if ($missing.Count) {
+    Write-Host "[ERROR] Recorded in renv.lock but not installed: $($missing -join ', ')" -ForegroundColor Red
+    Write-Host "        Run: Rscript -e `"renv::restore()`"" -ForegroundColor Red
+    exit 1
+}
+
 # --- VC++ redistributable ------------------------------------------------------
 # setup_script.iss bundles setup\VC_redist.x64.exe into the installer and runs it
 # during post-install - the portable Python and conda-unpack.exe need
