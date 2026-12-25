@@ -20,6 +20,7 @@ box::use(
     read_uploaded_file,
     run_complexes,
     select_complex_kinetics,
+    add_proteoform_fit,
     summarize_hits
   ],
   app / logic / helper_functions[
@@ -334,6 +335,11 @@ kit_run <- function(
           kit_conc_time,
           kit_units
         )
+        r <- add_proteoform_fit(
+          select_complex_kinetics(r),
+          kit_conc_time,
+          kit_units
+        )
       }
       r
     },
@@ -365,7 +371,10 @@ kit_complex_summary <- function(entry) {
   }
   # Each species fitted on the hits of the complex, over the fitted
   # concentrations (the 0 µM controls are not among them)
-  prot <- if (!is.null(entry$binding_kobs_result)) {
+  prot <- if (!is.null(entry$proteoform_fit)) {
+    # Of the complex shown first, fitted during the run
+    entry$proteoform_fit
+  } else if (!is.null(entry$binding_kobs_result)) {
     suppressMessages(proteoform_kinetics(
       entry$hits,
       units = kit_units,

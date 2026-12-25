@@ -190,10 +190,9 @@ kinact_ki_concentrations_panel <- function(
         "conc_tab_spectra",
         export = "conc_tab_spectra",
         help = "mass_spectra_tooltip_bttn",
-        settings = choice_buttons(
-          ns("conc_tab_kind"),
-          "View",
-          c("Cubic", "Planar")
+        settings = shiny::tagList(
+          choice_buttons(ns("conc_tab_kind"), "View", c("Cubic", "Planar")),
+          input_switch(ns("conc_tab_fit"), "Fit Mass Range", TRUE)
         )
       ),
       plot_card(
@@ -746,6 +745,7 @@ overview_results_panel <- function(
             c("Cubic", "Planar")
           ),
           sort_binding_switch("overview_spectrum_sort_binding"),
+          input_switch(ns("overview_spectrum_fit"), "Fit Mass Range", TRUE),
           input_switch(
             ns("overview_spectrum_labels"),
             "Show Labels",
@@ -889,6 +889,7 @@ binding_results_ui <- function(
           report = shiny::uiOutput(ns("sample_report_toggle"), inline = TRUE),
           help = "annotated_spectrum_tooltip_bttn",
           settings = shiny::tagList(
+            input_switch(ns("sample_view_spectrum_fit"), "Fit Mass Range", TRUE),
             input_switch(ns("sample_view_spectrum_diff"), "Show Distance", TRUE),
             input_switch(ns("sample_view_spectrum_annotation"), "Annotate Mass"),
             input_switch(ns("sample_view_spectrum_unmatched"), "Show Unmatched")

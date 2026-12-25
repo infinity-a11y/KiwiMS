@@ -332,6 +332,8 @@ spectrum_settings <- function(ns) {
       class = "decon-settings-all",
       input_switch(ns("spectrum_symbols_all"), "Show Symbols")
     ),
+    # No effect on the raw m/z view
+    input_switch(ns("spectrum_fit"), "Fit Mass Range", TRUE),
     # The sample's metrics, or their mean and SD for "Show All"
     input_switch(ns("spectrum_metrics"), "Show Metrics", TRUE),
     # The run's deconvolution settings, the same for every spectrum

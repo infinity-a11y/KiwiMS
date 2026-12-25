@@ -180,6 +180,20 @@ ui <- function(id) {
           get_kiwims_version()["version"]
         )
       ),
+      # WebGL plots: layering, context limit, SVG fallback, mass range
+      shiny$tags$script(
+        src = paste0(
+          "static/js/webgl.js?v=",
+          get_kiwims_version()["version"]
+        )
+      ),
+      # Two things of Shiny that made every change of the page costly
+      shiny$tags$script(
+        src = paste0(
+          "static/js/style_cost.js?v=",
+          get_kiwims_version()["version"]
+        )
+      ),
       # Report dialog and the include toggles of the card headers
       shiny$tags$script(
         src = paste0(
@@ -1618,6 +1632,8 @@ ui <- function(id) {
           // the offscreen figure attached to the page, with nothing said.
           console.error('KiwiMS plot export failed:', err);
         }).then(function() {
+          // Gives the WebGL contexts back (static/js/webgl.js)
+          Plotly.purge(div);
           if (div.parentNode) document.body.removeChild(div);
           document.body.style.cursor = '';
         });

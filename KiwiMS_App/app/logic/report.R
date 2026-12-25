@@ -136,18 +136,29 @@ report_figure <- function(
   )
 }
 
-# figure_json(): Data and layout of a built plotly figure for the report ----
+# svg_traces(): The 2D WebGL traces of a figure as SVG, for files ----
+# A browser holds 16 WebGL canvases per page and an overlay takes three; as SVG
+# a line of this size draws well enough. A file also lacks the app's webgl.js,
+# which puts the lines behind the markers.
 #' @export
-figure_json <- function(x) {
-  data <- lapply(unname(x$data), function(trace) {
-    # A browser holds 16 WebGL canvases per page and an overlay takes three;
-    # as SVG a line of this size draws at least as fast
+svg_traces <- function(data) {
+  lapply(data, function(trace) {
     if (identical(trace$type, "scattergl")) {
       trace$type <- "scatter"
     }
+    trace
+  })
+}
+
+# figure_json(): Data and layout of a built plotly figure for the report ----
+#' @export
+figure_json <- function(x) {
+  data <- lapply(unname(svg_traces(x$data)), function(trace) {
     trace[setdiff(names(trace), "frame")]
   })
   layout <- x$layout
+  # Only the app switches between the views it holds
+  layout$meta <- NULL
   layout$width <- NULL
   layout$height <- NULL
   to_json(list(data = data, layout = layout))

@@ -21,7 +21,7 @@ box::use(
 )
 
 box::use(
-  app / logic / report[report_toggle],
+  app / logic / report[report_toggle, svg_traces],
   rlang[`%||%`],
 )
 
@@ -522,7 +522,10 @@ setup_plot_dl <- function(
       # picked theme's own background either way, and takes it twice - once on
       # the figure, once on the page behind it, so the two cannot disagree.
       background <- export_bg_color(dl_theme(), transparent = FALSE)
-      p <- layout(p, paper_bgcolor = background, plot_bgcolor = background)
+      p <- plotly_build(
+        layout(p, paper_bgcolor = background, plot_bgcolor = background)
+      )
+      p$x$data <- svg_traces(p$x$data)
       # save_widget_selfcontained() throws rather than write a half-inlined
       # file, and an error escaping a content function reaches the user only
       # as a failed browser download named after the output id - the symptom

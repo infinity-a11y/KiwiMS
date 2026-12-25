@@ -494,6 +494,12 @@ decon_spectrum_page <- function() {
       ),
       help_def("Annotate Mass", "Labels the peaks with their mass."),
       help_def(
+        "Fit Mass Range",
+        "Limits the mass axis to the detected peaks and all other signal of ",
+        "at least 5 % of the maximum. Off, it shows the whole Mass Range of ",
+        "the deconvolution. Without effect on Raw m/z."
+      ),
+      help_def(
         "Show Symbols",
         "Marks the detected peaks with a symbol. Off to begin with for ",
         "\"Show All\", where they would cover the spectra."
@@ -1244,6 +1250,12 @@ annotated_spectrum_page <- function() {
       "The deconvoluted spectrum with the assigned peaks marked: diamonds for ",
       "unbound protein species, circles for complexes, coloured like the ",
       "other plots."
+    ),
+    shiny::p(
+      shiny::strong("Fit Mass Range"),
+      " limits the mass axis to the detected peaks and all other signal of at ",
+      "least 5 % of the maximum. Off, it shows the whole mass range of the ",
+      "deconvolution."
     ),
     help_section(
       "Sample View",
@@ -2234,6 +2246,12 @@ conc_spectra_page <- function() {
         "Cubic / Planar",
         "(Settings) Spectra staggered one behind the other in 3D, or overlaid ",
         "in one plane."
+      ),
+      help_def(
+        "Fit Mass Range",
+        "(Settings) Limits the mass axis to the detected peaks and all other ",
+        "signal of at least 5 % of the maximum. Off, it shows the whole mass ",
+        "range of the deconvolution."
       )
     )
   )
