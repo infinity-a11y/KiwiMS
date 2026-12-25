@@ -101,7 +101,13 @@ column_synonyms <- list(
 )
 
 normalise_header <- function(x) {
-  gsub("[^a-z0-9]", "", tolower(trimws(as.character(x))))
+  out <- gsub("[^a-z0-9]", "", tolower(trimws(as.character(x))))
+  # PubChem prefixes every data field in its SDF with PUBCHEM_, so
+  # PUBCHEM_MOLECULAR_FORMULA missed `formula` and PUBCHEM_EXACT_MASS missed
+  # `mw_monoiso` -- an import straight from PubChem arrived with no formula
+  # and therefore no mass shift, which is the one number the campaign needs.
+  # Dropping the prefix costs nothing elsewhere: no synonym begins with it.
+  sub("^pubchem", "", out)
 }
 
 # guess_column_map(): data frame headers -> campaign column names ----
@@ -292,6 +298,24 @@ parse_sdf_record <- function(block) {
     out[["Title"]] <- title
   }
 
+  # The connection table, kept rather than skipped past.
+  #
+  # Everything below reads the "> <FIELD>" data and walks over the atom and
+  # bond block to get there -- so the coordinates were already in memory and
+  # were being thrown away. Keeping them costs one string per record and is
+  # the whole of the compound 3D view: NGL parses a molblock directly, and
+  # the viewer is already shipped for the protein structures.
+  #
+  # Stored as the vendor wrote it, through "M  END". Whether those
+  # coordinates are a real conformer or a flat 2D drawing is the file's
+  # business, not ours: PubChem's default SDF has z = 0 on every atom, its
+  # 3d record type does not, and a vendor catalogue is usually 2D. The
+  # viewer shows what the file said.
+  end <- which(trimws(block) == "M  END")
+  if (length(end) && end[1] >= 4L) {
+    out[[".molblock"]] <- paste(block[1:end[1]], collapse = "\n")
+  }
+
   i <- 1L
   n <- length(block)
   while (i <= n) {
@@ -341,6 +365,14 @@ apply_column_map <- function(df, map) {
     }
   }
   out$name <- blank_to_na(out$name)
+
+  # Carried rather than mapped. The molblock comes from the file's own
+  # structure, never from a column an operator could name, so it has no
+  # entry in column_synonyms and would otherwise be dropped with the rest
+  # of the unmapped columns.
+  if (".molblock" %in% names(df)) {
+    out$molblock <- as.character(df[[".molblock"]])
+  }
   out
 }
 

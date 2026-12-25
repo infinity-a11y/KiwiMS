@@ -867,6 +867,100 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       plain_table(cmp, page_length = 15)
     })
 
+    # ---- The compound a library drew for itself ---------------------------
+    #
+    # Only compounds imported from an SDF have coordinates: the file carried
+    # them and the importer now keeps them. A compound entered as a name, or
+    # as a bare SMILES, has none and gets no drawing -- which is the honest
+    # answer. Deriving a conformer from a SMILES needs a cheminformatics
+    # toolkit KiwiMS does not ship, and a fabricated conformer shown beside a
+    # real protein structure would read as a binding pose.
+    drawable_compounds <- reactive({
+      req(has_campaign())
+      tick()
+      campaign_query(
+        path(),
+        "SELECT c.compound_id, c.name, l.name AS library_name
+           FROM compound c LEFT JOIN compound_library l USING (library_id)
+          WHERE c.molblock IS NOT NULL AND LENGTH(c.molblock) > 0
+          ORDER BY l.name, c.name"
+      )
+    })
+
+    output$compound_controls <- renderUI({
+      cmp <- drawable_compounds()
+      if (!nrow(cmp)) {
+        return(NULL)
+      }
+      div(
+        class = "campaign-structure-controls",
+        selectInput(
+          ns("compound_pick"), "Compound", width = "100%",
+          choices = setNames(cmp$compound_id, cmp$name)
+        ),
+        selectInput(
+          ns("compound_style"), "Draw as", width = "100%",
+          choices = c("Ball and stick" = "ball+stick",
+                      "Licorice" = "licorice",
+                      "Spacefill" = "spacefill"),
+          selected = "ball+stick"
+        )
+      )
+    })
+
+    output$compound_view_ui <- renderUI({
+      cmp <- drawable_compounds()
+      if (!nrow(cmp)) {
+        return(div(
+          class = "campaign-empty",
+          p("No compound in this campaign carries a structure."),
+          p(tags$em(paste(
+            "Import a library from an SDF and its drawing comes with it.",
+            "A compound added by name or by SMILES has no coordinates,",
+            "and KiwiMS does not invent them."
+          )))
+        ))
+      }
+      div(
+        class = "campaign-structure",
+        NGLVieweR::NGLVieweROutput(ns("compound_view"), height = "430px")
+      )
+    })
+
+    output$compound_view <- NGLVieweR::renderNGLVieweR({
+      req(has_campaign(), input$compound_pick)
+      row <- campaign_query(
+        path(),
+        "SELECT molblock FROM compound WHERE compound_id = ?",
+        params = list(as.integer(input$compound_pick))
+      )
+      req(nrow(row))
+      block <- as.character(row$molblock[[1]])
+      req(nzchar(block))
+
+      # Two elements for the same reason as a protein structure: NGLVieweR
+      # reads a single short string with no newline as a PDB accession and
+      # goes to the network for it. A molblock always has newlines, but the
+      # guarantee should not rest on that.
+      NGLVieweR::NGLVieweR(c(block, ""), format = "sdf") |>
+        NGLVieweR::stageParameters(backgroundColor = dark_background) |>
+        NGLVieweR::addRepresentation(
+          isolate(input$compound_style) %||% "ball+stick",
+          param = list(name = "mol", colorScheme = "element")
+        )
+    })
+
+    observeEvent(input$compound_style, {
+      req(input$compound_style)
+      NGLVieweR::NGLVieweR_proxy("compound_view") |>
+        NGLVieweR::removeSelection("mol")
+      NGLVieweR::NGLVieweR_proxy("compound_view") |>
+        NGLVieweR::addSelection(
+          input$compound_style,
+          param = list(name = "mol", colorScheme = "element")
+        )
+    }, ignoreInit = TRUE)
+
     # ---- Correcting the library -------------------------------------------
     #
     # Everything else in this module only adds. A library imported under a
@@ -1800,6 +1894,11 @@ library_ui <- function(ns) {
                      icon = icon("trash-can"))
       ),
       DTOutput(ns("library_table"))
+    ),
+    nav_panel(
+      "Structure",
+      uiOutput(ns("compound_controls")),
+      uiOutput(ns("compound_view_ui"))
     ),
     nav_panel(
       "Add",

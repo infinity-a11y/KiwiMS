@@ -166,6 +166,7 @@ schema_statements <- function() {
        purity             REAL,
        lot                TEXT,
        notes              TEXT,
+       molblock           TEXT,
        UNIQUE (library_id, name)
      )",
 
@@ -574,9 +575,49 @@ campaign_schema_version <- function(path) {
 # silently ignore whichever tables this build does not know, and the operator
 # would see an incomplete campaign with no hint that anything was missing;
 # worse, the first write would save that incomplete picture back.
+# Columns added since a campaign may have been written, as table -> column ->
+# declaration. These are deliberately NOT a schema bump.
+#
+# A bump makes every campaign this build writes unopenable on an older
+# install, because migrate_campaign_db() refuses a file newer than itself --
+# far too high a price for one nullable column. An extra column costs an
+# older build nothing: every read in this module names its columns, so a
+# column it has never heard of is simply never selected.
+#
+# Only ever additive, and only ever nullable. A column that something
+# depends on being present is a bump, and belongs below with the rest.
+ADDED_COLUMNS <- list(
+  compound = c(molblock = "TEXT")
+)
+
+add_missing_columns <- function(con) {
+  for (table in names(ADDED_COLUMNS)) {
+    if (!DBI::dbExistsTable(con, table)) {
+      next
+    }
+    have <- DBI::dbListFields(con, table)
+    wanted <- ADDED_COLUMNS[[table]]
+    for (column in setdiff(names(wanted), have)) {
+      DBI::dbExecute(
+        con,
+        sprintf(
+          "ALTER TABLE %s ADD COLUMN %s %s", table, column, wanted[[column]]
+        )
+      )
+    }
+  }
+  invisible(NULL)
+}
+
 #' @export
 migrate_campaign_db <- function(path) {
   version <- campaign_schema_version(path)
+
+  # Before the version gate, because these run for a campaign already at the
+  # current version -- that is the whole point of keeping them out of it.
+  if (version > 0L && version <= CAMPAIGN_SCHEMA_VERSION) {
+    with_campaign_db(path, add_missing_columns)
+  }
 
   if (version > CAMPAIGN_SCHEMA_VERSION) {
     stop(

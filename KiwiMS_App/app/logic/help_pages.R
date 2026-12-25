@@ -2744,6 +2744,35 @@ campaign_structure_page <- function() {
   )
 }
 
+campaign_compound_structure_page <- function() {
+  help_modal(
+    "Compound structure",
+    shiny::p(
+      "A three-dimensional view of a compound, drawn from the coordinates ",
+      "its own file carried. Only compounds imported from an SDF appear ",
+      "here: the SDF format holds a connection table with coordinates ",
+      "alongside the data fields, and KiwiMS keeps it."
+    ),
+    help_section(
+      "Why some compounds are missing",
+      shiny::p(
+        "A compound added by name, or imported from a CSV or a SMILES ",
+        "list, has no coordinates. KiwiMS does not generate them. Turning ",
+        "a SMILES string into a three-dimensional conformer needs a ",
+        "cheminformatics toolkit the application does not ship, and a ",
+        "conformer invented here would be a guess at a shape -- shown ",
+        "beside a real protein structure, it would read as a binding pose."
+      )
+    ),
+    help_note(
+      "The drawing is the vendor's, not a prediction. Many catalogue SDFs ",
+      "are two-dimensional, with every atom at z = 0, so the molecule may ",
+      "appear flat. That is what the file says. PubChem serves a genuine ",
+      "conformer if you ask for its 3D record type."
+    )
+  )
+}
+
 campaign_sites_page <- function() {
   help_modal(
     "Candidate Modification Sites",
@@ -3039,6 +3068,7 @@ campaign_help <- list(
   help_target_structure = campaign_structure_page,
   help_target_sites = campaign_sites_page,
   help_library_compounds = campaign_compounds_page,
+  help_library_structure = campaign_compound_structure_page,
   help_library_add = campaign_add_compounds_page,
   help_library_import = campaign_import_page,
   help_plan_design = campaign_plan_design_page,
