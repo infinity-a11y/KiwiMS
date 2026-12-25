@@ -13,6 +13,7 @@ box::use(
       summarize_hits,
       complex_kinetics,
       select_complex_kinetics,
+      add_proteoform_fit,
       run_complexes,
       declaration_ambiguities,
       log_mass_ambiguities,
@@ -711,7 +712,11 @@ server <- function(
                   logical(1)
                 ))
                 kinact_ki_available(kinact_ki_check)
-                result_with_hits <- select_complex_kinetics(result_with_hits)
+                result_with_hits <- add_proteoform_fit(
+                  select_complex_kinetics(result_with_hits),
+                  conc_time = conc_time,
+                  units = units
+                )
               }
             },
             message = function(m) {
@@ -755,6 +760,13 @@ server <- function(
               sum(!is.na(result_with_hits$hits_summary$Compound)),
               "hit(s)"
             ))
+            # The Results Menu is rendered anew and opens on Summary. Until it
+            # reports that, the server would still hold the interface open at
+            # the last reset, and build that one first.
+            session$manageInputs(
+              stats::setNames(list("1"), ns("analysis_select")),
+              now = TRUE
+            )
             result_list(result_with_hits)
 
             # Save distinct protein - compound combinations/complexes, the
@@ -831,9 +843,6 @@ server <- function(
             class = "complex-picker-connector-color",
             asis = TRUE
           )
-
-          # Reset analysis interface selection to Relative Binding
-          shiny::updateRadioButtons(session, "analysis_select", selected = 2)
 
           # Reenable conversion parameter inputs
           shinyjs::enable("peak_tolerance")

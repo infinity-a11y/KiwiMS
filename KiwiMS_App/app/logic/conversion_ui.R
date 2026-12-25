@@ -192,6 +192,12 @@ kinact_ki_concentrations_panel <- function(
                         choices = c("Cubic", "Planar")
                       )
                     ),
+                    shinyWidgets::materialSwitch(
+                      ns("conc_tab_fit"),
+                      label = "Fit Mass Range",
+                      value = TRUE,
+                      right = TRUE
+                    ),
                     style = "margin-right: 20px;"
                   )
                 ),
@@ -1914,6 +1920,12 @@ overview_results_panel <- function(
                     ),
                     sort_binding_switch("overview_spectrum_sort_binding"),
                     shinyWidgets::materialSwitch(
+                      ns("overview_spectrum_fit"),
+                      label = "Fit Mass Range",
+                      value = TRUE,
+                      right = TRUE
+                    ),
+                    shinyWidgets::materialSwitch(
                       ns("overview_spectrum_labels"),
                       label = "Show Labels",
                       value = labels_show,
@@ -2216,6 +2228,12 @@ binding_results_ui <- function(
                   class = "box-header-settings-help",
                   card_settings_popover(
                     shiny::div(
+                      shinyWidgets::materialSwitch(
+                        ns("sample_view_spectrum_fit"),
+                        label = "Fit Mass Range",
+                        value = TRUE,
+                        right = TRUE
+                      ),
                       shinyWidgets::materialSwitch(
                         ns("sample_view_spectrum_diff"),
                         label = "Show Distance",

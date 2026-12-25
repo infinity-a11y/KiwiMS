@@ -2763,7 +2763,7 @@ div[data-value="Conversion"] .tab-pane {
   position: relative;
 }
 
-.kobs-val div:where(.shiny-html-output):has(> *).recalculating > * {
+.kobs-val div:where(.shiny-html-output).recalculating > * {
   opacity: 1 !important;
 }
 

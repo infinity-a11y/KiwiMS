@@ -54,6 +54,7 @@ box::use(
     render_hits_table,
     render_hits_view,
     select_complex_kinetics,
+    add_proteoform_fit,
     stats_boxplot,
     stats_histogram,
     stats_scatter,
@@ -1211,6 +1212,29 @@ test_that("the kinetics shown are those of the picked complex", {
   expect_equal(picked$kinetics_complex$reason, "no fit")
 })
 
+test_that("a proteoform fit of the run stays with its complex", {
+  result_list <- select_complex_kinetics(list(kinetics = list(
+    "P + A" = list(binding_kobs_result = "kobs", proteoform_fit = "fit"),
+    "P + B" = list(binding_kobs_result = "kobs")
+  )))
+  expect_equal(result_list$proteoform_fit, "fit")
+  expect_null(select_complex_kinetics(result_list, "P + B")$proteoform_fit)
+
+  # Nothing to fit, and a fit that fails, leave the run as it is
+  none <- list(binding_kobs_result = NULL)
+  expect_identical(add_proteoform_fit(none, "c", "u"), none)
+  broken <- select_complex_kinetics(list(kinetics = list(
+    "P + A" = list(
+      binding_kobs_result = list(kobs_result_table = data.frame(a = 1)),
+      hits = "no table"
+    )
+  )))
+  units <- c(Concentration = "µM", Time = "min")
+  expect_null(
+    add_proteoform_fit(broken, c("Conc.", "Time"), units)$proteoform_fit
+  )
+})
+
 test_that("the kinetics log of a complex closes its branches", {
   # Prerequisites failed: the k_obs step is the last one of the block
   skipped <- close_log_block(c(
@@ -1847,21 +1871,16 @@ test_that("the Overview distribution keeps the samples and compounds without a h
   both <- built("P", c("A", "B"))
   expect_equal(both$layout$xaxis$ticktext, c("A", "B"))
   bars <- Filter(function(t) identical(t$type, "bar"), both$data)
-  expect_equal(sum(vapply(bars, function(t) t$x[[1]] == 1, logical(1))), 2)
-  expect_true(all(vapply(
-    Filter(function(t) t$x[[1]] == 1, bars),
-    function(t) t$y[[1]] == 0,
-    logical(1)
-  )))
+  expect_length(bars, 1)
+  bar_x <- unlist(bars[[1]]$x)
+  of_b <- round(bar_x) == 1
+  expect_equal(sum(of_b), 2)
+  expect_true(all(unlist(bars[[1]]$y)[of_b] == 0))
   markers <- unmatched_trace(both)
   expect_length(markers, 1)
   expect_length(markers[[1]]$y, 5)
   # A marker sits over its own bar, not at the compound's centre
-  expect_setequal(round(unlist(markers[[1]]$x), 6), round(vapply(
-    Filter(function(t) !is.na(t$y[[1]]), bars),
-    function(t) t$x[[1]] + t$offset[[1]] + t$width[[1]] / 2,
-    numeric(1)
-  ), 6))
+  expect_setequal(round(unlist(markers[[1]]$x), 6), round(bar_x, 6))
 
   # A compound found nowhere is plotted on its own as well
   only_b <- built("P", "B")
@@ -1901,6 +1920,30 @@ test_that("the Overview distribution keeps the samples and compounds without a h
     expect_equal(fig$layout$yaxis$title$text, "Binding [%]")
   }
   expect_false(isTRUE(um_axis(both)$matches == "y"))
+})
+
+test_that("the Overview distribution draws all bars as one trace", {
+  view <- overview_run()$view
+  for (cmps in list("A", c("A", "B"))) {
+    for (variable in c("Samples", "Compounds")) {
+      data <- plotly::plotly_build(overview_compound_distribution(
+        view, "P", cmps,
+        color_variable = variable,
+        truncate_names = FALSE,
+        distribution_scale = "Maximum"
+      ))$x$data
+      bars <- Filter(function(t) identical(t$type, "bar"), data)
+      expect_length(bars, 1)
+      # Everything of a bar comes with it, one value each
+      n <- length(bars[[1]]$x)
+      for (part in list(
+        bars[[1]]$y, bars[[1]]$text, bars[[1]]$hovertemplate,
+        bars[[1]]$customdata, bars[[1]]$marker$color
+      )) {
+        expect_length(part, n)
+      }
+    }
+  }
 })
 
 test_that("the Overview distribution's Maximum range follows the bars alone", {
@@ -2544,4 +2587,34 @@ test_that("uM works wherever a concentration unit is read, in csv and xlsx", {
       expect_equal(config_units(res)$conc, "\u03bcM")
     }
   }
+})
+
+test_that("the spectra of several samples share one focus range", {
+  spectrum <- function(at) {
+    mass <- data.frame(mass = seq(10000, 60000, 5), intensity = 0.5)
+    mass$intensity[mass$mass == at] <- 100
+    list(mass = mass, highlight_peaks = mass[mass$mass == at, ])
+  }
+  data <- list(A = spectrum(20000), B = spectrum(21000))
+  figure <- function(cubic, fit) {
+    multiple_spectra(
+      NULL,
+      names(data),
+      cubic = cubic,
+      color_cmp = c(A = "#111111", B = "#222222"),
+      color_variable = "Samples",
+      plot_data = data,
+      fit_range = fit
+    )$x$layout
+  }
+  focus <- c(19750, 21250)
+
+  expect_equal(figure(FALSE, TRUE)$xaxis$range, focus)
+  expect_null(figure(FALSE, FALSE)$xaxis$range)
+  expect_equal(figure(TRUE, TRUE)$scene$xaxis$range, focus)
+  cubic <- figure(TRUE, FALSE)
+  expect_null(cubic$scene$xaxis$range)
+  expect_equal(cubic$meta$x_views$fit$scene.xaxis.range, focus)
+  # The labels of the sample axis are still found there
+  expect_length(cubic$meta$sample_labels, 2)
 })
