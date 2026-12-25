@@ -61,6 +61,7 @@ box::use(
     logic /
     campaign_db[app_version, campaign_counts, campaign_info, campaign_query,
                 with_campaign_tx],
+  app / logic / campaign_chem[warhead_choices],
   app / logic / campaign_import[
     add_compounds,
     add_target,
@@ -69,7 +70,12 @@ box::use(
     parse_compound_list,
     parse_fasta,
     prepare_library,
+    remove_compounds,
+    remove_library,
+    remove_target,
     sequence_mass,
+    update_compound,
+    update_target,
   ],
   app / logic / campaign_plan[
     campaign_progress,
@@ -307,6 +313,148 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
            FROM target ORDER BY role, name"
       )
       plain_table(tg)
+    })
+
+    # Same ordering as output$target_table, for the same reason: DT hands
+    # back a row index, not a key.
+    selected_target <- function() {
+      selected <- input$target_table_rows_selected
+      if (!length(selected)) {
+        toast_warn("Select a target in the table first.")
+        return(NULL)
+      }
+      rows <- campaign_query(
+        path(), "SELECT * FROM target ORDER BY role, name"
+      )
+      if (selected[1] > nrow(rows)) {
+        return(NULL)
+      }
+      rows[selected[1], ]
+    }
+
+    observeEvent(input$edit_target, {
+      req(has_campaign())
+      row <- selected_target()
+      req(row)
+
+      showModal(modalDialog(
+        title = sprintf("Edit %s", row$name),
+        size = "l",
+        easyClose = FALSE,
+        div(
+          textInput(ns("ed_name"), "Name", value = row$name,
+                    width = "100%"),
+          layout_column_wrap(
+            width = "200px",
+            selectInput(
+              ns("ed_role"), "Role",
+              choices = c("Primary target" = "primary",
+                          "Counter-screen" = "counterscreen"),
+              selected = row$role, width = "100%"
+            ),
+            textInput(ns("ed_uniprot"), "UniProt",
+                      value = na_blank(row$uniprot), width = "100%"),
+            textInput(ns("ed_gene"), "Gene",
+                      value = na_blank(row$gene), width = "100%"),
+            textInput(ns("ed_mass"), "Measured mass(es)",
+                      value = na_blank(row$declared_masses), width = "100%")
+          ),
+          textAreaInput(ns("ed_notes"), "Notes", width = "100%",
+                        height = "70px", value = na_blank(row$notes)),
+          p(class = "campaign-note", paste(
+            "The sequence and the structure are not editable. Either one",
+            "changes which residues are candidate sites, so replacing the",
+            "target is clearer than editing it in place."
+          ))
+        ),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton(ns("save_target_edit"), "Save", class = "btn-primary")
+        )
+      ))
+    })
+
+    observeEvent(input$save_target_edit, {
+      req(has_campaign())
+      row <- selected_target()
+      req(row)
+
+      name <- trimws(input$ed_name %||% "")
+      if (!nzchar(name)) {
+        toast_warn("Give the target a name.")
+        return()
+      }
+
+      ok <- tryCatch(
+        {
+          update_target(path(), row$target_id, list(
+            name = name,
+            role = input$ed_role %||% row$role,
+            uniprot = blank_na(input$ed_uniprot),
+            gene = blank_na(input$ed_gene),
+            declared_masses = blank_na(input$ed_mass),
+            notes = blank_na(input$ed_notes)
+          ))
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      removeModal()
+      if (ok) {
+        bump()
+        toast_ok(sprintf("%s updated", name))
+      }
+    })
+
+    observeEvent(input$remove_target, {
+      req(has_campaign())
+      row <- selected_target()
+      req(row)
+
+      showModal(modalDialog(
+        title = "Remove this target?",
+        size = "m",
+        easyClose = TRUE,
+        div(
+          p(sprintf(
+            "\"%s\" and its candidate sites will be removed.", row$name
+          )),
+          p(class = "campaign-note", paste(
+            "Plates and experiments that named this target keep their rows",
+            "and their results; only the link to the target is cleared."
+          ))
+        ),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton(ns("confirm_remove_target"), "Remove",
+                       class = "btn-danger")
+        )
+      ))
+    })
+
+    observeEvent(input$confirm_remove_target, {
+      req(has_campaign())
+      row <- selected_target()
+      removeModal()
+      req(row)
+
+      ok <- tryCatch(
+        {
+          remove_target(path(), row$target_id)
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      if (ok) {
+        bump()
+        toast_ok(sprintf("%s removed from the campaign", row$name))
+      }
     })
 
     output$target_detail <- renderUI({
@@ -717,6 +865,186 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ORDER BY l.name, c.name"
       )
       plain_table(cmp, page_length = 15)
+    })
+
+    # ---- Correcting the library -------------------------------------------
+    #
+    # Everything else in this module only adds. A library imported under a
+    # misread column mapping, or a warhead guessed wrongly from a SMILES,
+    # was previously in the campaign for good -- and the remedy an operator
+    # reaches for is starting the campaign again, which loses the
+    # experiments too.
+    #
+    # The row order here has to match output$library_table exactly, because
+    # DT reports a row index and the id is looked up by it.
+    library_rows <- function() {
+      campaign_query(
+        path(),
+        "SELECT c.compound_id, c.name, c.library_id, l.name AS library_name
+           FROM compound c LEFT JOIN compound_library l USING (library_id)
+          ORDER BY l.name, c.name"
+      )
+    }
+
+    selected_compound <- function() {
+      selected <- input$library_table_rows_selected
+      if (!length(selected)) {
+        toast_warn("Select a compound in the table first.")
+        return(NULL)
+      }
+      rows <- library_rows()
+      if (selected[1] > nrow(rows)) {
+        return(NULL)
+      }
+      rows[selected[1], ]
+    }
+
+    observeEvent(input$edit_compound, {
+      req(has_campaign())
+      row <- selected_compound()
+      req(row)
+
+      current <- campaign_query(
+        path(),
+        "SELECT warhead, delta_mass_monoiso FROM compound
+          WHERE compound_id = ?",
+        params = list(as.integer(row$compound_id))
+      )
+
+      showModal(modalDialog(
+        title = sprintf("Edit %s", row$name),
+        size = "m",
+        easyClose = FALSE,
+        div(
+          selectInput(
+            ns("edit_warhead"), "Warhead", width = "100%",
+            choices = warhead_choices(),
+            selected = current$warhead[[1]] %||% "other"
+          ),
+          numericInput(
+            ns("edit_delta"), "Mass shift [Da], if you know it",
+            value = current$delta_mass_monoiso[[1]], width = "100%"
+          ),
+          p(class = "campaign-note", paste(
+            "Changing the warhead recomputes the mass shift from the",
+            "formula. A number typed here overrides that: a measured adduct",
+            "outranks a predicted one."
+          ))
+        ),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton(ns("save_compound_edit"), "Save",
+                       class = "btn-primary")
+        )
+      ))
+    })
+
+    observeEvent(input$save_compound_edit, {
+      req(has_campaign())
+      row <- selected_compound()
+      req(row)
+
+      typed <- input$edit_delta
+      ok <- tryCatch(
+        {
+          update_compound(
+            path(), row$compound_id,
+            warhead = input$edit_warhead,
+            delta_mass_monoiso = if (isTruthy(typed) && is.finite(typed)) {
+              typed
+            } else {
+              NULL
+            }
+          )
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      removeModal()
+      if (ok) {
+        bump()
+        toast_ok(sprintf("%s updated", row$name))
+      }
+    })
+
+    observeEvent(input$remove_compound, {
+      req(has_campaign())
+      row <- selected_compound()
+      req(row)
+
+      ok <- tryCatch(
+        {
+          remove_compounds(path(), row$compound_id)
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      if (ok) {
+        bump()
+        toast_ok(sprintf("%s removed from the library", row$name))
+      }
+    })
+
+    # Removing a whole library is the one destructive action here big enough
+    # to be worth confirming: it takes every compound in it, and an operator
+    # who meant to remove one row would otherwise lose ten thousand.
+    observeEvent(input$remove_library, {
+      req(has_campaign())
+      row <- selected_compound()
+      req(row)
+
+      n <- campaign_query(
+        path(),
+        "SELECT COUNT(*) AS n FROM compound WHERE library_id = ?",
+        params = list(as.integer(row$library_id))
+      )$n[[1]]
+
+      showModal(modalDialog(
+        title = "Remove this library?",
+        size = "m",
+        easyClose = TRUE,
+        div(
+          p(sprintf(
+            "\"%s\" holds %d compound(s). Removing it removes all of them.",
+            row$library_name %||% "(unnamed)", n
+          )),
+          p(class = "campaign-note", paste(
+            "Experiments already registered keep their results: a",
+            "measurement stores the compound's name beside the link, so it",
+            "survives the compound being removed."
+          ))
+        ),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton(ns("confirm_remove_library"), "Remove",
+                       class = "btn-danger")
+        )
+      ))
+    })
+
+    observeEvent(input$confirm_remove_library, {
+      req(has_campaign())
+      row <- selected_compound()
+      removeModal()
+      req(row)
+
+      removed <- tryCatch(
+        remove_library(path(), row$library_id),
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          NULL
+        }
+      )
+      if (!is.null(removed)) {
+        bump()
+        toast_ok(sprintf("Library removed - %d compound(s)", removed))
+      }
     })
 
     # Compounds typed or pasted in, for the screens that do not start from a
@@ -1437,7 +1765,10 @@ target_ui <- function(ns) {
       div(
         class = "campaign-toolbar",
         actionButton(ns("add_target"), "Add target", icon = icon("plus"),
-                     class = "btn-primary")
+                     class = "btn-primary"),
+        actionButton(ns("edit_target"), "Edit selected", icon = icon("pen")),
+        actionButton(ns("remove_target"), "Remove selected",
+                     icon = icon("trash"))
       ),
       uiOutput(ns("target_detail")),
       DTOutput(ns("target_table"))
@@ -1454,7 +1785,22 @@ target_ui <- function(ns) {
 library_ui <- function(ns) {
   section_card(
     ns,
-    nav_panel("Compounds", DTOutput(ns("library_table"))),
+    nav_panel(
+      "Compounds",
+      # Above the table for the same reason as the Experiments toolbar: a
+      # full page of compounds fills the card, and a button under the table
+      # is one an operator has to scroll to find.
+      div(
+        class = "campaign-toolbar",
+        actionButton(ns("edit_compound"), "Edit selected",
+                     icon = icon("pen")),
+        actionButton(ns("remove_compound"), "Remove selected",
+                     icon = icon("trash")),
+        actionButton(ns("remove_library"), "Remove library",
+                     icon = icon("trash-can"))
+      ),
+      DTOutput(ns("library_table"))
+    ),
     nav_panel(
       "Add",
       textAreaInput(
@@ -1707,6 +2053,13 @@ parse_numbers <- function(text) {
 blank_na <- function(x) {
   x <- trimws(as.character(x %||% ""))
   if (!nzchar(x)) NA_character_ else x
+}
+
+# The other direction, for filling an edit dialog: a textInput given NA shows
+# the string "NA", which the operator then has to delete by hand.
+na_blank <- function(x) {
+  x <- as.character(x %||% "")
+  if (length(x) != 1L || is.na(x)) "" else x
 }
 
 toast_ok <- function(msg) {

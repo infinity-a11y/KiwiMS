@@ -34,7 +34,12 @@ box::use(
 box::use(
   app /
     logic /
-    campaign_chem[annotate_compounds, formula_mass, parse_formula],
+    campaign_chem[
+      annotate_compounds,
+      compound_delta_mass,
+      formula_mass,
+      parse_formula,
+    ],
   app /
     logic /
     campaign_db[
@@ -676,6 +681,231 @@ add_target <- function(
     path, "target_added", "target", as.character(target_id), name
   )
   target_id
+}
+
+# ---- taking things back out ---------------------------------------------
+#
+# A campaign accumulates for months, and everything above only adds to it.
+# Without these, a library imported under a misread column mapping is in that
+# campaign for good, and the only remedy is to start the campaign again --
+# which defeats the point of keeping one.
+#
+# Removing is safe here in a way it would not be in most schemas. Every
+# foreign key into target and compound from a table that holds a measurement
+# is ON DELETE SET NULL, and result_* rows carry the protein and compound as
+# plain text beside the key. So deleting a target or a compound costs the
+# link and never the reading: a measurement keeps its names, and the ranking
+# keeps the row.
+
+# remove_target(): delete a target and the sites listed for it ----
+# target_residue is ON DELETE CASCADE, so the candidate sites go with it;
+# plates and results that named the target keep their rows.
+#' @export
+remove_target <- function(path, target_id) {
+  name <- with_campaign_tx(path, function(con) {
+    row <- dbGetQuery(
+      con, "SELECT name FROM target WHERE target_id = ?",
+      params = list(as.integer(target_id))
+    )
+    if (!nrow(row)) {
+      stop("No such target in this campaign.", call. = FALSE)
+    }
+    dbExecute(
+      con, "DELETE FROM target WHERE target_id = ?",
+      params = list(as.integer(target_id))
+    )
+    row$name[[1]]
+  })
+
+  touch_campaign(path)
+  log_campaign_event(
+    path, "target_removed", "target", as.character(target_id), name
+  )
+  invisible(name)
+}
+
+# remove_library(): delete a library and every compound in it ----
+#' @export
+remove_library <- function(path, library_id) {
+  info <- with_campaign_tx(path, function(con) {
+    row <- dbGetQuery(
+      con,
+      "SELECT l.name AS name,
+              (SELECT COUNT(*) FROM compound c
+                WHERE c.library_id = l.library_id) AS n
+         FROM compound_library l
+        WHERE l.library_id = ?",
+      params = list(as.integer(library_id))
+    )
+    if (!nrow(row)) {
+      stop("No such library in this campaign.", call. = FALSE)
+    }
+    dbExecute(
+      con, "DELETE FROM compound_library WHERE library_id = ?",
+      params = list(as.integer(library_id))
+    )
+    list(name = row$name[[1]], n = as.integer(row$n[[1]]))
+  })
+
+  touch_campaign(path)
+  log_campaign_event(
+    path, "library_removed", "compound_library", as.character(library_id),
+    sprintf("%s - %d compound(s)", info$name, info$n)
+  )
+  invisible(info$n)
+}
+
+# remove_compounds(): delete named compounds, leaving their library ----
+#' @export
+remove_compounds <- function(path, compound_ids) {
+  ids <- unique(as.integer(compound_ids))
+  ids <- ids[!is.na(ids)]
+  if (!length(ids)) {
+    return(invisible(0L))
+  }
+
+  placeholders <- paste(rep("?", length(ids)), collapse = ", ")
+  removed <- with_campaign_tx(path, function(con) {
+    dbExecute(
+      con,
+      sprintf(
+        "DELETE FROM compound WHERE compound_id IN (%s)", placeholders
+      ),
+      params = as.list(ids)
+    )
+  })
+
+  if (removed > 0L) {
+    touch_campaign(path)
+    log_campaign_event(
+      path, "compounds_removed", "compound", NA_character_,
+      sprintf("%d compound(s)", removed)
+    )
+  }
+  invisible(as.integer(removed))
+}
+
+# ---- correcting what is already there ------------------------------------
+
+# update_compound(): fix a compound's warhead or its mass shift ----
+#
+# The warhead is the field most often wrong after an import, because it is
+# guessed from a SMILES when the vendor did not state it, and the mass shift
+# follows from it. Setting the warhead therefore recomputes the adduct from
+# the formula, exactly as the importer does -- otherwise the two disagree and
+# the stored mass shift silently wins.
+#
+# `delta_mass_monoiso` given explicitly overrides that: a chemist who has
+# measured the adduct outranks a formula.
+#' @export
+update_compound <- function(path, compound_id, warhead = NULL,
+                            delta_mass_monoiso = NULL, notes = NULL) {
+  id <- as.integer(compound_id)
+  name <- with_campaign_tx(path, function(con) {
+    row <- dbGetQuery(
+      con,
+      "SELECT name, formula, mw_monoiso, mw_avg
+         FROM compound WHERE compound_id = ?",
+      params = list(id)
+    )
+    if (!nrow(row)) {
+      stop("No such compound in this campaign.", call. = FALSE)
+    }
+
+    sets <- list()
+    if (!is.null(warhead)) {
+      sets$warhead <- as.character(warhead)
+      sets$warhead_source <- "edited"
+      delta <- compound_delta_mass(
+        formula = row$formula[[1]],
+        warhead = as.character(warhead),
+        mw_monoiso = row$mw_monoiso[[1]],
+        mw_avg = row$mw_avg[[1]]
+      )
+      sets$delta_formula <- delta$delta_formula
+      sets$delta_mass_monoiso <- delta$delta_monoiso
+      sets$delta_mass_avg <- delta$delta_avg
+      sets$delta_source <- "warhead (edited)"
+    }
+    if (!is.null(delta_mass_monoiso)) {
+      sets$delta_mass_monoiso <- as.numeric(delta_mass_monoiso)
+      sets$delta_source <- "entered by hand"
+    }
+    if (!is.null(notes)) {
+      sets$notes <- as.character(notes)
+    }
+    if (!length(sets)) {
+      return(row$name[[1]])
+    }
+
+    dbExecute(
+      con,
+      sprintf(
+        "UPDATE compound SET %s WHERE compound_id = ?",
+        paste(paste0(names(sets), " = ?"), collapse = ", ")
+      ),
+      params = c(unname(sets), list(id))
+    )
+    row$name[[1]]
+  })
+
+  touch_campaign(path)
+  log_campaign_event(
+    path, "compound_edited", "compound", as.character(id), name
+  )
+  invisible(name)
+}
+
+# update_target(): correct a target's identifiers or its measured mass ----
+#
+# The sequence and the structure are deliberately not editable here. Changing
+# either invalidates the candidate sites listed against the target, and
+# replacing a target wholesale is both clearer to the operator and one code
+# path rather than two.
+TARGET_EDITABLE <- c(
+  "name", "role", "uniprot", "gene", "organism", "declared_masses",
+  "pdb_id", "notes"
+)
+
+#' @export
+target_editable_fields <- function() {
+  TARGET_EDITABLE
+}
+
+#' @export
+update_target <- function(path, target_id, fields) {
+  id <- as.integer(target_id)
+  fields <- fields[names(fields) %in% TARGET_EDITABLE]
+  fields <- fields[!vapply(fields, is.null, logical(1))]
+  if (!length(fields)) {
+    return(invisible(NULL))
+  }
+
+  name <- with_campaign_tx(path, function(con) {
+    row <- dbGetQuery(
+      con, "SELECT name FROM target WHERE target_id = ?", params = list(id)
+    )
+    if (!nrow(row)) {
+      stop("No such target in this campaign.", call. = FALSE)
+    }
+    dbExecute(
+      con,
+      sprintf(
+        "UPDATE target SET %s WHERE target_id = ?",
+        paste(paste0(names(fields), " = ?"), collapse = ", ")
+      ),
+      # unname(): lapply keeps the names, and RSQLite refuses a named list
+      # against the anonymous "?" placeholders built just above.
+      params = c(unname(lapply(fields, as.character)), list(id))
+    )
+    fields$name %||% row$name[[1]]
+  })
+
+  touch_campaign(path)
+  log_campaign_event(
+    path, "target_edited", "target", as.character(id), as.character(name)
+  )
+  invisible(name)
 }
 
 # record_sequence_residues(): list every potentially modifiable residue ----
