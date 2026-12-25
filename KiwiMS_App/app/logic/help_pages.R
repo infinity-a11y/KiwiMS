@@ -493,7 +493,11 @@ decon_spectrum_page <- function() {
         "against m/z, with the charge-state envelope of the protein."
       ),
       help_def("Annotate Mass", "Labels the peaks with their mass."),
-      help_def("Show Symbols", "Marks the detected peaks with a symbol."),
+      help_def(
+        "Show Symbols",
+        "Marks the detected peaks with a symbol. Off to begin with for ",
+        "\"Show All\", where they would cover the spectra."
+      ),
       help_def(
         "Show Metrics",
         "Lists the statistics UniDec reports for the sample in a table ",

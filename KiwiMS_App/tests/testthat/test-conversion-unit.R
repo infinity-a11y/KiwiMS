@@ -1824,7 +1824,7 @@ test_that("the Overview distribution plots the picked complexes with binding", {
   expect_null(plot("R", "A"))
   expect_false(overview_has_distribution(view, "R", "A"))
   expect_equal(overview_distribution_note(view, "P", character(0)), "No compound selected")
-  expect_equal(overview_distribution_note(view, "R", "A"), "No samples to show")
+  expect_equal(overview_distribution_note(view, "R", "A"), "No samples available")
 })
 
 test_that("the Overview distribution keeps the samples and compounds without a hit", {

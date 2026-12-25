@@ -24,7 +24,6 @@ box::use(
     updatePickerInput
   ],
   clipr[write_clip],
-  utils[capture.output, head, tail],
   waiter[useWaiter, spin_wave, waiter_show, waiter_hide, withWaiter],
 )
 
@@ -53,10 +52,18 @@ box::use(
     ],
   app /
     logic /
-    helper_functions[config_mass_range, fill_empty, get_kiwims_version],
+    helper_functions[config_mass_range, get_kiwims_version],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[deconvolution_help],
   app / logic / plot_download[setup_plot_dl],
+  app / logic / report[report_server, report_toggle],
+  app /
+    logic /
+    report_deconvolution[
+      decon_raw_samples,
+      decon_report,
+      decon_report_elements
+    ],
   app /
     logic /
     logging[write_log, get_log, get_session_dir, get_session_prefix, log_tail],
@@ -165,13 +172,6 @@ server <- function(
 
     ns <- session$ns
 
-    # Get kiwims user settings
-    settings_dir <- file.path(
-      Sys.getenv("LOCALAPPDATA"),
-      "KiwiMS",
-      "settings"
-    )
-
     # Define log location
     log_path <- get_log()
 
@@ -192,7 +192,6 @@ server <- function(
       last_check = 0,
       results_last_check = 0,
       count = 0,
-      rep_count = 0,
       # Sample Distribution: tile layout of the run (plate_layout()) and the detected
       # peak count of every sample done so far
       plate = NULL,
@@ -204,7 +203,6 @@ server <- function(
       pending_finish = NULL,
       failed_samples = character(0),
       logs = "",
-      deconv_report_status = NULL,
       continue_conversion = NULL,
       stale_unidec_output = character(0),
       overwrite = character(0),
@@ -223,7 +221,6 @@ server <- function(
       invisible(observer)
     }
 
-    decon_rep_process_data <- shiny$reactiveVal(NULL)
     result_files_sel <- shiny$reactiveVal(NULL)
     target_selector_sel <- shiny$reactiveVal()
 
@@ -410,6 +407,73 @@ server <- function(
     run_db_file <- function() {
       file.path(analysis_dest(), paste0(run_name(), ".db"))
     }
+
+    # Report ----
+    # The samples of the run that have a result; the report covers those
+    run_done_samples <- function() {
+      samples <- reactVars$sample_names
+      if (is.null(analysis_dest()) || !length(samples)) {
+        return(character(0))
+      }
+      done <- decon_samples_with_state(run_db_file(), samples, "done")
+      samples[samples %in% done]
+    }
+
+    # The spectra "Show All" has already read, so the report does not read
+    # them again; set when the run's interface is built (show_run_results())
+    show_all_spectra <- NULL
+
+    report_dialog <- report_server(
+      input,
+      output,
+      session,
+      elements = decon_report_elements,
+      picks = function() {
+        done <- run_done_samples()
+        list(samples = list(
+          label = "Individual sample spectra",
+          choices = done,
+          default = done
+        ))
+      },
+      unavailable = function() {
+        done <- run_done_samples()
+        out <- character(0)
+        if (length(done) < 2) {
+          out[c("planar", "cubic")] <- "Requires at least two deconvoluted samples"
+        }
+        if (!length(decon_raw_samples(done, analysis_dest()))) {
+          out["raw"] <- "UniDec output files not retained"
+        }
+        out
+      },
+      build = function(selected, picked) {
+        decon_report(
+          db = run_db_file(),
+          samples = reactVars$sample_names,
+          plate = reactVars$plate,
+          params = run_record()$run_params,
+          selected = selected,
+          individual = picked$samples,
+          dest = analysis_dest(),
+          cached = if (!is.null(show_all_spectra)) {
+            function() tryCatch(show_all_spectra(), error = function(e) list())
+          },
+          # As the spectrum card reads them
+          view = list(
+            labels = !isFALSE(input$spectrum_annotation),
+            symbols = !isFALSE(input$spectrum_symbols),
+            symbols_all = isTRUE(input$spectrum_symbols_all)
+          )
+        )
+      },
+      title = function() paste("Deconvolution", run_name()),
+      filename = function() {
+        paste0(get_session_prefix(), "_Deconvolution_Report.html")
+      }
+    )
+
+    shiny$observeEvent(input$deconvolution_report, report_dialog$open())
 
     # The failed samples of the run with the cause of each, for the log
     log_failed_samples <- function(samples) {
@@ -1156,31 +1220,25 @@ server <- function(
       })
     }
 
-    #### collapse_decon_sidebar ----
-    # Closes the deconvolution sidebar for the running interface and hides its
-    # toggle until Reset brings both back. It closes rather than toggles (a
-    # click on the first collapse toggle of the page, as before, reopened a
-    # sidebar that was collapsed already), and it targets this page's sidebar
-    # by its class, so calling it again is harmless. The toggle is hidden only
-    # after the closing transition: bslib finalises the state when the
-    # toggle's icon finishes its transition, which a hidden icon never does.
-    collapse_decon_sidebar <- function() {
-      runjs(paste0(
-        "(function() {",
-        "  var aside = document.querySelector('aside.deconvolution-sidebar');",
-        "  var layout = aside ? aside.closest('.bslib-sidebar-layout') : null;",
-        "  if (!layout) return;",
-        "  var toggle = layout.querySelector(':scope > .collapse-toggle');",
-        "  if (!layout.classList.contains('sidebar-collapsed')) {",
-        "    var sb = window.bslib && window.bslib.Sidebar &&",
-        "      window.bslib.Sidebar.getInstance(layout);",
-        "    if (sb) sb.toggle('close');",
-        "    else if (toggle) toggle.click();",
-        "  }",
-        "  if (toggle) {",
-        "    setTimeout(function() { toggle.style.display = 'none'; }, 500);",
-        "  }",
-        "})();"
+    #### enable_when_drawn ----
+    # Enables a button of the results interface once it is on the page. That
+    # interface is rendered with a deliberate delay (deconvolution_ui.R), so a
+    # run finishing while it is still drawn would enable nothing.
+    enable_when_drawn <- function(id) {
+      runjs(sprintf(
+        paste0(
+          "(function enableBtn(n) {",
+          "  var b = document.getElementById('%s');",
+          "  if (b) {",
+          "    b.disabled = false;",
+          "    b.removeAttribute('disabled');",
+          "    b.classList.remove('disabled');",
+          "  } else if (n < 50) {",
+          "    setTimeout(function() { enableBtn(n + 1); }, 200);",
+          "  }",
+          "})(0);"
+        ),
+        id
       ))
     }
 
@@ -1267,11 +1325,8 @@ server <- function(
       reactVars$failed_samples <- character(0)
       reactVars$last_check <- Sys.time()
       reactVars$results_last_check <- Sys.time()
-      reactVars$deconv_report_status <- NULL
       reactVars$final_state <- NULL
       run_record(NULL)
-
-      decon_rep_process_data(NULL)
 
       output$result_picker_ui <- shiny$renderUI(NULL)
       picker_state$choices <- NULL
@@ -1385,7 +1440,6 @@ server <- function(
               # completion the progress observer sets is_running=FALSE and
               # updates the button to "Reset" atomically at lines ~1918/2090)
               reactVars$is_running <- FALSE
-              reactVars$deconv_report_status <- NULL
             }
           }
         }
@@ -1543,9 +1597,6 @@ server <- function(
               # Final picker (with "Show All") and Sample Distribution state
               refresh_results(final = TRUE)
 
-              # The sidebar stays hidden until Reset, however the run went
-              collapse_decon_sidebar()
-
               # update "Abort" button to "Reset"
               shiny$updateActionButton(
                 session,
@@ -1557,32 +1608,21 @@ server <- function(
               # Change progress bar title to "Finalized!"
               title <- "Finalized!"
 
-              # Report generation is temporarily disabled
-
-              # Enable continuation button to protein conversion. Retried
-              # until the button is on the page: a page reloaded just before
-              # the run ended may still be drawing it (session_restore.R).
-              runjs(sprintf(
-                paste0(
-                  "(function enableForward(n) {",
-                  "  var b = document.getElementById('%s');",
-                  "  if (b) {",
-                  "    b.disabled = false;",
-                  "    b.removeAttribute('disabled');",
-                  "    b.classList.remove('disabled');",
-                  "  } else if (n < 50) {",
-                  "    setTimeout(function() { enableForward(n + 1); }, 200);",
-                  "  }",
-                  "})(0);"
-                ),
-                ns("forward_deconvolution")
-              ))
-
-              # Change spinner: error icon when all samples failed, check otherwise
               n_succeeded <- reactVars$current_total_files -
                 reactVars$initial_file_count
               n_failed <- length(reactVars$failed_samples)
               n_total <- reactVars$expected_files
+
+              # Enable the Report and the continuation button. Retried
+              # until the button is on the page: a page reloaded just before
+              # the run ended may still be drawing it (session_restore.R).
+              # A run without a single result has nothing to report on.
+              enable_when_drawn(ns("forward_deconvolution"))
+              if (n_succeeded > 0) {
+                enable_when_drawn(ns("deconvolution_report"))
+              }
+
+              # Change spinner: error icon when all samples failed, check otherwise
               if (n_succeeded == 0 && n_failed > 0) {
                 final_icon <- "#app-deconvolution_main-processing_error"
                 title <- paste0(
@@ -1637,7 +1677,8 @@ server <- function(
                 value = progress_pct,
                 title = title,
                 reset = TRUE,
-                forward = TRUE
+                forward = TRUE,
+                report = n_succeeded > 0
               )
 
               if (is_show_all(shiny$isolate(result_files_sel()))) {
@@ -1730,8 +1771,10 @@ server <- function(
       }))
 
       #### Switch to running UI ----
-      # Hide the sidebar for the run
-      collapse_decon_sidebar()
+      # The sidebar is hidden from here until Reset (main.scss). A class of the
+      # page rather than bslib's collapsed state, which bslib gives up again
+      # when the window gets narrow and wide (KIWI-140).
+      runjs("document.body.classList.add('decon-run');")
       output$deconvolution_ui <- shiny$renderUI({
         deconvolution_results_ui(ns, state)
       })
@@ -1767,6 +1810,22 @@ server <- function(
         )
       })
 
+      show_all_spectra <<- show_all_data
+
+      # "Include in report" of the Spectrum card: the sample shown, or the
+      # view of all spectra
+      output$spectrum_report_toggle <- shiny$renderUI({
+        sel <- result_files_sel()
+        if (is_show_all(sel)) {
+          report_toggle(
+            ns,
+            if (identical(input$spectrum_kind, "Planar")) "planar" else "cubic"
+          )
+        } else if (!is.null(sel)) {
+          report_dialog$pick_toggle("samples", ms_sample_base(sel), TRUE)
+        }
+      })
+
       show_all_metrics <- shiny$reactive({
         samples <- reactVars$show_all_samples
         shiny$req(length(samples) > 1)
@@ -1776,14 +1835,22 @@ server <- function(
       # Show Symbols is isolated: flipping it toggles the marker traces on the
       # figure already on screen (observer below) instead of rebuilding it.
       # Read here, a rebuild for any other reason starts from the current view.
-      show_peak_symbols <- function() {
-        !isFALSE(shiny$isolate(input$spectrum_symbols))
+      # Each view has a switch of its own: a single sample shows its peaks
+      # unless switched off, "Show All" only once switched on.
+      show_peak_symbols <- function(all = FALSE) {
+        shiny$isolate(
+          if (all) {
+            isTRUE(input$spectrum_symbols_all)
+          } else {
+            !isFALSE(input$spectrum_symbols)
+          }
+        )
       }
 
       # The peak markers are the figure's only marker traces (the lines are
       # "lines", the metrics annotations), single sample and "Show All" alike
       set_run_observer("spectrum_symbols", shiny$observeEvent(
-        input$spectrum_symbols,
+        list(input$spectrum_symbols, input$spectrum_symbols_all),
         {
           runjs(sprintf(
             paste0(
@@ -1797,7 +1864,7 @@ server <- function(
               "}"
             ),
             ns("spectrum"),
-            tolower(isTRUE(input$spectrum_symbols))
+            tolower(show_peak_symbols(is_show_all()))
           ))
         },
         ignoreInit = TRUE
@@ -1824,7 +1891,7 @@ server <- function(
           # A legend this long would run into the metrics; hover and the
           # sample axis still name the spectra
           legend_show = length(samples) <= 12,
-          symbols_show = show_peak_symbols(),
+          symbols_show = show_peak_symbols(all = TRUE),
           theme = theme,
           plot_data = data
         )
@@ -2946,7 +3013,6 @@ server <- function(
 
         # Set reactive status variables
         reactVars$is_running <- FALSE
-        reactVars$deconv_report_status <- NULL
 
         # End mouse pointer blocking overlay
         runjs(paste0(
@@ -3082,8 +3148,6 @@ server <- function(
         reset_progress()
 
         # Null dynamic UI
-        output$decon_rep_logtext <- NULL
-        output$decon_rep_logtext_ui <- NULL
         output$heatmap <- NULL
 
         # Switch back to initiation UI
@@ -3102,31 +3166,8 @@ server <- function(
           'e.display = "none";'
         ))
 
-        # Re-open the main page sidebar
-        runjs(paste0(
-          "var aside = document.querySelector('aside.deconvolution-sidebar');",
-          "var mainSb = aside ? aside.closest('.bslib-sidebar-layout') : null;",
-          "if (mainSb && mainSb.classList.contains('sidebar-collapsed')) {",
-          "  mainSb.classList.remove('sidebar-collapsed');",
-          "  aside.removeAttribute('aria-hidden');",
-          "  var tog = mainSb.querySelector('button.collapse-toggle');",
-          "  if (tog) {",
-          "    tog.style.display = '';",
-          "    tog.setAttribute('aria-expanded', 'true');",
-          "  }",
-          "}"
-        ))
-
-        # bslib sets .transitioning during the toggle animation which hides
-        # sidebar content. Force-remove it after the animation completes so
-        # the sidebar content becomes visible again.
-        delay(
-          400,
-          runjs(paste0(
-            "document.querySelectorAll('.bslib-sidebar-layout')",
-            ".forEach(function(el){el.classList.remove('transitioning');});"
-          ))
-        )
+        # Show the sidebar again
+        runjs("document.body.classList.remove('decon-run');")
 
         # Signal sidebar module to reevaluate
         reset_button(reset_button() + 1)
@@ -3301,578 +3342,6 @@ server <- function(
 
       shinyjs::runjs("alert('Log copied to clipboard!');")
       write_clip(reactVars$deconvolution_log, allow_non_interactive = TRUE)
-    })
-
-    ### Report events ----
-    shiny$observeEvent(input$deconvolution_report, {
-      if (reactVars$deconv_report_status == "running") {
-        label <- "Cancel"
-      } else if (reactVars$deconv_report_status == "finished") {
-        label <- "Open"
-      } else if (reactVars$deconv_report_status == "error") {
-        label <- "Cancel"
-      } else {
-        label <- "Make Report"
-      }
-
-      shiny$showModal(
-        shiny$div(
-          class = "decon-report-modal",
-          shiny$modalDialog(
-            shiny$column(
-              width = 12,
-              shiny$uiOutput(ns("decon_report_ui")),
-              shiny$fluidRow(
-                shiny$column(
-                  width = 12,
-                  shiny$uiOutput(ns("decon_rep_logtext_ui"))
-                )
-              )
-            ),
-            title = "Deconvolution Report",
-            easyClose = FALSE,
-            footer = shiny$tagList(
-              shiny$modalButton("Dismiss"),
-              shiny$actionButton(
-                ns("make_deconvolution_report"),
-                label = label,
-                class = "load-db",
-                width = "auto"
-              )
-            )
-          )
-        )
-      )
-
-      # Activate smart scroll on reevaluating logtext field
-      delay(
-        2000,
-        runjs("App.smartScroll('deconvolution_main-decon_rep_logtext')")
-      )
-    })
-
-    # Actions on make report action button
-    shiny$observeEvent(
-      input$make_deconvolution_report,
-      {
-        if (reactVars$deconv_report_status != "error") {
-          # If report generation active button clicks cancel the process
-          if (reactVars$deconv_report_status == "running") {
-            # Kill system process
-            proc <- decon_rep_process_data()
-            if (!is.null(proc) && proc$is_alive()) {
-              write_log("Deconvolution report generation cancelled")
-
-              proc$kill_tree()
-            }
-
-            # Update progress bar title and value
-            updateProgressBar(
-              session = session,
-              id = ns("progressBar"),
-              value = 0,
-              title = "Report Generation Aborted"
-            )
-
-            # Null dynamic report UI
-            output$decon_rep_logtext <- NULL
-            output$decon_rep_logtext_ui <- NULL
-
-            hide(selector = "#app-deconvolution_main-processing")
-            show(selector = "#app-deconvolution_main-processing_stop")
-
-            # Set reactive report status variable to "idle"
-            reactVars$deconv_report_status <- "idle"
-
-            # Close modal dialogue window
-            shiny$removeModal()
-          } else if (reactVars$deconv_report_status == "finished") {
-            # Define report filename
-            filename <- gsub(
-              ".log",
-              "_deconvolution_report.html",
-              basename(log_path)
-            )
-            filename_path <- file.path(
-              analysis_dest(),
-              filename
-            )
-
-            # If report generation successfully finished open the report on button click
-            if (file.exists(filename_path)) {
-              utils::browseURL(filename_path)
-            }
-
-            # Close modal dialogue window
-            shiny$removeModal()
-          } else {
-            # If report generation not yet initiated or idle then initate report generation on button click
-            write_log("Deconvolution report generation initiated")
-
-            # Render logtext UI
-            output$decon_rep_logtext_ui <- shiny$renderUI(
-              shiny$verbatimTextOutput(ns("decon_rep_logtext"))
-            )
-
-            # Render report generation logtext and progress bar
-            output$decon_rep_logtext <- shiny$renderText({
-              shiny$req(reactVars$deconv_report_status)
-
-              shiny$invalidateLater(1000)
-
-              if (
-                !is.null(reactVars$decon_rep_process_out) &&
-                  file.exists(reactVars$decon_rep_process_out)
-              ) {
-                log <- paste(
-                  readLines(reactVars$decon_rep_process_out, warn = FALSE),
-                  collapse = "\n"
-                )
-              } else {
-                log <- "Initiating Report Generation ..."
-              }
-
-              session_id <- regmatches(
-                basename(log_path),
-                regexpr("id\\d+", basename(log_path))
-              )
-              report_fin <- paste0(
-                "deconvolution_report_",
-                Sys.Date(),
-                "_",
-                session_id,
-                ".html"
-              )
-
-              clean_log <- gsub("\\s*\\|[ .]*\\|\\s*", "", log, perl = TRUE)
-
-              # Define report filename
-              filename <- gsub(
-                ".log",
-                "_deconvolution_report.html",
-                basename(log_path)
-              )
-              filename_path <- file.path(
-                analysis_dest(),
-                filename
-              )
-
-              if (
-                grepl(paste("Output created:", report_fin), log) &
-                  file.exists(filename_path)
-              ) {
-                reactVars$deconv_report_status <- "finished"
-                title <- "Report Generated!"
-                value <- 100
-              } else {
-                value <- regmatches(
-                  clean_log,
-                  gregexpr("(?<=\\|)\\d+%", clean_log, perl = TRUE)
-                )[[1]]
-                title <- "Generating Report ..."
-              }
-
-              # Update progress bar according to report render progress
-              if (reactVars$deconv_report_status != "error") {
-                updateProgressBar(
-                  session = session,
-                  id = ns("progressBar"),
-                  value = tail(as.integer(gsub("%", "", value)), 1),
-                  title = title
-                )
-              } else {
-                updateProgressBar(
-                  session = session,
-                  id = ns("progressBar"),
-                  value = tail(as.integer(gsub("%", "", value)), 1),
-                  title = "Report Generation Failed."
-                )
-              }
-
-              clean_log
-            })
-
-            # Initialization variables
-            reactVars$deconv_report_status <- "running"
-            reactVars$catch_error <- FALSE
-
-            # Define temporary output file location
-            reactVars$decon_rep_process_out <- file.path(
-              temp,
-              "rep_output.txt"
-            )
-            write("", reactVars$decon_rep_process_out)
-
-            # Render report generation interface
-            output$decon_report_ui <- shiny$renderUI(
-              shiny$fluidRow(
-                shiny$br(),
-                shiny$fluidRow(
-                  shiny$column(
-                    width = 2,
-                    shiny$div(
-                      id = ns("generating_report"),
-                      shiny$HTML(
-                        paste0(
-                          '<i class="fa fa-spinner fa-spin fa-fw fa-2x" style="color: ',
-                          '#7777f9; margin-top: 0.25em"></i>'
-                        )
-                      )
-                    )
-                  ),
-                  shiny$column(
-                    width = 10,
-                    shiny$p(
-                      "Generating this report might take some time. Please wait ..."
-                    )
-                  )
-                )
-              )
-            )
-
-            # Save report input settings
-            if (isTRUE(input$decon_save)) {
-              # Set up settings directory
-              if (!dir.exists(settings_dir)) {
-                dir.create(settings_dir, recursive = TRUE)
-              }
-
-              rep_input <- c(
-                input$decon_rep_title,
-                input$decon_rep_author,
-                input$decon_rep_desc
-              )
-
-              # Save report settings in user settings
-              saveRDS(
-                rep_input,
-                file.path(settings_dir, "decon_rep_settings.rds")
-              )
-            }
-
-            ### Prepare process parameter
-            # Get isolated session id
-            session_id <- regmatches(
-              basename(log_path),
-              regexpr("id\\d+", basename(log_path))
-            )
-
-            # The files needed for report generation ship in app/report (the
-            # working directory is the application root, in development as
-            # installed). Quarto renders next to the .qmd and the application
-            # root is not writable in an all-users install, so render in a copy
-            # under the session's temp folder; that also keeps Quarto's
-            # intermediates out of the user's folders. Installs up to 0.8.x put
-            # the files in the user's (or Public) Documents instead - fall back
-            # to those so an in-place update keeps working.
-            script_dir <- local({
-              src <- c(
-                file.path("app", "report"),
-                file.path(
-                  Sys.getenv("USERPROFILE"), "Documents", "KiwiMS", "report"
-                ),
-                file.path(Sys.getenv("PUBLIC"), "Documents", "KiwiMS", "report")
-              )
-              src <- src[dir.exists(src)][1]
-              # tempdir() is per R process, not per Shiny session, so the
-              # session id keeps a second tab's report from wiping the copy a
-              # render in flight is reading.
-              dest <- file.path(temp, paste0("report_", session_id))
-              unlink(dest, recursive = TRUE)
-              dir.create(dest, recursive = TRUE, showWarnings = FALSE)
-              if (!is.na(src)) {
-                file.copy(list.files(src, full.names = TRUE), dest)
-              }
-              dest
-            })
-
-            # Set html report output filename
-            output_file <- paste0(
-              "deconvolution_report_",
-              Sys.Date(),
-              "_",
-              session_id,
-              ".html"
-            )
-
-            # Summarize args in vector
-            args <- c(
-              "deconvolution_report.R",
-              fill_empty(input$decon_rep_title),
-              fill_empty(input$decon_rep_author),
-              fill_empty(input$decon_rep_desc),
-              output_file,
-              log_path,
-              analysis_dest(),
-              get_kiwims_version()["version"],
-              get_kiwims_version()["date"],
-              temp,
-              # The app root: the .qmd imports app/logic/conversion_functions,
-              # and box resolves that against box.path, which the render runs
-              # too far away from to find on its own (see
-              # deconvolution_execute.R for the same trap).
-              getwd()
-            )
-
-            # Start external report generation process
-            tryCatch(
-              {
-                rep_process <- process$new(
-                  command = file.path(R.home("bin"), "Rscript.exe"),
-                  args = args,
-                  wd = script_dir,
-                  # One shared handle, as for the deconvolution log above
-                  stdout = reactVars$decon_rep_process_out,
-                  stderr = "2>&1"
-                )
-
-                # Track report generation process status in reactive variable
-                decon_rep_process_data(rep_process)
-              },
-              error = function(e) {
-                # Activate error catching variable
-                reactVars$catch_error <- TRUE
-
-                # Get error message
-                error_msg <- paste(
-                  "Failed to initiate report generation:",
-                  e$message
-                )
-
-                write_log(error_msg, level = "ERROR")
-
-                # Display error message on modal window
-                output$decon_rep_logtext <- shiny$renderText(error_msg)
-              }
-            )
-
-            # Abort deconvolution if process initiation fails
-            if (reactVars$catch_error == TRUE) {
-              # Reset reactive error catch variable
-              reactVars$catch_error <- FALSE
-
-              # Set report generation status to "idle"
-              reactVars$deconv_report_status <- "error"
-
-              # Show error notification
-              shiny$showNotification(
-                "Report generation failed",
-                type = "error",
-                duration = 5
-              )
-
-              # Stop execution of following expressions
-              return()
-            }
-          }
-
-          # Activate smart scroll on reevaluating logtext
-          delay(
-            2000,
-            runjs(
-              "App.smartScroll('deconvolution_main-decon_rep_logtext')"
-            )
-          )
-        } else {
-          # If report generation erroneous remove modal on button click
-          shiny$removeModal()
-        }
-      }
-    )
-
-    # Track process exit status for errors in report generation
-    shiny$observe({
-      shiny$req(
-        decon_rep_process_data(),
-        reactVars$deconv_report_status
-      )
-
-      if (reactVars$deconv_report_status == "running") {
-        shiny$invalidateLater(2000)
-
-        # Check if the process is still alive
-        if (!decon_rep_process_data()$is_alive()) {
-          # Retrieve exit status
-          exit_status <- decon_rep_process_data()$get_exit_status()
-
-          # Check if the exit status indicates an error (non-zero)
-          if (exit_status != 0) {
-            write_log("Failed to generate deconvolution report", level = "ERROR")
-
-            reactVars$deconv_report_status <- "error"
-            decon_rep_process_data(NULL)
-          }
-        }
-      }
-    })
-
-    # Observe report generation to adapt UI
-    shiny$observe({
-      shiny$req(reactVars$deconv_report_status)
-
-      if (reactVars$deconv_report_status == "idle") {
-        # Report generation UI when idle
-        output$decon_report_ui <- shiny$renderUI({
-          if (file.exists(file.path(settings_dir, "decon_rep_settings.rds"))) {
-            rep_input <- readRDS(file.path(
-              settings_dir,
-              "decon_rep_settings.rds"
-            ))
-            title <- rep_input[1]
-            author <- rep_input[2]
-            comment <- rep_input[3]
-            label <- "Overwrite previous report settings?"
-          } else {
-            title <- "Deconvolution Report"
-            author <- "Author"
-            comment <- ""
-            label <- "Save report settings for the next time?"
-          }
-
-          shiny$fluidRow(
-            shiny$br(),
-            shiny$column(
-              width = 11,
-              shiny$div(
-                class = "deconv-rep-element",
-                shiny$textInput(
-                  ns("decon_rep_title"),
-                  "Title",
-                  value = title
-                )
-              ),
-              shiny$div(
-                class = "deconv-rep-element",
-                shiny$textInput(
-                  ns("decon_rep_author"),
-                  "Author",
-                  value = author
-                )
-              ),
-              shiny$div(
-                class = "deconv-rep-element",
-                shiny$textAreaInput(
-                  ns("decon_rep_desc"),
-                  "Description",
-                  value = comment,
-                  placeholder = "Description and comments about the experiment..."
-                )
-              ),
-              shiny$div(
-                class = "deconv-rep-check",
-                shiny$checkboxInput(
-                  ns("decon_save"),
-                  label,
-                  value = FALSE
-                )
-              )
-            )
-          )
-        })
-      } else if (reactVars$deconv_report_status == "running") {
-        # Report generation UI when running
-        hide(selector = "#app-deconvolution_main-processing_stop")
-        hide(selector = "#app-deconvolution_main-processing_fin")
-        show(selector = "#app-deconvolution_main-processing")
-
-        runjs("App.disableDismiss()")
-
-        shiny$updateActionButton(
-          session,
-          "make_deconvolution_report",
-          label = "Cancel"
-        )
-      } else if (reactVars$deconv_report_status == "finished") {
-        # Report generation UI when finished
-
-        write_log("Deconvolution report generation finalized")
-
-        output$decon_report_ui <- shiny$renderUI(
-          shiny$fluidRow(
-            shiny$br(),
-            shiny$fluidRow(
-              shiny$column(
-                width = 2,
-                shiny$div(
-                  id = ns("generating_report"),
-                  shiny$HTML(
-                    paste0(
-                      '<i class="fa-solid fa-circle-check fa-2x" style="color:',
-                      '#7777f9; margin-top: 0.5em"></i>'
-                    )
-                  )
-                )
-              ),
-              shiny$column(
-                width = 10,
-                shiny$p(
-                  "Report successfully generated!",
-                  style = "margin-top: 1.3em;"
-                )
-              )
-            )
-          )
-        )
-
-        hide(selector = "#app-deconvolution_main-processing")
-        show(selector = "#app-deconvolution_main-processing_fin")
-
-        runjs("App.enableDismiss()")
-
-        updateProgressBar(
-          session = session,
-          id = ns("progressBar"),
-          value = 100,
-          title = "Report generated!"
-        )
-
-        shiny$updateActionButton(
-          session,
-          "make_deconvolution_report",
-          label = "Open"
-        )
-      } else if (reactVars$deconv_report_status == "error") {
-        # Report generation UI when report erroneous
-        output$decon_report_ui <- shiny$renderUI(
-          shiny$fluidRow(
-            shiny$br(),
-            shiny$fluidRow(
-              shiny$column(
-                width = 2,
-                shiny$div(
-                  id = ns("generating_report"),
-                  shiny$HTML(
-                    paste0(
-                      '<i class="fa-solid fa-circle-exclamation fa-2x" style="color: ',
-                      '#D17050; margin-top: -4px;"></i>'
-                    )
-                  )
-                )
-              ),
-              shiny$column(
-                width = 10,
-                shiny$p(
-                  "Report generation process failed ..."
-                )
-              )
-            )
-          )
-        )
-
-        hide(selector = "#app-deconvolution_main-processing")
-        hide(selector = "#app-deconvolution_main-processing_fin")
-        show(
-          selector = "#app-deconvolution_main-processing_error"
-        )
-
-        runjs("App.enableDismiss()")
-
-        shiny$updateActionButton(
-          session,
-          "make_deconvolution_report",
-          label = "Cancel"
-        )
-      }
     })
 
     # Event continue to protein conversion

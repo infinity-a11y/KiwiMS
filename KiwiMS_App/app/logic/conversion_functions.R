@@ -381,6 +381,18 @@ convert_kinact_ki_units <- function(kinact_ki_result, view) {
 
     kinact_ki_result$Kobs_Data <- kobs_data
   }
+  # The concentration a warning names
+  kinact_ki_result$Warnings <- lapply(kinact_ki_result$Warnings, function(w) {
+    if (!is.null(w$conc)) {
+      w$detail <- sub(
+        paste(fmt_log(w$conc$value), w$conc$unit),
+        paste(conc_display(signif(w$conc$value * view$conc_factor, 4)), view$conc_unit),
+        w$detail,
+        fixed = TRUE
+      )
+    }
+    w
+  })
 
   kinact_ki_result
 }
@@ -3299,6 +3311,119 @@ species_mw_lines <- function(theor, measured, max_shown = 2) {
   )
 }
 
+# Fit warnings and log entries are plain text (they also go to the protocol
+# log); set the kinetic parameters with their subscripts where shown as HTML
+#' @export
+kinetic_symbols_html <- function(x) {
+  x <- htmltools::htmlEscape(x)
+  x <- gsub("\\bkinact\\b", "k<sub>inact</sub>", x, perl = TRUE)
+  x <- gsub("(?<![\\w-])KI(?![\\w-])", "K<sub>I</sub>", x, perl = TRUE)
+  gsub("\\bk_obs\\b", "k<sub>obs</sub>", x, perl = TRUE)
+}
+
+# The messages of the protocol log ----
+
+clean_log_msg <- function(x) {
+  x <- gsub("<[^>]+>", "", x)
+  x <- gsub("&amp;", "&", x, fixed = TRUE)
+  x <- gsub("&lt;", "<", x, fixed = TRUE)
+  x <- gsub("&gt;", ">", x, fixed = TRUE)
+  x <- sub("^.*?⚠\\s*", "", x)
+  x <- trimws(x)
+  x <- sub("^Hit duplicates at .+$", "Hit duplicates", x)
+  # One entry per resolution, counted over peaks and samples
+  x <- sub(
+    "^Ambiguous assignment at .+? Da \\((.+)\\)$",
+    "Ambiguous assignment: a peak fits several readings, \\1",
+    x
+  )
+  x <- sub(
+    "^(\\d+) sample\\(s\\) ignored due to missing hits$",
+    "Samples ignored due to missing hits ×\\1",
+    x
+  )
+  x
+}
+
+# parse_log_lines(): Alerts and warnings of a protocol log ----
+# n_warn counts the lines, n_warn_total the events: a line may stand for
+# several samples or concentrations.
+#' @export
+parse_log_lines <- function(snapshot) {
+  n_err <- 0L
+  n_warn <- 0L
+  err_msgs <- character(0)
+  warn_msgs <- character(0)
+  lines <- character(0)
+  if (!is.null(snapshot) && nzchar(snapshot)) {
+    lines <- strsplit(snapshot, "<br>", fixed = TRUE)[[1]]
+    err_idx <- grep("class=\"log-err\"", lines, fixed = TRUE)
+    warn_idx <- grep("class=\"log-warn\"", lines, fixed = TRUE)
+    excl_idx <- grep("Unmatched:|Correct:", lines)
+    warn_idx <- setdiff(warn_idx, excl_idx)
+    n_err <- length(err_idx)
+    n_warn <- length(warn_idx)
+    if (n_err > 0) {
+      err_msgs <- clean_log_msg(lines[err_idx])
+    }
+    if (n_warn > 0) {
+      omit_label <- "Omitted concentrations after filtering"
+      warn_msgs <- vapply(
+        warn_idx,
+        function(wi) {
+          msg <- clean_log_msg(lines[wi])
+          if (msg == omit_label) {
+            cnt <- 0L
+            j <- wi + 1L
+            while (j <= length(lines)) {
+              plain <- gsub("<[^>]+>", "", lines[j])
+              if (grepl("[├└]─\\s*\\S", plain)) {
+                cnt <- cnt + 1L
+              } else {
+                break
+              }
+              j <- j + 1L
+            }
+            if (cnt > 0L) {
+              sprintf("%s ×%d", omit_label, cnt)
+            } else {
+              msg
+            }
+          } else {
+            msg
+          }
+        },
+        character(1)
+      )
+    }
+  }
+  # Sum true event counts: messages with embedded ×N contribute N,
+  # plain messages contribute 1 each.
+  n_warn_total <- if (length(warn_msgs) == 0L) {
+    0L
+  } else {
+    sum(vapply(
+      warn_msgs,
+      function(msg) {
+        m <- regmatches(msg, regexpr("×(\\d+)$", msg))
+        if (length(m) > 0L && nzchar(m)) {
+          as.integer(sub("^×", "", m))
+        } else {
+          1L
+        }
+      },
+      integer(1)
+    ))
+  }
+  list(
+    n_err = n_err,
+    n_warn = n_warn,
+    n_warn_total = n_warn_total,
+    err_msgs = err_msgs,
+    warn_msgs = warn_msgs
+  )
+}
+
 # Declared masses of one protein or compound, read from its declaration table
 # row (name column first, then "Mass 1" ...)
 #' @export
@@ -3755,7 +3880,7 @@ proteoform_kinetics <- function(
     reason <- if (!is.null(kinact_ki)) {
       NULL
     } else if (isTRUE(nonphysical)) {
-      "The fit gave a negative parameter"
+      "The fit yielded a negative parameter"
     } else if (n_shared > 0 && short_of_data) {
       sprintf(
         paste(
@@ -3771,7 +3896,7 @@ proteoform_kinetics <- function(
       "No binding at any concentration"
     } else if (n_response < 3) {
       sprintf(
-        "Binding at %d concentration%s only, at least 3 are needed",
+        "Binding at only %d concentration%s; at least 3 required",
         n_response,
         if (n_response == 1) "" else "s"
       )
@@ -3845,8 +3970,8 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
       sprintf(
         "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">not meaningful</span>",
         paste(
-          "More than half of the values sit at a detection limit, so the fit",
-          "describes the limit, not the proteoform"
+          "More than half of the values are at a detection limit; the fit",
+          "reflects the limit, not the proteoform"
         )
       )
     }
@@ -3882,7 +4007,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
       if (!nrow(paired)) {
         sprintf(
           "<span data-bs-toggle=\"tooltip\" title=\"%s\">N/A</span>",
-          "No sample where both species are measured"
+          "No sample with both species measured"
         )
       } else {
         d <- paired$binding - paired$binding_main
@@ -3913,7 +4038,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
         if (unreliable) {
           sprintf(
             "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d / %d</span>",
-            "More than half of the values sit at a detection limit",
+            "More than half of the values are at a detection limit",
             k$n_limit,
             k$n_samples
           )
@@ -3924,7 +4049,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
         if (isTRUE(k$n_shared > 0)) {
           sprintf(
             " · <span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d not resolvable</span>",
-            "Samples whose complex peak also fits another proteoform: left out of this fit",
+            "Samples whose complex peak also fits another proteoform; excluded from this fit",
             k$n_shared
           )
         }
@@ -3970,10 +4095,9 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
       "to the pooled kinact/KI\">Δ vs Pooled [%]</span>"
     ),
     paste0(
-      "<span data-bs-toggle=\"tooltip\" title=\"Mean difference of the proteoform's binding to the ",
-      "binding of the reference proteoform, in percentage points, over the ",
-      "samples where both are measured (± SD, n = samples). Negative: it ",
-      "binds less.\">Δ Binding vs Reference [pp]</span>"
+      "<span data-bs-toggle=\"tooltip\" title=\"Mean difference in binding to the reference ",
+      "proteoform, in percentage points, over the samples with both measured ",
+      "(± SD, n = samples). Negative: weaker binding.\">Δ Binding vs Reference [pp]</span>"
     ),
     "Limit Values"
   )
@@ -4362,8 +4486,8 @@ proteoform_paired_plot <- function(
       y = c(0, 100),
       line = list(color = font_color, width = 1, dash = "dot"),
       hovertemplate = paste(
-        "Same binding on both species:<br>points here react alike,",
-        "<br>below it the other proteoform binds less<extra></extra>"
+        "Equal binding of both species;",
+        "<br>below the line: weaker binding of the other proteoform<extra></extra>"
       ),
       showlegend = FALSE,
       inherit = FALSE
@@ -4513,8 +4637,8 @@ proteoform_paired_plot <- function(
       annotations = if (!length(shown)) {
         list(list(
           text = paste0(
-            "No sample where another proteoform and the<br>",
-            "reference are both measured",
+            "No sample with both the reference and<br>",
+            "another proteoform measured",
             if (hidden_limits > 0 && !show_limits) {
               "<br><i>Show Limit Values (settings) shows the pinned values</i>"
             } else {
@@ -5062,7 +5186,7 @@ can_fit_kobs <- function(data) {
       return("immediate saturation (binding = 100% at all time points)")
     }
     return(sprintf(
-      "flat response (binding = %s%% at all time points)",
+      "constant response (binding = %s%% at all time points)",
       round(vals[1], 1)
     ))
   }
@@ -5787,7 +5911,7 @@ fit_complex <- function(hits, protein, compound, conc_time, units) {
 
   filtered <- check_filter_hits(list(hits_summary = hits))
   if (!is.data.frame(filtered)) {
-    entry$reason <- "Too few concentrations, hits or time points for a k_obs fit"
+    entry$reason <- "Insufficient concentrations, hits or time points for a k_obs fit"
     return(entry)
   }
 
@@ -7667,7 +7791,8 @@ make_kinetics_residual_plot <- function(
   colors,
   units,
   theme = "light",
-  symbol_map = NULL
+  symbol_map = NULL,
+  label_sd = TRUE
 ) {
   pts <- kinact_ki_result$Points
   if (is.null(pts) || nrow(pts) == 0) {
@@ -7814,7 +7939,7 @@ make_kinetics_residual_plot <- function(
       guide(spread, "dot"),
       guide(-spread, "dot")
     ),
-    annotations = list(list(
+    annotations = if (label_sd) list(list(
       x = 1,
       y = spread,
       xref = "paper",
@@ -7901,7 +8026,7 @@ make_kinetics_plateau_plot <- function(
       groups,
       function(g) {
         if (nrow(g) == 1) {
-          "Own plateau"
+          "Individual plateau"
         } else {
           paste0(
             "Shared by ",
@@ -8062,7 +8187,7 @@ make_kinetics_series_plot <- function(
   pal <- kinetics_plot_colors(theme)
   conc_unit <- gsub(".*\\[(.+)\\].*", "\\1", units[["Concentration"]])
   time_unit <- gsub(".*\\[(.+)\\].*", "\\1", units[["Time"]])
-  ratio_unit <- paste0(time_unit, "⁻¹ ", conc_unit, "⁻¹")
+  ratio_unit <- paste0(conc_unit, "⁻¹ ", time_unit, "⁻¹")
   ratio <- kinact_ki_result$Ratio
 
   all_label <- "All samples"
@@ -8172,8 +8297,8 @@ make_kinetics_saturation_plot <- function(
   if (is.null(fit) || !is.finite(ki) || isTRUE(fit$KI_hyperbolic_at_bound)) {
     return(kinetics_message_plot(
       paste(
-        "The curved fit finds no KI within reach:",
-        "k_obs rises linearly over the whole range",
+        "No K<sub>I</sub> within the search range:",
+        "k<sub>obs</sub> increases linearly over the whole range",
         sep = "<br>"
       ),
       theme
@@ -8193,9 +8318,9 @@ make_kinetics_saturation_plot <- function(
 
   grid <- seq(0, x_max, length.out = 400)
   selected_label <- if (kinact_ki_result$Status == "saturated") {
-    "KI determined"
+    "K<sub>I</sub> determined"
   } else {
-    "KI not determinable — curved fit estimate"
+    "K<sub>I</sub> not determinable; hyperbolic fit estimate"
   }
 
   p <- plotly::plot_ly() |>
@@ -8224,7 +8349,7 @@ make_kinetics_saturation_plot <- function(
       hovertemplate = paste0(
         "<b>%{text} ",
         conc_unit,
-        "</b><br>%{y:.2f} % of the maximal rate<extra></extra>"
+        "</b><br>%{y:.2f} % of k<sub>inact</sub><extra></extra>"
       ),
       showlegend = FALSE,
       inherit = FALSE
@@ -8282,13 +8407,14 @@ make_kinetics_saturation_plot <- function(
     annotations = list(
       list(
         x = max_conc,
-        y = 1,
+        # Clear of the curve, which leaves the measured range at this height
+        y = if (frac(max_conc) > 50) 0 else 1,
         xref = "x",
         yref = "paper",
-        text = sprintf("measured: up to %.0f %%", frac(max_conc)),
+        text = sprintf("measured range: up to %.0f %%", frac(max_conc)),
         showarrow = FALSE,
         xanchor = "left",
-        yanchor = "top",
+        yanchor = if (frac(max_conc) > 50) "bottom" else "top",
         font = list(size = 12, color = pal$font)
       ),
       list(
@@ -9035,8 +9161,9 @@ early_zero_points <- function(points) {
   do.call(rbind, flagged)
 }
 
-kinact_ki_warning <- function(code, title, detail) {
-  list(code = code, title = title, detail = detail)
+# conc: the concentration the detail names, for convert_kinact_ki_units()
+kinact_ki_warning <- function(code, title, detail, conc = NULL) {
+  list(code = code, title = title, detail = detail, conc = conc)
 }
 
 # Classic two-step fit, shown next to the global fit as a cross-check ----
@@ -9292,13 +9419,14 @@ compute_kinact_ki <- function(
       "Curvature not interpretable",
       sprintf(
         paste(
-          "the hyperbolic model fits better (p = %s) only with KI (%s %s)",
-          "below the lowest concentration — treated as linear."
+          "The hyperbolic model fits better (p = %s) only with KI (%s %s)",
+          "below the lowest concentration; a linear model is used."
         ),
         fmt_log(p_curvature, 2),
         fmt_log(ki_n_hyp * conc_max),
         conc_unit
-      )
+      ),
+      conc = list(value = ki_n_hyp * conc_max, unit = conc_unit)
     ))
   }
 
@@ -9308,14 +9436,19 @@ compute_kinact_ki <- function(
       "Saturation not reached",
       sprintf(
         paste(
-          "k_obs rises linearly up to the highest concentration (%s %s;",
-          "curvature p = %s). kinact and KI cannot be separated —",
-          "only kinact/KI is determined."
+          "k_obs increases linearly up to the highest concentration (%s %s%s).",
+          "kinact and KI cannot be determined separately; only kinact/KI is",
+          "reported."
         ),
         fmt_log(conc_max),
         conc_unit,
-        fmt_log(p_curvature, 2)
-      )
+        if (is.finite(p_curvature)) {
+          paste("; curvature p =", fmt_log(p_curvature, 2))
+        } else {
+          ""
+        }
+      ),
+      conc = list(value = conc_max, unit = conc_unit)
     ))
   } else if (status == "ki_undetermined") {
     add_warning(kinact_ki_warning(
@@ -9323,23 +9456,24 @@ compute_kinact_ki <- function(
       "KI not determinable",
       sprintf(
         paste(
-          "k_obs curves (p = %s), but KI (%s %s) is %s —",
-          "kinact and KI are extrapolated, only kinact/KI is reported."
+          "k_obs shows curvature (p = %s), but KI (%s %s) is %s.",
+          "kinact and KI are extrapolated; only kinact/KI is reported."
         ),
         fmt_log(p_curvature, 2),
         fmt_log(est$KI),
         conc_unit,
         if (isTRUE(est$KI_at_bound)) {
-          "at the edge of the search range"
+          "at the limit of the search range"
         } else if (est$KI_n > settings$ki_max_over_conc) {
           sprintf(
             "%s× the highest concentration",
             fmt_log(est$KI_n, 2)
           )
         } else {
-          sprintf("uncertain by ±%s %%", round(100 * ki_rel_se))
+          sprintf("subject to an uncertainty of ±%s %%", round(100 * ki_rel_se))
         }
-      )
+      ),
+      conc = list(value = est$KI, unit = conc_unit)
     ))
   }
 
@@ -9366,7 +9500,7 @@ compute_kinact_ki <- function(
       "bootstrap",
       "No confidence interval",
       sprintf(
-        "only %d of %d bootstrap refits converged",
+        "Only %d of %d bootstrap refits converged.",
         n_boot_ok,
         settings$bootstrap_n
       )
@@ -9387,9 +9521,9 @@ compute_kinact_ki <- function(
       "Plateaus differ",
       sprintf(
         paste(
-          "binding levels off between %s %% and %s %% depending on the",
-          "concentration. The model assumes one maximum occupancy; check",
-          "inhibitor depletion or stability — kinact/KI may be biased."
+          "Plateaus range from %s %% to %s %% across concentrations, whereas the",
+          "model assumes one maximum occupancy. kinact/KI may be biased, e.g. by",
+          "inhibitor depletion or instability."
         ),
         round(min(group_plateaus)),
         round(max(group_plateaus))
@@ -9405,9 +9539,9 @@ compute_kinact_ki <- function(
       "Early 0 % readings",
       sprintf(
         paste(
-          "%d early sample(s) at %d concentration(s) read 0 %% before binding",
-          "appears — adduct peaks below the deconvolution peak threshold are",
-          "recorded as 0 %% and pull the early curve down."
+          "%d early sample(s) at %d concentration(s) show 0 %% before the onset",
+          "of binding. Adduct peaks below the deconvolution peak threshold are",
+          "recorded as 0 %%, which lowers the initial curve."
         ),
         nrow(zeros),
         length(unique(zeros$conc))
@@ -10137,17 +10271,36 @@ relayout_spectrum_legend <- function(session, output_id, show, cubic = TRUE) {
 }
 
 # Show or hide the sample tick labels. Only the cubic view has a sample axis;
-# the planar view plots every sample against the same two axes.
+# the planar view plots every sample against the same two axes. The labels are
+# taken off the figure while hidden, see multiple_spectra().
 #' @export
-relayout_spectrum_labels <- function(session, output_id, show, cubic = TRUE) {
+relayout_spectrum_labels <- function(
+  session,
+  output_id,
+  plot_reactive,
+  show,
+  cubic = TRUE
+) {
   if (!isTRUE(cubic)) {
     return(invisible(NULL))
   }
 
+  # The last built figure, as in restyle_peak_symbols(); none on a time axis,
+  # which keeps its ticks
+  labels <- tryCatch(
+    shiny::isolate(plot_reactive())$x$layout$meta$sample_labels,
+    error = function(e) NULL
+  )
+
+  update <- list("scene.zaxis.showticklabels" = isTRUE(show))
+  if (length(labels)) {
+    update["scene.zaxis.tickvals"] <- list(if (show) I(seq_along(labels)))
+    update["scene.zaxis.ticktext"] <- list(if (show) I(labels))
+  }
   plotly::plotlyProxyInvoke(
     plotly::plotlyProxy(output_id, session),
     "relayout",
-    list("scene.zaxis.showticklabels" = isTRUE(show))
+    update
   )
 
   invisible(NULL)
@@ -10764,11 +10917,11 @@ multiple_spectra <- function(
     )]
   }
 
-  # Condition on data size
+  # Condition on data size; a sample without a peak has a spectrum all the same
+  n_levels <- nlevels(spectrum_data$z)
   if (is.null(labels_show)) {
-    z_chr <- as.character(peaks_data$z)
-    labels_show <- (length(unique(z_chr)) <= 8 &
-      (length(z_chr) == 0 || max(nchar(z_chr)) <= 20)) |
+    labels_show <- (n_levels <= 8 &
+      max(nchar(levels(spectrum_data$z))) <= 20) |
       isTRUE(time)
   }
 
@@ -10991,6 +11144,8 @@ multiple_spectra <- function(
         plot <- do.call(plotly::add_trace, args)
       }
 
+    }
+    if (!time) {
       # The spectra are the time points of one concentration in time
       # mode; the marker rows above them need no title of their own.
       # Set on the first trace after the final build (end of function).
@@ -11040,7 +11195,7 @@ multiple_spectra <- function(
           aspectratio = list(
             x = 1,
             y = 1,
-            z = ifelse(length(unique(peaks_data$z)) <= 3, 0.3, 1.0)
+            z = ifelse(n_levels <= 3, 0.3, 1.0)
           ),
           xaxis = list(
             title = "Mass [Da]",
@@ -11101,20 +11256,19 @@ multiple_spectra <- function(
               # With no legend there is nothing to dodge and the spectrum sits
               # centred; see spectrum_legend_camera_x.
               x = if (legend_show) spectrum_legend_camera_x else 0,
-              y = ifelse(length(unique(peaks_data$z)) < 4, 0.075, -0.05),
+              y = ifelse(n_levels < 4, 0.075, -0.05),
               z = 0.05
             ),
-            # eye = if (length(unique(peaks_data$z)) <= 8) {
-            eye = if (length(unique(peaks_data$z)) <= 3) {
+            eye = if (n_levels <= 3) {
               list(
                 x = 1 +
-                  length(unique(peaks_data$z)) / 20 +
+                  n_levels / 20 +
                   ifelse(labels_show, 0.2, 0),
                 y = 0.7 +
-                  length(unique(peaks_data$z)) / 20 +
+                  n_levels / 20 +
                   ifelse(labels_show, 0.2, 0),
                 z = 1 +
-                  length(unique(peaks_data$z)) / 20 +
+                  n_levels / 20 +
                   ifelse(labels_show, 0.2, 0)
               )
             } else {
@@ -11227,6 +11381,8 @@ multiple_spectra <- function(
         plot_2d <- do.call(plotly::add_trace, args)
       }
 
+    }
+    if (nrow(peaks_data) > 0 || !time) {
       # As in the cubic branch: set after the final build
       group_title <- list(
         text = if (time) {
@@ -11346,6 +11502,16 @@ multiple_spectra <- function(
     )
     fig$x$layout$scene <- titled$scene
     fig$x$layout$annotations <- c(fig$x$layout$annotations, titled$annotations)
+    # plotly.js lays the sample labels out even when they are hidden, which
+    # for a full plate took most of the time the browser needed to draw. Kept
+    # aside for relayout_spectrum_labels(), which shows them on demand. (On a
+    # time axis the grid follows the ticks, so they stay.)
+    if (!time) {
+      fig$x$layout$meta <- list(sample_labels = I(z_levels))
+      if (!labels_show) {
+        fig$x$layout$scene$zaxis[c("tickvals", "ticktext")] <- NULL
+      }
+    }
   }
   fig
 }
@@ -11896,6 +12062,18 @@ hits_view_table <- function(
     samples = samples,
     units = units
   )
+}
+
+# The picked columns of a Sample View table (transform_per_adduct()). Binding,
+# total and mass-shift columns are always shown; a picked column brings the
+# columns of all proteoforms.
+#' @export
+sample_view_columns <- function(hits_table, selected_cols, units) {
+  cols <- names(hits_table)
+  shown <- cols == "Tot. Binding [%]" |
+    !is.na(sample_view_col_kind(cols)) |
+    hits_base_col(cols) %in% selected_cols
+  filter_hits_table(hits_table, selected_cols = cols[shown], units = units)
 }
 
 # Table View of the Relative Binding interface: a hits_view_table() subset in
@@ -13863,6 +14041,64 @@ default_color_role <- function(key, roles) {
   if ("sample" %in% roles) "sample" else roles[1]
 }
 
+# default_color_variable(): The value a colour picker opens with ----
+# "Compounds", "Concentration", "Time", "Samples" and, where the picker offers
+# it, "Protein"; see default_color_role()
+#' @export
+default_color_variable <- function(key, units, protein = FALSE) {
+  role <- default_color_role(
+    key,
+    c(
+      if (protein) "protein",
+      "compound",
+      if ("Concentration" %in% names(units)) "concentration",
+      if ("Time" %in% names(units)) "time",
+      "sample"
+    )
+  )
+  switch(
+    role,
+    protein = "Protein",
+    compound = "Compounds",
+    concentration = "Concentration",
+    time = "Time",
+    "Samples"
+  )
+}
+
+# stats_groups(): What the statistics of a result can be grouped by ----
+# choices: named columns of `hits_summary`, every variable the samples can
+# differ in; default: the experiment's main factor, as in every coloured view.
+#' @export
+stats_groups <- function(hits_summary, key) {
+  conc_col <- grep("^Concentration", names(hits_summary), value = TRUE)[1]
+  time_col <- grep("^Time", names(hits_summary), value = TRUE)[1]
+  role <- default_color_role(
+    key,
+    c(
+      "protein",
+      "compound",
+      if (!is.na(conc_col)) "concentration",
+      if (!is.na(time_col)) "time"
+    )
+  )
+  list(
+    choices = c(
+      Protein = "Protein",
+      Compound = "Compound",
+      Concentration = if (!is.na(conc_col)) conc_col,
+      Time = if (!is.na(time_col)) time_col
+    ),
+    default = switch(
+      role,
+      protein = "Protein",
+      concentration = conc_col,
+      time = time_col,
+      "Compound"
+    )
+  )
+}
+
 # Levels sorted the way the key orders them: numerically for concentrations
 # and times, in key order otherwise, with levels the key does not know last
 #' @export
@@ -14874,9 +15110,9 @@ overview_distribution_note <- function(hits_summary, protein, compounds) {
   # Without any protein or complex peak there was nothing to measure, which is
   # not the same as no binding
   if (nrow(tbl) && all(is.na(tbl$`Tot. Binding [%]`))) {
-    "No protein or complex peak found"
+    "No protein or complex peak detected"
   } else {
-    "No samples to show"
+    "No samples available"
   }
 }
 
@@ -15549,7 +15785,9 @@ stats_scatter <- function(
   group_by = NULL,
   key = NULL,
   theme = "light",
-  show = "Correct"
+  show = "Correct",
+  # Points are moved by up to this much, so that equal ones show
+  jitter = 0.6
 ) {
   metric_col <- if (show == "Unmatched") "% Unmatched" else "% Correct"
   metric_label <- if (show == "Unmatched") "Unmatched [%]" else "Correct [%]"
@@ -15626,8 +15864,8 @@ stats_scatter <- function(
     sub_df <- dplyr::filter(df, .data[[group_by]] == grp)
     sub_df <- sub_df |>
       dplyr::mutate(
-        x_plot = `Total % Binding` + stats::runif(dplyr::n(), -0.6, 0.6),
-        y_plot = .data[[metric_col]] + stats::runif(dplyr::n(), -0.6, 0.6),
+        x_plot = `Total % Binding` + stats::runif(dplyr::n(), -jitter, jitter),
+        y_plot = .data[[metric_col]] + stats::runif(dplyr::n(), -jitter, jitter),
         tooltip = paste0(
           Sample,
           "<br>",
@@ -16317,9 +16555,13 @@ batch_plate_heatmap <- function(
     full_scale <- variable %in% pct_vars && scale_mode == "min100"
     zmin <- if (full_scale) 0 else min(z_mat, na.rm = TRUE)
     zmax <- if (full_scale) 100 else max(z_mat, na.rm = TRUE)
-    if (!is.finite(zmin) || !is.finite(zmax) || zmin == zmax) {
+    if (!is.finite(zmin) || !is.finite(zmax)) {
       zmin <- 0
       zmax <- 1
+    } else if (zmin == zmax) {
+      # One value in all wells: a scale that has it
+      zmin <- if (variable %in% pct_vars) 0 else zmin - 1
+      zmax <- if (variable %in% pct_vars) 100 else zmax + 1
     }
     cs <- ramp_colorscale(numeric_ramps[[variable]], theme)
     show_scale <- TRUE

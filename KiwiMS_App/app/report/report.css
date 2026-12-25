@@ -1,0 +1,204 @@
+/* Embedded in every report (app/logic/report.R) */
+:root {
+  --ink: #23233a;
+  --muted: #6b6b80;
+  --line: #e3e3ec;
+  --soft: #f6f6fa;
+  --brand: #38387c;
+  --accent: #7777f9;
+  --kiwi: #8bc34a;
+  --warn: #b45309;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0;
+  background: #fff;
+  color: var(--ink);
+  font: 15px/1.55 "Open Sans", "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
+  /* Sample names are long and may have nowhere to break */
+  overflow-wrap: anywhere;
+}
+h1, h2, h3, p, dl, dd, ol, figure { margin: 0; }
+h2 { font-size: 24px; line-height: 1.3; color: var(--brand); }
+h3 { font-size: 16px; line-height: 1.4; }
+a { color: inherit; }
+
+.cover {
+  padding: 28px max(32px, calc((100vw - 1500px) / 2));
+  background: var(--brand);
+  color: #fff;
+}
+.brand { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.brand svg { width: 34px; height: 34px; background: #fff; border-radius: 50%; padding: 3px; }
+.brand b { font: 600 18px/1 ui-monospace, Consolas, monospace; }
+.brand span { padding-left: 12px; border-left: 1px solid rgb(255 255 255 / 40%); }
+.brand button {
+  margin-left: auto;
+  padding: 8px 16px;
+  border: 1px solid rgb(255 255 255 / 55%);
+  border-radius: 6px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.brand button:hover, .brand button:focus-visible { background: #fff; color: var(--brand); }
+.brand button:disabled { opacity: .7; cursor: progress; }
+.cover h1 { margin: 26px 0 0; font-size: 34px; line-height: 1.2; }
+.description { max-width: 75ch; margin-top: 10px; }
+.meta { display: flex; flex-wrap: wrap; gap: 12px 40px; margin-top: 22px; }
+.meta dt { font-size: 13px; opacity: .75; }
+.meta dd { font-weight: 600; }
+
+.page {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 48px;
+  max-width: 1564px;
+  margin: 0 auto;
+  padding: 36px 32px;
+}
+nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto; }
+nav ol { list-style: none; padding: 0; }
+nav a {
+  display: block;
+  padding: 6px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  text-decoration: none;
+}
+nav a:hover { color: var(--ink); }
+nav a.here { border-color: var(--kiwi); color: var(--brand); font-weight: 600; }
+section { margin-bottom: 56px; }
+section > * + * { margin-top: 22px; }
+section h2 + * { margin-top: 16px; }
+h3.group { padding-top: 14px; border-top: 1px solid var(--line); font-size: 19px; color: var(--brand); }
+
+.tiles {
+  display: grid;
+  /* The full width; a tile with a long value takes more of it */
+  grid-template-columns: repeat(var(--columns), minmax(min-content, 1fr));
+  gap: 14px;
+}
+.tile:last-child { grid-column: span var(--last); }
+.tile { padding: 14px 16px; border-radius: 8px; background: var(--soft); break-inside: avoid; }
+.tile span, .tile small { display: block; color: var(--muted); font-size: 13px; }
+.tile strong { display: block; white-space: nowrap; font-size: 24px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.tile em { font-size: 16px; font-style: normal; white-space: nowrap; }
+
+.notes { padding: 14px 18px; border-radius: 8px; background: var(--soft); break-inside: avoid; }
+.notes.warn { background: #fdf3e3; }
+.notes.warn h3 { color: var(--warn); }
+.notes ul { margin: 4px 0 0; padding-left: 20px; }
+.notes li + li { margin-top: 4px; }
+
+.values dl { columns: 2 300px; column-gap: 40px; margin-top: 8px; }
+.values dl > div {
+  display: flex; justify-content: space-between; gap: 20px;
+  padding: 7px 0; border-bottom: 1px solid var(--line); break-inside: avoid;
+}
+/* A long value has the whole width, and never presses its label */
+.values dl > div:has(.two) { column-span: all; }
+.values dt { flex: none; color: var(--muted); }
+.values dd { font-weight: 600; text-align: right; }
+.terms { display: grid; grid-template-columns: max-content minmax(0, 80ch); gap: 8px 28px; }
+.terms dt { font-weight: 600; }
+
+.fig { break-inside: avoid; min-width: 0; }
+/* The sample a link of the results table led to */
+.fig:target h3 { color: var(--accent); }
+.fig figcaption p, .table-block > p { margin-top: 2px; color: var(--muted); font-size: 14px; }
+.kplot { position: relative; margin-top: 8px; }
+.kplot img { width: 100%; height: 100%; object-fit: contain; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 32px; }
+.grid2 h3 { font-size: 13px; }
+.key ul { margin: 6px 0 0; padding: 0; list-style: none; column-gap: 24px; font-size: 12.5px; }
+.key li { break-inside: avoid; }
+.notes b.name { display: inline-block; }
+
+.table-scroll { max-height: 560px; margin-top: 8px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 12px; text-align: left; vertical-align: top; white-space: nowrap; }
+/* One break at most, between the two halves of one_break() */
+.two { white-space: normal; }
+.two > span { white-space: nowrap; }
+th { position: sticky; top: 0; z-index: 1; background: var(--soft); vertical-align: bottom; box-shadow: inset 0 -1px var(--line); }
+td { border-top: 1px solid var(--line); }
+.even th { width: 25%; }
+.even th:first-child { width: 50%; }
+td a { color: var(--brand); }
+.n { text-align: right; }
+.sortable th { cursor: pointer; }
+.sortable th[aria-sort]::after { content: " \2191"; }
+.sortable th[aria-sort="descending"]::after { content: " \2193"; }
+.log { max-height: 560px; overflow: auto; padding: 14px 18px; border-radius: 8px; background: var(--soft); font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+.log-warn, .log-err { color: var(--warn); }
+footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-size: 13px; }
+
+/* Four tiles are two and two where they do not fit one row */
+@media screen and (max-width: 1200px) {
+  .four { --columns: 2 !important; --last: var(--last2) !important; }
+}
+@media (max-width: 1000px) {
+  .page { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px 18px; }
+  nav { position: static; }
+  .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .terms { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .terms dd { margin-bottom: 10px; }
+}
+@media screen and (max-width: 600px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile:last-child { grid-column: span var(--last2); }
+  .tile strong, .values .two > span { white-space: normal; }
+  .values dl > div:has(.two) { display: block; }
+  .values div:has(> dd .two) dd { text-align: left; }
+}
+/* A figure keeps a width it can be read at and scrolls instead */
+@media screen and (max-width: 1000px) {
+  .fig { overflow-x: auto; }
+  .kplot { min-width: 520px; }
+}
+
+/* Tables on paper. A class, not a media query, so that report.js can measure
+   them before the page is laid out. */
+.paper table { font-size: 8pt; }
+.paper th, .paper td { padding: 3px 5px; }
+
+@page { size: A4; margin: 14mm 12mm; }
+@page wide { size: A4 landscape; }
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-size: 10.5pt; }
+  nav, .brand button { display: none; }
+  .cover { padding: 24px; border-radius: 8px; }
+  .page { display: block; max-width: none; padding: 20px 0 0; }
+  section { margin-bottom: 28px; }
+  /* Not a page of its own for the last line */
+  section:last-of-type { margin-bottom: 0; }
+  footer { padding: 10px 0 0; }
+  h2, h2 + p, h3, .fig figcaption, .table-block > p { break-after: avoid; }
+  .screen { display: none; }
+  .fig, .kplot { width: 100%; }
+  .grid2 h3 { font-size: 11px; }
+  .grid2 figcaption p { font-size: 10.5px; }
+  .tiles { break-inside: avoid; gap: 10px; }
+  .tile { padding: 9px 12px; }
+  .tile strong { font-size: 18px; }
+  .tile em { font-size: 12px; }
+  .tile span, .tile small { font-size: 11px; }
+  .key ul { font-size: 8pt; line-height: 1.35; }
+  .terms { display: block; }
+  .terms dt { break-after: avoid; }
+  .terms dd { margin-bottom: 10px; break-inside: avoid; }
+  .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+  .table-scroll { max-height: none; overflow: visible; }
+  .log { max-height: none; overflow: visible; }
+  /* With its heading, which would be left on a page of its own */
+  section:has(.table-block.wide) { page: wide; }
+  th { position: static; }
+  .fig:target h3 { color: inherit; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+}

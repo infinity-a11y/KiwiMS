@@ -47,16 +47,6 @@ get_kiwims_version <- function(
   )
 }
 
-#' @export
-fill_empty <- function(string) {
-  if (nchar(string) == 0) {
-    gsub("", "%~%", string)
-  } else {
-    string_pre <- gsub(" ", "%~%", string)
-    gsub("\n", "%~%", string_pre)
-  }
-}
-
 # Both version checks below run synchronously in the server function, so the
 # user stares at the loading screen until they return. curl has no connect
 # timeout by default: on a machine that is offline behind a firewall that

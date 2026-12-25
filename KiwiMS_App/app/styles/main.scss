@@ -284,6 +284,16 @@ th {
   border-bottom-right-radius: 7px;
 }
 
+// The deconvolution sidebar while a run and its results are shown (body class
+// set by deconvolution_main.R)
+body.decon-run div[data-value="Deconvolution"] .bslib-sidebar-layout:has(> .deconvolution-sidebar) {
+  grid-template-columns: 0 minmax(0, 1fr);
+
+  > .sidebar {
+    display: none;
+  }
+}
+
 .bslib-sidebar-layout .sidebar-title {
   font-size: 1.5em;
   border-color: lightgrey;
@@ -1111,7 +1121,8 @@ input[type="checkbox"]:disabled,
   background-color: unset;
 }
 
-.tooltip-bttn button:focus:not(:focus-visible) {
+.tooltip-bttn button:focus:not(:focus-visible),
+.report-toggle:focus:not(:focus-visible) {
   background-color: unset !important;
   box-shadow: unset !important;
 }
@@ -2101,20 +2112,6 @@ code {
   border-top-right-radius: 5px;
 }
 
-#app-deconvolution_main-decon_rep_logtext {
-  overflow-y: auto;
-  max-height: 35vh;
-  height: 100%;
-  margin-top: 1.5em;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-}
-
-#app-deconvolution_main-decon_rep_logtext::-webkit-scrollbar-track {
-  border-bottom-right-radius: 5px;
-  border-top-right-radius: 5px;
-}
-
 #app-deconvolution_main-message_ui,
 #app-deconvolution_main-warning_ui {
   text-align: justify;
@@ -2237,15 +2234,6 @@ code {
   box-shadow: none !important;
 }
 
-.deconv-rep-element .shiny-input-container:not(.shiny-input-container-inline) {
-  width: 100%;
-}
-
-deconv-rep-check {
-  position: relative;
-  top: 3vh;
-}
-
 .config-input {
   margin-bottom: -0.5em;
   margin-top: -1em;
@@ -2266,10 +2254,6 @@ deconv-rep-check {
   position: relative;
   right: 8px;
   padding-left: 8px;
-}
-
-decon-report-modal .btn-default {
-  width: 160px;
 }
 
 #app-deconvolution_main-deconvolution_data {
@@ -3061,16 +3045,11 @@ div[data-value="Conversion"] .tab-pane {
 // columns, each row as high as the plate needs at the card's width (about
 // 140 px of a card beside the plate, legend included, and 120 px above and
 // below it, header and well states included), and the tab scrolls.
+// The tab itself scrolls: the output between it and the grid is
+// display: contents, on which overflow has no effect.
 .batch-control-tab {
   height: 100%;
-  display: flex;
-  flex-direction: column;
   container-type: inline-size;
-}
-
-.batch-control-tab > div {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -3145,6 +3124,8 @@ div[data-value="Conversion"] .tab-pane {
 }
 
 .protocol-stat-body {
+  // The spinner is higher than the card in a low window
+  overflow: hidden !important;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -5776,4 +5757,156 @@ sample-file-row .form-group {
 .unit-inputs .selectize-dropdown [data-selectable].option {
   padding-left: 3px;
   font-weight: 400;
+}
+
+/* Report (app/logic/report.R, app/static/js/report.js) ---------------------- */
+
+/* "Include in report" in a card header: one icon, filled while the element is
+   marked. Sized like the other header icons (.box-header-settings-help). */
+.report-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  line-height: 1;
+  opacity: 0.55;
+}
+
+.report-toggle:hover,
+.report-toggle[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.report-toggle[aria-pressed="true"] {
+  color: #8bc34a;
+}
+
+.report-toggle[aria-pressed="true"] .fa-file-circle-xmark,
+.report-toggle:not([aria-pressed="true"]) .fa-file-circle-check {
+  display: none;
+}
+
+.report-sidebar-btn {
+  margin-top: 1em;
+}
+
+.report-sidebar-btn .btn-default .fas {
+  position: relative;
+  right: 8px;
+  padding-left: 8px;
+}
+
+/* As high as its content needs, within the window. Its text was seen to jump
+   by a pixel while the pointer moved over the check boxes (KIWI-133), which
+   points at a scrolling layer drawn at a fraction of a pixel under the blur
+   dialogs lay over the page: so no blur, no scrolling where it fits, and a
+   margin in multiples of 4px, whole pixels at the usual display scalings. */
+.report-modal .modal {
+  // bslib sets the blur too, with an id selector
+  backdrop-filter: none !important;
+}
+
+.report-modal .modal-dialog {
+  --report-margin: round(4vh, 4px);
+  max-width: min(max(900px, 60vw), 95vw);
+  margin: var(--report-margin) auto;
+}
+
+.report-modal .modal-content {
+  max-height: calc(100vh - 2 * var(--report-margin));
+}
+
+.report-modal .modal-body {
+  max-height: none !important;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.report-modal .modal-footer .btn {
+  width: auto;
+  min-width: 120px;
+  white-space: nowrap;
+}
+
+/* The dialog shows one of three states: the options, the progress of the
+   report being created, and what to do with the finished file. */
+.report-dialog[data-state="options"] .report-progress,
+.report-dialog[data-state="options"] .report-done,
+.report-dialog[data-state="running"] .report-options,
+.report-dialog[data-state="running"] .report-done,
+.report-dialog[data-state="done"] .report-options,
+.report-dialog[data-state="done"] .report-progress {
+  display: none;
+}
+
+.report-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 1.5em;
+}
+
+.report-fields .shiny-input-container:last-child {
+  grid-column: 1 / -1;
+}
+
+.report-elements {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 1em 1.5em;
+  margin-bottom: 1.5em;
+}
+
+.report-elements fieldset {
+  min-width: 0;
+}
+
+.report-elements legend {
+  margin-bottom: 0.4em;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #38387c;
+}
+
+.report-choice {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  margin-bottom: 0.35em;
+  font-weight: 400;
+}
+
+.report-choice small {
+  display: block;
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+.report-choice.off {
+  opacity: 0.5;
+}
+
+.report-choice input {
+  accent-color: #38387c;
+}
+
+.report-progress {
+  padding: 2em 0 1em;
+}
+
+.report-done {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  padding: 1.5em 0 1em;
+}
+
+.report-done .fa-circle-check {
+  font-size: 2em;
+  color: #8bc34a;
+}
+
+.report-done p {
+  margin: 0.25em 0 0;
 }

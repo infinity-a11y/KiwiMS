@@ -2250,6 +2250,74 @@ downsample_spectrum <- function(df, max_points = 4000, peaks = NULL) {
   df[sort(unique(c(1L, keep, n, peak_rows(df, peaks)))), , drop = FALSE]
 }
 
+# peak_label_marks(): Mass labels of the peaks of a spectrum ----
+# Per peak a short diagonal leader line and its mass as text, as lists of
+# layout shapes and annotations. `spectrum_mass` is the mass axis the peaks are
+# drawn on.
+#' @export
+peak_label_marks <- function(peaks, spectrum_mass, font_color = "black") {
+  # Compute ranges
+  x_range <- if (length(spectrum_mass) > 0) {
+    max(spectrum_mass, na.rm = TRUE) - min(spectrum_mass, na.rm = TRUE)
+  } else {
+    1000 # fallback reasonable default
+  }
+
+  # Temporary y_range estimate (will finalize later)
+  temp_y_range <- 100 + 20 # rough estimate including buffers
+
+  # Assumed plot aspect ratio (width / height) - adjust if your typical plot size differs
+  assumed_aspect <- 1.8 # Typical for wide plots; e.g., 900x500 => 1.8
+
+  # Desired vertical rise in y-data units (reduced for shorter lines)
+  delta_y <- 2 # % units; reduced from 4
+
+  # Compute delta_x for ~45-degree visual angle
+  delta_x <- delta_y * x_range / (assumed_aspect * temp_y_range)
+
+  # Fallback if ranges are zero/invalid
+  if (!is.finite(delta_x) || delta_x <= 0) {
+    delta_x <- 25 # reduced fallback in Da
+  }
+
+  # A declared protein species without an unbound peak (fully converted, or
+  # below the detection threshold) has no position in the spectrum. Its shape
+  # and label would carry NA coordinates, which plotly draws as a stray line
+  # and an "NA Da" label, and which pull the x axis out to 0.
+  peaks <- peaks[!is.na(peaks$mass) & !is.na(peaks$intensity), , drop = FALSE]
+
+  list(
+    shapes = lapply(seq_len(nrow(peaks)), function(i) {
+      # Leader line, up and right (short segment + arrowhead at END)
+      list(
+        type = "line",
+        x0 = peaks$mass[i],
+        y0 = peaks$intensity[i],
+        x1 = peaks$mass[i] + delta_x,
+        y1 = peaks$intensity[i] + delta_y,
+        line = list(color = font_color, width = 1.5),
+        arrowhead = 2, # arrow at end
+        arrowsize = 0.9,
+        arrowwidth = 1.3,
+        standoff = 3, # small gap at start
+        layer = "below" # <-- KEY CHANGE: place behind markers
+      )
+    }),
+    annotations = lapply(seq_len(nrow(peaks)), function(i) {
+      # Text label slightly right and above the arrow end
+      list(
+        x = peaks$mass[i] + delta_x + (delta_x * 0.02),
+        y = peaks$intensity[i] + delta_y,
+        text = sprintf("%.1f Da", peaks$mass[i]),
+        showarrow = FALSE,
+        font = list(color = font_color, size = 11),
+        xanchor = "left",
+        yanchor = "bottom"
+      )
+    })
+  )
+}
+
 # spectrum_plot(): Make spectrum plot interactively (plotly) or non-interactively (ggplot2) ----
 #' @export
 spectrum_plot <- function(
@@ -2266,7 +2334,9 @@ spectrum_plot <- function(
   show_peak_labels = TRUE,
   show_mass_diff = TRUE,
   show_unmatched = FALSE,
-  show_peak_symbols = TRUE
+  show_peak_symbols = TRUE,
+  # Between the brackets of the mass differences, in % intensity
+  diff_spacing = 5
 ) {
   if (is.null(plot_data)) {
     plot_data <- process_plot_data(
@@ -2325,7 +2395,7 @@ spectrum_plot <- function(
       mode = "lines",
       color = I(data_line_color),
       # A template, not a text string per point (most of the payload)
-      hovertemplate = "Mass: %{x:.2f} Da<br>Intensity: %{y:.2f}%<extra></extra>"
+      hovertemplate = "m/z: %{x:.2f}<br>Intensity: %{y:.2f}%<extra></extra>"
     ) |>
       plotly::layout(
         hovermode = "closest",
@@ -2574,7 +2644,7 @@ spectrum_plot <- function(
       if (show_mass_diff && length(diff_groups) > 0) {
         global_max_i <- max(plot_data$highlight_peaks$intensity, na.rm = TRUE)
         y_offset <- 5 # Initial offset above global max intensity
-        line_spacing <- 5 # Spacing between each difference line (adjust if text overlaps)
+        line_spacing <- diff_spacing
 
         shapes <- list()
         level <- 0 # Connector height rank across all species
@@ -2670,81 +2740,9 @@ spectrum_plot <- function(
       }
 
       if (show_peak_labels) {
-        # Compute ranges
-        if (nrow(plot_data$mass) > 0) {
-          x_min <- min(plot_data$mass$mass, na.rm = TRUE)
-          x_max <- max(plot_data$mass$mass, na.rm = TRUE)
-          x_range <- x_max - x_min
-        } else {
-          x_range <- 1000 # fallback reasonable default
-        }
-
-        # Temporary y_range estimate (will finalize later)
-        temp_y_range <- 100 + 20 # rough estimate including buffers
-
-        # Assumed plot aspect ratio (width / height) - adjust if your typical plot size differs
-        assumed_aspect <- 1.8 # Typical for wide plots; e.g., 900x500 => 1.8
-
-        # Desired vertical rise in y-data units (reduced for shorter lines)
-        delta_y <- 2 # % units; reduced from 4
-
-        # Compute delta_x for ~45-degree visual angle
-        delta_x <- delta_y * x_range / (assumed_aspect * temp_y_range)
-
-        # Fallback if ranges are zero/invalid
-        if (!is.finite(delta_x) || delta_x <= 0) {
-          delta_x <- 25 # reduced fallback in Da
-        }
-
-        for (i in seq_len(nrow(label_peaks))) {
-          px <- label_peaks$mass[i]
-          py <- label_peaks$intensity[i]
-
-          # A declared protein species without an unbound peak (fully
-          # converted, or below the detection threshold) has no position in
-          # the spectrum. Its shape and label would carry NA coordinates, which
-          # plotly draws as a stray line and an "NA Da" label, and which pull
-          # the x axis out to 0.
-          if (is.na(px) || is.na(py)) {
-            next
-          }
-
-          # Diagonal end point: up and right
-          end_x <- px + delta_x
-          end_y <- py + delta_y
-
-          # Leader line (short segment + arrowhead at END for pointing up-right)
-          leader_lines[[length(leader_lines) + 1]] <- list(
-            type = "line",
-            x0 = px,
-            y0 = py,
-            x1 = end_x,
-            y1 = end_y,
-            line = list(color = font_color, width = 1.5),
-            arrowhead = 2, # arrow at end
-            arrowsize = 0.9,
-            arrowwidth = 1.3,
-            standoff = 3, # small gap at start
-            layer = "below" # <-- KEY CHANGE: place behind markers
-          )
-
-          # Text label slightly right and above the arrow end
-          label_x <- end_x + (delta_x * 0.02)
-          label_y <- end_y
-
-          # Format mass nicely
-          label_text <- sprintf("%.1f Da", px)
-
-          peak_labels[[length(peak_labels) + 1]] <- list(
-            x = label_x,
-            y = label_y,
-            text = label_text,
-            showarrow = FALSE,
-            font = list(color = font_color, size = 11),
-            xanchor = "left",
-            yanchor = "bottom"
-          )
-        }
+        marks <- peak_label_marks(label_peaks, plot_data$mass$mass, font_color)
+        leader_lines <- marks$shapes
+        peak_labels <- marks$annotations
       }
 
       # Combine all shapes and annotations
@@ -3123,23 +3121,20 @@ decon_failure_detail <- function(db_path, sample) {
       cause <- switch(
         reason,
         no_output_dir = paste(
-          "UniDec produced no output for this sample.",
-          "The .raw file may be empty, corrupted, or in an unsupported format."
+          "UniDec produced no output. The raw data file may be empty,",
+          "corrupted or in an unsupported format."
         ),
         path_too_long = paste(
-          "The output path for this sample exceeded Windows' 260-character",
-          "path limit. Shorten the sample's file name, choose a shorter",
-          "destination folder, or move the destination closer to the drive",
-          "root, then rerun this sample."
+          "The output path exceeds the 260-character limit of Windows. A shorter",
+          "file name or destination folder is required."
         ),
         conf_missing = paste(
-          "The base configuration this run was started with is gone.",
-          "Upload it again under Settings > Deconvolution Input Values,",
-          "or clear it, then rerun this sample."
+          "The base configuration of this run is no longer available. It can be",
+          "uploaded again or cleared under Settings > Deconvolution Input Values."
         ),
         not_processed = paste(
-          "This sample was never picked up by a worker",
-          "(the worker pool broke down before reaching it)."
+          "The sample was not processed because the worker pool terminated",
+          "prematurely."
         ),
         error = "UniDec raised an error while processing this sample.",
         if (nzchar(reason)) reason else "Deconvolution failed for this sample."
@@ -3203,10 +3198,6 @@ process_plot_data_db <- function(
         if (nrow(mass) < 3) {
           return(NULL)
         }
-        mass <- mass[-c(1, nrow(mass)), ]
-        mass$intensity <- (mass$intensity - min(mass$intensity)) /
-          (max(mass$intensity) - min(mass$intensity)) *
-          100
 
         peaks <- if (DBI::dbExistsTable(con, "peaks")) {
           DBI::dbGetQuery(
@@ -3218,8 +3209,7 @@ process_plot_data_db <- function(
           data.frame(mass = numeric(0), intensity = numeric(0))
         }
 
-        highlight_peaks <- mass[mass$mass %in% peaks$mass, ]
-        return(list(mass = mass, highlight_peaks = highlight_peaks))
+        return(scale_spectrum(mass, peaks))
       }
     },
     error = function(e) {
@@ -3343,14 +3333,28 @@ read_decon_metrics <- function(db_path, sample, result_dir = NULL) {
   )
 }
 
+# scale_spectrum(): A deconvoluted spectrum on 0 to 100 % with its peaks ----
+# mass and peaks as UniDec wrote them (mass, intensity); NULL without a signal.
+#' @export
+scale_spectrum <- function(mass, peaks) {
+  mass <- mass[mass$intensity != 0, ]
+  if (nrow(mass) < 3) {
+    return(NULL)
+  }
+  mass <- mass[-c(1, nrow(mass)), ]
+  mass$intensity <- (mass$intensity - min(mass$intensity)) /
+    (max(mass$intensity) - min(mass$intensity)) *
+    100
+  list(mass = mass, highlight_peaks = mass[mass$mass %in% peaks$mass, ])
+}
+
 # summarise_decon_metrics(): Mean and SD of the fit statistics of samples ----
 # For "Show All": one row per statistic over `samples`, from the run
 # database's error table. Value is "mean ± SD" ready for add_side_tables().
 #' @export
 summarise_decon_metrics <- function(db_path, samples) {
-  empty <- data.frame(Parameter = character(0), Value = character(0))
   if (length(samples) == 0 || is.null(db_path) || !file.exists(db_path)) {
-    return(empty)
+    return(mean_decon_metrics(data.frame()))
   }
 
   rows <- tryCatch(
@@ -3377,6 +3381,14 @@ summarise_decon_metrics <- function(db_path, samples) {
     },
     error = function(e) data.frame()
   )
+  mean_decon_metrics(rows)
+}
+
+# The same from the statistics themselves: `rows` has the sample and the Value
+# of each, in UniDec's order
+#' @export
+mean_decon_metrics <- function(rows) {
+  empty <- data.frame(Parameter = character(0), Value = character(0))
   if (nrow(rows) == 0) {
     return(empty)
   }
@@ -3384,21 +3396,31 @@ summarise_decon_metrics <- function(db_path, samples) {
   # A statistic is identified by its position within the sample's rows, as
   # in read_decon_metrics()
   rows$idx <- stats::ave(seq_len(nrow(rows)), rows$sample, FUN = seq_along)
-  rows <- rows[rows$idx <= length(decon_metric_labels), ]
+  # A statistic UniDec could not determine for a sample is left out of the mean
+  rows <- rows[
+    rows$idx <= length(decon_metric_labels) & is.finite(rows$Value),
+  ]
+  if (nrow(rows) == 0) {
+    return(empty)
+  }
   idx <- sort(unique(rows$idx))
   mean_v <- vapply(idx, function(i) mean(rows$Value[rows$idx == i]), 0)
   sd_v <- vapply(
     idx,
     function(i) {
       v <- rows$Value[rows$idx == i]
-      if (length(v) > 1) stats::sd(v) else 0
+      if (length(v) > 1) stats::sd(v) else NA_real_
     },
     0
   )
 
   data.frame(
     Parameter = decon_metric_labels[idx],
-    Value = paste(format_metric(mean_v), "±", format_metric(sd_v)),
+    Value = paste0(
+      format_metric(mean_v),
+      # One value has no spread
+      ifelse(is.na(sd_v), "", paste(" ±", format_metric(sd_v)))
+    ),
     stringsAsFactors = FALSE
   )
 }
