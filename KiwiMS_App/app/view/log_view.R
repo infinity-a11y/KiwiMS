@@ -1,7 +1,7 @@
 # app/view/log_view.R
 
 box::use(
-  bslib[nav_menu, nav_panel, navset_card_tab],
+  bslib[nav_menu, nav_panel],
   shiny[
     div,
     HTML,
@@ -12,14 +12,14 @@ box::use(
     observeEvent,
     reactiveVal,
     renderUI,
-    tagList,
     uiOutput,
   ],
   clipr[write_clip],
 )
 
 box::use(
-  app / logic / logging[get_log, get_session_dir, format_log]
+  app / logic / logging[get_log, get_session_dir, format_log],
+  app / logic / ui_components[tabset],
 )
 
 # Lines of a log shown at most; longer ones show their end (Show File opens
@@ -30,12 +30,7 @@ log_lines_max <- 5000
 ui <- function(id) {
   ns <- NS(id)
 
-  tagList(
-    div(
-      class = "logs-tabset",
-      uiOutput(ns("log_tabs"), fill = TRUE)
-    )
-  )
+  uiOutput(ns("log_tabs"), fill = TRUE)
 }
 
 # The log files of the current session (its folder, see logging.R), as tabs:
@@ -110,10 +105,10 @@ log_panel_body <- function(entry) {
   log <- read_log(entry$path)
   text <- paste(log$lines, collapse = "\n")
   div(
-    class = "log-file-output",
+    class = "log-view",
     if (log$cut > 0) {
       div(
-        class = "log-file-cut",
+        class = "fst-italic mb-2",
         sprintf(
           "The first %d lines are not shown - Show File opens the whole log.",
           log$cut
@@ -123,7 +118,7 @@ log_panel_body <- function(entry) {
     if (entry$kind == "session") {
       HTML(format_log(text))
     } else {
-      div(class = "log-file-text", text)
+      div(class = "log-text", text)
     },
     extra_log(entry$extra)
   )
@@ -141,12 +136,12 @@ extra_log <- function(path) {
     return(NULL)
   }
   div(
-    class = "log-file-extra",
+    class = "mt-4",
     div(
-      class = "log-file-cut",
+      class = "fst-italic mb-2",
       paste0("Written outside R's console (", basename(path), "):")
     ),
-    div(class = "log-file-text", paste(log$lines, collapse = "\n"))
+    div(class = "log-text", paste(log$lines, collapse = "\n"))
   )
 }
 
@@ -165,7 +160,7 @@ server <- function(id, active_tab_reactive, log_buttons) {
         error = function(e) {
           output$log_tabs <- renderUI(
             div(
-              class = "log-file-output",
+              class = "log-view",
               "The logs could not be shown: ",
               conditionMessage(e),
               ". Show File opens the session log."
@@ -203,7 +198,7 @@ server <- function(id, active_tab_reactive, log_buttons) {
       }
       output$log_tabs <- renderUI({
         do.call(
-          navset_card_tab,
+          tabset,
           c(
             list(id = ns("log_file"), selected = selected),
             panels,

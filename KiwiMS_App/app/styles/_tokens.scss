@@ -1,0 +1,165 @@
+// Signature colours, and the Bootstrap and bslib variables they feed
+
+:root {
+  --kiwi-indigo: #35357a;
+  --kiwi-violet: #7777f9;
+  --kiwi-mint: #d1dfd3;
+  --kiwi-sage: #bed1c1;
+  --kiwi-ink: #14151f;
+  --kiwi-gradient: linear-gradient(
+    135deg,
+    #35357a,
+    #4a4a89,
+    #77778f,
+    #b0b0b8,
+    #e0e0e0
+  );
+  --kiwi-gradient-navbar: linear-gradient(
+    135deg,
+    #a2a2f5,
+    #9797df,
+    #f0ffe085,
+    #b0b0b8,
+    #8f8fa5
+  );
+
+  // Surfaces and the lines between them
+  --kiwi-edge: 2px solid var(--kiwi-indigo); // navbar, sidebar, main area
+  --kiwi-line: #6d6f86; // between cards
+  --kiwi-surface: rgb(219 225 220 / 62%); // cards over the gradient
+  --kiwi-surface-solid: #b3b8b9; // the same without the gradient behind it
+  --kiwi-shade: rgb(20 21 31 / 38%); // bars and tab strips over the gradient
+  --kiwi-bar-height: 2.75rem; // tab strip and first sidebar title: one line
+
+  // Status: accents, and dark text on a pale fill for light surfaces
+  --kiwi-ok: #8bc34a;
+  --kiwi-ok-text: #3f7d20;
+  --kiwi-warn: #ffa53a;
+  --kiwi-warn-text: #a34f00;
+  --kiwi-warn-fill: #fff3e2;
+  --kiwi-warn-border: #f0c08c;
+  --kiwi-err: #ff6b66;
+  --kiwi-err-text: #b3201c;
+  --kiwi-err-fill: #fde8e7;
+  --status-ok: var(--kiwi-ok-text);
+  --status-warn: var(--kiwi-warn-text);
+  --status-err: var(--kiwi-err-text);
+
+  --bs-primary: var(--kiwi-indigo);
+  --bs-primary-rgb: 53, 53, 122;
+  --bs-link-color: var(--kiwi-indigo);
+  --bs-link-color-rgb: 53, 53, 122;
+  --bs-link-hover-color-rgb: 74, 74, 137;
+  --bs-focus-ring-color: rgb(119 119 249 / 40%);
+  --bs-body-font-size: 0.9rem;
+}
+
+// Everything is sized in rem: the interface grows with the window, from small
+// laptops to 4K screens
+html {
+  font-size: clamp(14px, 0.42vw + 7.6px, 24px);
+}
+
+// Main area: light text and fields on the gradient
+.workspace {
+  --bs-border-color: rgb(255 255 255 / 25%);
+  --bs-secondary-color: rgb(255 255 255 / 70%);
+  --bs-link-color-rgb: 209, 223, 211;
+  --bs-link-hover-color-rgb: 255, 255, 255;
+  --status-ok: var(--kiwi-ok);
+  --status-warn: var(--kiwi-warn);
+  --status-err: var(--kiwi-err);
+}
+
+// Cards, sidebars and popovers: dark text and light fields
+.sidebar,
+.popover,
+[data-bs-theme="light"] {
+  --bs-body-color: var(--kiwi-ink);
+  --bs-border-color: rgb(20 21 31 / 25%);
+  --bs-secondary-color: rgb(20 21 31 / 65%);
+  --bs-link-color-rgb: 53, 53, 122;
+  --bs-link-hover-color-rgb: 74, 74, 137;
+  --status-ok: var(--kiwi-ok-text);
+  --status-warn: var(--kiwi-warn-text);
+  --status-err: var(--kiwi-err-text);
+
+  color: var(--bs-body-color);
+}
+
+.btn-primary {
+  --bs-btn-bg: var(--kiwi-indigo);
+  --bs-btn-border-color: var(--kiwi-indigo);
+  --bs-btn-hover-bg: #4a4a89;
+  --bs-btn-hover-border-color: #4a4a89;
+  --bs-btn-active-bg: #4a4a89;
+  --bs-btn-active-border-color: #4a4a89;
+  --bs-btn-disabled-bg: var(--kiwi-indigo);
+  --bs-btn-disabled-border-color: var(--kiwi-indigo);
+}
+
+// Light fields on any surface, focused and disabled too
+.form-control,
+.selectize-control,
+.selectize-dropdown {
+  --bs-body-bg: #f1f3f1;
+  --bs-body-color: var(--kiwi-ink);
+  --bs-emphasis-color-rgb: 20, 21, 31;
+  --bs-tertiary-bg: var(--kiwi-mint);
+}
+
+.dropdown-menu {
+  --bs-dropdown-bg: #f3f4f3;
+  --bs-dropdown-color: var(--kiwi-ink);
+  --bs-dropdown-link-color: var(--kiwi-ink);
+  --bs-dropdown-link-hover-color: var(--kiwi-ink);
+  --bs-dropdown-link-hover-bg: var(--kiwi-mint);
+  --bs-dropdown-link-active-color: #fff;
+  --bs-dropdown-link-active-bg: var(--kiwi-indigo);
+
+  // bootstrap-select marks the entry, not its link: a fixed blue in bslib
+  > li.active > a {
+    background-color: var(--kiwi-indigo);
+  }
+}
+
+.popover {
+  --bs-popover-bg: #eceeec;
+  --bs-popover-max-width: 22rem;
+  --bs-popover-body-padding-x: 0.9rem;
+  --bs-popover-body-padding-y: 0.8rem;
+}
+
+// One look for every bslib::tooltip() and [data-bs-toggle="tooltip"], on top
+// of dialogs too
+.tooltip {
+  --bs-tooltip-zindex: 100001;
+  --bs-tooltip-bg: rgb(20 21 31 / 95%);
+  --bs-tooltip-color: #fff;
+  --bs-tooltip-opacity: 1;
+  --bs-tooltip-border-radius: 6px;
+  --bs-tooltip-padding-x: 0.75rem;
+  --bs-tooltip-padding-y: 0.5rem;
+  --bs-tooltip-max-width: 24rem;
+  --bs-tooltip-font-size: 0.85rem;
+}
+
+.progress {
+  --bs-progress-height: 1.4rem;
+  --bs-progress-border-radius: 4px;
+  --bs-progress-bar-bg: var(--kiwi-ok);
+  --bs-progress-bg: rgb(255 255 255 / 85%);
+  --bs-progress-bar-color: var(--kiwi-ink);
+}
+
+.pagination {
+  --bs-pagination-color: var(--kiwi-ink);
+  --bs-pagination-bg: #e5e5e5;
+  --bs-pagination-active-bg: var(--kiwi-indigo);
+  --bs-pagination-active-border-color: var(--kiwi-indigo);
+}
+
+* {
+  scrollbar-color: var(--kiwi-indigo) rgb(255 255 255 / 25%);
+  scrollbar-width: thin;
+}

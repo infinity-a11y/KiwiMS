@@ -416,11 +416,11 @@ peak_parameters_page <- function() {
       "Peak Normalization",
       shiny::p(
         "How the intensities of the reported peaks are scaled: ",
-        shiny::strong("No normalization"),
+        shiny::strong("None"),
         " keeps the scale of the deconvoluted spectrum, ",
-        shiny::strong("Max Normalization"),
+        shiny::strong("Maximum"),
         " sets the tallest peak to 100, ",
-        shiny::strong("Normalization to Sum"),
+        shiny::strong("Sum"),
         " makes all peaks add up to 100."
       ),
       shiny::p(

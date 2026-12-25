@@ -3,7 +3,7 @@
 box::use(
   bslib,
   shiny,
-  shinyjs[disable, enable, hide, hidden, show, runjs, useShinyjs],
+  shinyjs[runjs, useShinyjs],
   shinyWidgets[show_toast],
   waiter[useWaiter, waiter_hide, waiterShowOnLoad],
 )
@@ -13,9 +13,8 @@ box::use(
   app /
     logic /
     main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
-  app /
-    logic /
-    main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
+  app / logic / deconvolution_ui[deconv_param_settings],
+  app / logic / ui_components[status_line, with_spinner, workspace],
   app / view / conversion_main,
   app / view / conversion_sidebar,
   app / view / deconvolution_main,
@@ -27,7 +26,6 @@ box::use(
     logging[
       start_logging,
       write_log,
-      close_logging,
       get_session_dir,
       log_app_errors,
       last_app_error_age,
@@ -1722,9 +1720,10 @@ ui <- function(id) {
         if (e && e.target) kiwiCaptureView(e.target);
       });
 
-      // Set loading cursor immediately on plot export button click.
-      $(document).on('click', '.plot-dl-buttons button, .plot-dl-buttons a', function() {
-        document.body.style.cursor = 'progress';
+      // Busy cursor right on the click. Only for the images: their end is
+      // reported (downloadPlot above), that of a file download is not.
+      $(document).on('click', '.export-buttons button, .export-buttons a', function() {
+        if (/_(png|svg)$/.test(this.id)) document.body.style.cursor = 'progress';
         // Only overwrites when the button can still see its card; otherwise the
         // capture taken as the popover opened is the one that stands.
         kiwiCaptureView(this);
@@ -1745,9 +1744,9 @@ ui <- function(id) {
       function applyExportState(prefix) {
         var btns = $('[id$=\"_' + prefix + '_html\"],[id$=\"_' + prefix + '_png\"],[id$=\"_' + prefix + '_svg\"]');
         if (_exportStates[prefix] === false) {
-          btns.prop('disabled', true).addClass('disabled').css('pointer-events', 'none').css('opacity', '0.5');
+          btns.prop('disabled', true).addClass('disabled');
         } else {
-          btns.prop('disabled', false).removeClass('disabled').css('pointer-events', '').css('opacity', '');
+          btns.prop('disabled', false).removeClass('disabled');
         }
       }
       $(document).on('shown.bs.popover', function() {
@@ -1758,12 +1757,13 @@ ui <- function(id) {
     # Hover hints written into HTML strings (table cells, value cards) carry
     # a title attribute. Marked with data-bs-toggle="tooltip" they get the same
     # Bootstrap tooltip as every bslib::tooltip() instead of the browser's own.
-    # Delegated, so content rendered later is covered too.
+    # Delegated, so content rendered later is covered too. bslib::tooltip() sets
+    # up its own, with its own options.
     shiny$tags$script(shiny$HTML(
       "
       document.addEventListener('DOMContentLoaded', function() {
         new bootstrap.Tooltip(document.body, {
-          selector: '[data-bs-toggle=\"tooltip\"]',
+          selector: '[data-bs-toggle=\"tooltip\"]:not(bslib-tooltip > *)',
           container: 'body'
         });
       });
@@ -1771,65 +1771,40 @@ ui <- function(id) {
     )),
     useWaiter(),
     waiterShowOnLoad(
-      html = shiny$tags$div(
-        style = "text-align: center;",
-        shiny$tags$img(
-          src = "static/logo_animated.svg",
-          width = "400px",
-          height = "400px"
-        ),
-        shiny$tags$div(
-          style = paste0(
-            "font-family: monospace; font-size: 50px; color: blac",
-            "k; opacity: 0; animation: fadeIn 1s ease-in forwards",
-            "; animation-delay: 1s;"
-          ),
-          "KiwiMS"
-        )
+      html = shiny$div(
+        class = "splash",
+        shiny$img(src = "static/logo_animated.svg"),
+        shiny$div("KiwiMS")
       )
     ),
     useShinyjs(),
     bslib$page_navbar(
       id = ns("tabs"),
-      title = shiny$tags$div(
-        shiny$tags$img(
-          src = "static/logo.svg",
-          height = "42rem",
-          style = "margin-right: 5px; margin-top: -2px"
-        ),
-        shiny$tags$span(
-          "KiwiMS",
-          style = "font-size: 21px; font-family: monospace;"
-        )
+      title = shiny$div(
+        class = "brand",
+        shiny$img(src = "static/logo.svg"),
+        "KiwiMS"
       ),
       window_title = paste("KiwiMS", get_kiwims_version()["version"]),
       navbar_options = bslib$navbar_options(underline = TRUE),
-      bslib$nav_panel(
-        title = "Deconvolution",
-        bslib$page_sidebar(
-          sidebar = deconvolution_sidebar$ui(
-            ns("deconvolution_pars")
-          ),
-          deconvolution_main$ui(
-            ns("deconvolution_main")
-          )
-        )
+      padding = 0,
+      gap = 0,
+      workspace(
+        "Deconvolution",
+        deconvolution_sidebar$ui(ns("deconvolution_pars")),
+        deconvolution_main$ui(ns("deconvolution_main"))
       ),
-      bslib$nav_panel(
-        title = "Conversion",
-        bslib$page_sidebar(
-          sidebar = conversion_sidebar$ui(ns("conversion_sidebar")),
-          conversion_main$ui(ns("conversion_main"))
-        )
+      workspace(
+        "Conversion",
+        conversion_sidebar$ui(ns("conversion_sidebar")),
+        conversion_main$ui(ns("conversion_main"))
       ),
-      bslib$nav_panel(
-        title = "Logs",
-        icon = shiny::icon("list-check"),
-        bslib$page_sidebar(
-          sidebar = log_sidebar$ui(ns("log_sidebar")),
-          # A tab per log file of the session (log_view.R)
-          log_view$ui(ns("logs"))
-        )
+      workspace(
+        "Logs",
+        log_sidebar$ui(ns("log_sidebar")),
+        # A tab per log file of the session (log_view.R)
+        log_view$ui(ns("logs")),
+        icon = shiny$icon("list-check")
       ),
       bslib$nav_spacer(),
       bslib$nav_item(
@@ -1837,7 +1812,7 @@ ui <- function(id) {
           ns("settings"),
           "Settings",
           icon = shiny::icon("gear"),
-          class = "nav-link navbar-button"
+          class = "nav-link"
         )
       ),
       bslib$nav_item(
@@ -1845,7 +1820,7 @@ ui <- function(id) {
           ns("help"),
           "Help",
           icon = shiny::icon("circle-question"),
-          class = "nav-link navbar-button"
+          class = "nav-link"
         )
       ),
       bslib$nav_item(
@@ -1853,71 +1828,30 @@ ui <- function(id) {
           ns("licence"),
           "License",
           icon = shiny::icon("info"),
-          class = "nav-link navbar-button"
+          class = "nav-link"
         )
       ),
       bslib$nav_item(shiny::uiOutput(
         ns("update_button"),
         class = "nav-link",
-        style = "cursor: pointer;",
         onclick = "Shiny.setInputValue('app-open_update_modal', Math.random());"
       )),
       bslib$nav_item(
-        shiny::tags$a(
+        shiny$tags$a(
           id = "unidec-tag",
-          style = "cursor: pointer;",
           onclick = "Shiny.setInputValue('app-unidec_click', Math.random());",
-          shiny::tags$img(
-            src = "static/UniDec.png",
-            width = "auto",
-            style = "    top: -1px;
-    position: relative;",
-            height = "18px"
-          ),
+          shiny$img(src = "static/UniDec.png"),
           "UniDec"
         )
       )
-      # bslib$nav_menu(
-      #   title = "Links",
-      #   align = "right",
-      #   icon = shiny$icon("link"),
-      #   bslib$nav_item(
-      #     shiny$tags$a(
-      #       shiny$tags$span(
-      #         shiny$tags$i(class = "fa-brands fa-github me-1"),
-      #         "KiwiMS GitHub"
-      #       ),
-      #       href = "https://github.com/infinity-a11y/MSFlow",
-      #       target = "_blank",
-      #       class = "nav-link"
-      #     )
-      #   ),
-      #   bslib$nav_item(
-      #     shiny$tags$a(
-      #       shiny$tags$span(
-      #         shiny$tags$i(class = "fa-brands fa-github me-1"),
-      #         "UniDec GitHub"
-      #       ),
-      #       href = "https://github.com/michaelmarty/UniDec",
-      #       target = "_blank",
-      #       class = "nav-link"
-      #     )
-      #   ),
-      #   bslib$nav_item(
-      #     shiny$tags$a(
-      #       shiny$tags$span(
-      #         shiny$tags$img(
-      #           src = "static/liora_logo.png",
-      #           style = "height: 1em; margin-right: 5px;"
-      #         ),
-      #         "Liora Bioinformatics"
-      #       ),
-      #       href = "https://www.liora-bioinformatics.com",
-      #       target = "_blank",
-      #       class = "nav-link"
-      #     )
-      #   )
-      # )
+    ),
+    # Never shown: loads the stylesheets of these widgets with the page. Those
+    # that come later would override the app's own (app/styles).
+    shiny$tags$template(
+      shiny$selectInput("preload_select", NULL, ""),
+      shinyWidgets::pickerInput("preload_picker", NULL, ""),
+      rhandsontable::rHandsontableOutput("preload_table"),
+      DT::DTOutput("preload_dt")
     )
   )
 }
@@ -2132,8 +2066,7 @@ server <- function(id) {
                 session_choices(sessions)
               } else {
                 c("Current session" = "")
-              },
-              width = "100%"
+              }
             ),
             shiny$p(
               "The current session is preselected. If KiwiMS crashed or was",
@@ -2213,8 +2146,6 @@ server <- function(id) {
       }
     )
 
-    # Reusable function to open the settings modal
-    # initial_path: pre-fill dest folder from caller (e.g. currently active path)
     # A settings label with an on-hover explanation, styled like every other
     # hover tooltip in the app instead of a bespoke CSS-only popup
     settings_label_tooltip <- function(label, text) {
@@ -2330,650 +2261,317 @@ server <- function(id) {
       )
     }
 
-    open_settings_modal <- function(initial_path = NULL, open_section = NULL) {
-      s <- dest_settings()
+    # A row of the settings modal: `feedback` is the output that says whether
+    # the value is valid, `tip` explains the label on hover
+    settings_row <- function(label, field, feedback = NULL, tip = NULL) {
+      shiny$tags$tr(
+        shiny$tags$td(
+          class = "settings-table-label",
+          if (is.null(tip)) label else settings_label_tooltip(label, tip)
+        ),
+        shiny$tags$td(field),
+        shiny$tags$td(
+          class = "settings-table-feedback",
+          if (!is.null(feedback)) shiny$uiOutput(ns(feedback))
+        )
+      )
+    }
+
+    settings_number <- function(id, label, value, min, max, step, tip = NULL) {
+      settings_row(
+        label,
+        shiny$numericInput(ns(id), NULL, value, min, max, step),
+        paste0(id, "_feedback"),
+        tip
+      )
+    }
+
+    settings_table <- function(...) {
+      shiny$tags$table(
+        class = "table table-sm table-bordered settings-table",
+        shiny$tags$tbody(...)
+      )
+    }
+
+    # A collapsible section of rows, with the button that resets them
+    settings_section <- function(name, title, ..., open = FALSE) {
+      body_id <- ns(paste0("settings_", name, "_body"))
+      shiny$tagList(
+        shiny$div(
+          class = paste("settings-collapse-header", if (!open) "collapsed"),
+          `data-bs-toggle` = "collapse",
+          `data-bs-target` = paste0("#", body_id),
+          title,
+          shiny$icon("chevron-down", class = "settings-collapse-icon")
+        ),
+        shiny$div(
+          id = body_id,
+          class = if (open) "collapse show" else "collapse",
+          settings_table(
+            ...,
+            shiny$tags$tr(
+              shiny$tags$td(class = "settings-table-label"),
+              shiny$tags$td(
+                colspan = "2",
+                shiny$actionButton(
+                  ns(paste0("reset_", name)),
+                  "Reset Section",
+                  icon = shiny$icon("rotate-left"),
+                  class = "w-100"
+                )
+              )
+            )
+          )
+        )
+      )
+    }
+
+    # initial_path: the output folder to fill in, from the sidebar's gear
+    # button. That is in the General section, so it opens with it.
+    open_settings_modal <- function(initial_path = NULL) {
       base <- if (length(initial_path) == 1L && nzchar(initial_path)) {
         initial_path
       } else {
-        s$path
+        dest_settings()$path
       }
       us <- read_user_settings()
       # The modal opens on the selected profile, whatever was left half typed
       profile_edit(NULL)
 
-      shiny$showModal(
-        shiny$div(
-          class = "unidec-modal settings-modal",
-          shiny$modalDialog(
-            title = "Settings",
-            size = "l",
-            easyClose = TRUE,
-            shiny$div(
-              class = "settings-modal-body",
-
-              # --- Profile ---
-              # Always visible: it says which settings the sections below show
-              shiny$tags$table(
-                class = "table table-sm table-bordered settings-table",
-                shiny$tags$tbody(
-                  shiny$tags$tr(
-                    shiny$tags$td(
-                      class = "settings-table-label",
-                      settings_label_tooltip(
-                        "Profile",
-                        "A named set of settings. Picking one loads its saved values and drops unsaved changes. \"Add new\u2026\" at the end of the list saves the fields below as a new profile. Save writes them to the selected profile."
-                      )
-                    ),
-                    shiny$tags$td(
-                      shiny$div(
-                        class = "settings-select",
-                        shiny$selectInput(
-                          ns("settings_profile"),
-                          label = NULL,
-                          choices = settings_profile_choices(),
-                          selected = active_settings_profile(),
-                          width = "200px"
-                        )
-                      )
-                    ),
-                    shiny$tags$td(
-                      shiny$uiOutput(ns("settings_profile_actions"))
-                    )
-                  )
-                )
-              ),
-
-              # --- General ---
-              shiny$div(
-                class = "settings-collapse-header",
-                `data-bs-toggle` = "collapse",
-                `data-bs-target` = paste0("#", ns("settings_general_body")),
-                "General",
-                shiny$icon("chevron-down", class = "settings-collapse-icon")
-              ),
-              shiny$div(
-                id = ns("settings_general_body"),
-                class = if (identical(open_section, "general")) {
-                  "collapse show"
-                } else {
-                  "collapse"
-                },
-                shiny$tags$table(
-                  class = "table table-sm table-bordered settings-table",
-                  shiny$tags$tbody(
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Input Path"
-                      ),
-                      shiny$tags$td(
-                        shiny$textInput(
-                          ns("settings_input_path"),
-                          label = NULL,
-                          value = us$deconv_input_dir,
-                          placeholder = "Absolute folder path",
-                          width = "100%"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_input_path_display"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Output Path"
-                      ),
-                      shiny$tags$td(
-                        shiny$textInput(
-                          ns("settings_dest_path"),
-                          label = NULL,
-                          value = base,
-                          placeholder = "Absolute folder path",
-                          width = "100%"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_dest_path_display"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        settings_label_tooltip(
-                          "Keep UniDec output files",
-                          "Keeps the UniDec working files of every sample (<sample>_rawdata.txt and the <sample>_rawdata_unidecfiles folder) in the output folder. Off, the results are kept in the analysis database only."
-                        )
-                      ),
-                      shiny$tags$td(
-                        shiny$checkboxInput(
-                          ns("settings_keep_raw_output"),
-                          label = "Enable",
-                          value = isTRUE(us$deconv_keep_raw_output)
-                        )
-                      ),
-                      shiny$tags$td(class = "settings-table-feedback")
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(class = "settings-table-label"),
-                      shiny$tags$td(
-                        colspan = "2",
-                        shiny$actionButton(
-                          ns("reset_general"),
-                          "Reset Section",
-                          icon = shiny$icon("rotate-left"),
-                          width = "100%"
-                        )
-                      )
-                    )
-                  )
-                )
-              ),
-
-              # --- Deconvolution Input Values ---
-              shiny$div(
-                class = "settings-collapse-header",
-                `data-bs-toggle` = "collapse",
-                `data-bs-target` = paste0("#", ns("settings_deconv_body")),
-                "Deconvolution Input Values",
-                shiny$icon("chevron-down", class = "settings-collapse-icon")
-              ),
-              shiny$div(
-                id = ns("settings_deconv_body"),
-                class = if (identical(open_section, "deconv")) {
-                  "collapse show"
-                } else {
-                  "collapse"
-                },
-                shiny$tags$table(
-                  class = "table table-sm table-bordered settings-table",
-                  shiny$tags$tbody(
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Min. charge state [z]"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_startz"),
-                          label = NULL,
-                          min = 1,
-                          max = 200,
-                          value = us$deconv_startz,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_startz_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Max. charge state [z]"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_endz"),
-                          label = NULL,
-                          min = 1,
-                          max = 200,
-                          value = us$deconv_endz,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_endz_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Lower deconvolution range [m/z]"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_minmz"),
-                          label = NULL,
-                          min = 1,
-                          max = 100000,
-                          value = us$deconv_minmz,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_minmz_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Upper deconvolution range [m/z]"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_maxmz"),
-                          label = NULL,
-                          min = 1,
-                          max = 100000,
-                          value = us$deconv_maxmz,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_maxmz_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Lower mass range [Da]"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_masslb"),
-                          label = NULL,
-                          min = 1,
-                          max = 2000000,
-                          value = us$deconv_masslb,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_masslb_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Upper mass range [Da]"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_massub"),
-                          label = NULL,
-                          min = 1,
-                          max = 2000000,
-                          value = us$deconv_massub,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_massub_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        settings_label_tooltip(
-                          "Elution start time [min]",
-                          "Default start of the retention time window that is summed for deconvolution. Leave blank to read from the first scan."
-                        )
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_time_start"),
-                          label = NULL,
-                          min = 0,
-                          max = 100,
-                          value = us$deconv_time_start,
-                          step = 0.05,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_time_start_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        settings_label_tooltip(
-                          "Elution end time [min]",
-                          "Default end of the retention time window that is summed for deconvolution. Leave blank to read to the last scan."
-                        )
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_time_end"),
-                          label = NULL,
-                          min = 0,
-                          max = 100,
-                          value = us$deconv_time_end,
-                          step = 0.05,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_time_end_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Detection window"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_peakwindow"),
-                          label = NULL,
-                          min = 1,
-                          max = 500,
-                          value = us$deconv_peakwindow,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_peakwindow_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Peak normalization"
-                      ),
-                      shiny$tags$td(
-                        shiny$div(
-                          class = "settings-peaknorm",
-                          shiny$selectInput(
-                            ns("settings_peaknorm"),
-                            label = NULL,
-                            choices = c(
-                              "No normalization" = 0,
-                              "Max Normalization" = 1,
-                              "Normalization to Sum" = 2
-                            ),
-                            selected = us$deconv_peaknorm,
-                            width = "200px"
-                          )
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_peaknorm_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Peak threshold"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_peakthresh"),
-                          label = NULL,
-                          min = 0,
-                          max = 1,
-                          value = us$deconv_peakthresh,
-                          step = 0.01,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_peakthresh_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Sample rate"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_massbins"),
-                          label = NULL,
-                          min = 0.1,
-                          max = 10,
-                          value = us$deconv_massbins,
-                          step = 0.1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_massbins_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        settings_label_tooltip(
-                          "Base configuration",
-                          "Optional UniDec _conf.dat, as UniDec writes it next to its results. Every UniDec parameter not listed above is taken from it; the ones listed above are set on top of it. Applied as soon as it is uploaded."
-                        )
-                      ),
-                      shiny$tags$td(
-                        shiny$div(
-                          class = "settings-conf-file",
-                          shiny$fileInput(
-                            ns("settings_conf_file"),
-                            label = NULL,
-                            accept = c(".dat", ".txt"),
-                            buttonLabel = "Upload",
-                            placeholder = "No file",
-                            width = "100%"
-                          )
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_conf_file_display"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(class = "settings-table-label"),
-                      shiny$tags$td(
-                        colspan = "2",
-                        shiny$actionButton(
-                          ns("reset_deconv"),
-                          "Reset Section",
-                          icon = shiny$icon("rotate-left"),
-                          width = "100%"
-                        )
-                      )
-                    )
-                  )
-                )
-              ),
-
-              # --- Conversion Input Values ---
-              shiny$div(
-                class = "settings-collapse-header",
-                `data-bs-toggle` = "collapse",
-                `data-bs-target` = paste0("#", ns("settings_conv_body")),
-                "Conversion Input Values",
-                shiny$icon("chevron-down", class = "settings-collapse-icon")
-              ),
-              shiny$div(
-                id = ns("settings_conv_body"),
-                class = if (identical(open_section, "conv")) {
-                  "collapse show"
-                } else {
-                  "collapse"
-                },
-                shiny$tags$table(
-                  class = "table table-sm table-bordered settings-table",
-                  shiny$tags$tbody(
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Peak Tolerance [Da]"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_peak_tol"),
-                          label = NULL,
-                          value = us$peak_tolerance,
-                          min = 0,
-                          max = 20,
-                          step = 0.1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_peak_tol_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Max. Stoichiometry"
-                      ),
-                      shiny$tags$td(
-                        shiny$numericInput(
-                          ns("settings_max_mult"),
-                          label = NULL,
-                          value = us$max_multiples,
-                          min = 1,
-                          max = 20,
-                          step = 1,
-                          width = "200px"
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_max_mult_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(
-                        class = "settings-table-label",
-                        "Preferred Assignment"
-                      ),
-                      shiny$tags$td(
-                        shiny$div(
-                          class = "settings-select",
-                          shiny$selectInput(
-                            ns("settings_hit_pref"),
-                            label = NULL,
-                            choices = hit_preference_choices(),
-                            selected = hit_preference_rule(us$hit_preference),
-                            width = "200px"
-                          )
-                        )
-                      ),
-                      shiny$tags$td(
-                        class = "settings-table-feedback",
-                        shiny$uiOutput(ns("settings_hit_pref_feedback"))
-                      )
-                    ),
-                    shiny$tags$tr(
-                      shiny$tags$td(class = "settings-table-label"),
-                      shiny$tags$td(
-                        colspan = "2",
-                        shiny$actionButton(
-                          ns("reset_conv"),
-                          "Reset Section",
-                          icon = shiny$icon("rotate-left"),
-                          width = "100%"
-                        )
-                      )
-                    )
-                  )
-                )
-              ),
-
-              # --- Kinetics ---
-              shiny$div(
-                class = "settings-collapse-header",
-                `data-bs-toggle` = "collapse",
-                `data-bs-target` = paste0("#", ns("settings_kinetics_body")),
-                "Kinetics",
-                shiny$icon("chevron-down", class = "settings-collapse-icon")
-              ),
-              shiny$div(
-                id = ns("settings_kinetics_body"),
-                class = if (identical(open_section, "kinetics")) {
-                  "collapse show"
-                } else {
-                  "collapse"
-                },
-                shiny$tags$table(
-                  class = "table table-sm table-bordered settings-table",
-                  shiny$tags$tbody(
-                    lapply(kinetics_fields, function(f) {
-                      id <- kinetics_input_id(f)
-                      shiny$tags$tr(
-                        shiny$tags$td(
-                          class = "settings-table-label",
-                          settings_label_tooltip(f$label, f$tip)
-                        ),
-                        shiny$tags$td(
-                          shiny$numericInput(
-                            ns(id),
-                            label = NULL,
-                            value = us[[f$key]],
-                            min = f$min,
-                            max = f$max,
-                            step = f$step,
-                            width = "200px"
-                          )
-                        ),
-                        shiny$tags$td(
-                          class = "settings-table-feedback",
-                          shiny$uiOutput(ns(paste0(id, "_feedback")))
-                        )
-                      )
-                    }),
-                    shiny$tags$tr(
-                      shiny$tags$td(class = "settings-table-label"),
-                      shiny$tags$td(
-                        colspan = "2",
-                        shiny$actionButton(
-                          ns("reset_kinetics"),
-                          "Reset Section",
-                          icon = shiny$icon("rotate-left"),
-                          width = "100%"
-                        )
-                      )
-                    )
-                  )
-                )
-              ),
-
-              # --- Reset All ---
-              shiny$div(
-                class = "settings-reset-all",
-                shiny$actionButton(
-                  ns("reset_default"),
-                  "Reset All Settings",
-                  icon = shiny$icon("rotate-left"),
-                  width = "100%"
-                )
-              )
+      shiny$showModal(shiny$div(
+        class = "settings-modal",
+        shiny$modalDialog(
+          title = "Settings",
+          size = "l",
+          easyClose = TRUE,
+          # Always visible: it says which settings the sections below show
+          settings_table(settings_row(
+            "Profile",
+            shiny$selectInput(
+              ns("settings_profile"),
+              label = NULL,
+              choices = settings_profile_choices(),
+              selected = active_settings_profile()
             ),
-            footer = shiny$tagList(
-              shiny$modalButton("Dismiss"),
-              shiny$actionButton(
-                ns("save_settings"),
-                "Save",
-                icon = shiny$icon("floppy-disk"),
-                class = "load-db"
+            "settings_profile_actions",
+            tip = "A named set of settings. Picking one loads its saved values and drops unsaved changes. \"Add new\u2026\" at the end of the list saves the fields below as a new profile. Save writes them to the selected profile."
+          )),
+          settings_section(
+            "general",
+            "General",
+            open = !is.null(initial_path),
+            settings_row(
+              "Input Path",
+              shiny$textInput(
+                ns("settings_input_path"),
+                label = NULL,
+                value = us$deconv_input_dir,
+                placeholder = "Absolute folder path"
               ),
+              "settings_input_path_display"
+            ),
+            settings_row(
+              "Output Path",
+              shiny$textInput(
+                ns("settings_dest_path"),
+                label = NULL,
+                value = base,
+                placeholder = "Absolute folder path"
+              ),
+              "settings_dest_path_display"
+            ),
+            settings_row(
+              "Keep UniDec output files",
+              shiny$checkboxInput(
+                ns("settings_keep_raw_output"),
+                label = "Enable",
+                value = isTRUE(us$deconv_keep_raw_output)
+              ),
+              tip = "Keeps the UniDec working files of every sample (<sample>_rawdata.txt and the <sample>_rawdata_unidecfiles folder) in the output folder. Off, the results are kept in the analysis database only."
+            )
+          ),
+          settings_section(
+            "deconv",
+            "Deconvolution Input Values",
+            settings_number(
+              "settings_startz",
+              "Min. charge state [z]",
+              us$deconv_startz,
+              min = 1,
+              max = 200,
+              step = 1
+            ),
+            settings_number(
+              "settings_endz",
+              "Max. charge state [z]",
+              us$deconv_endz,
+              min = 1,
+              max = 200,
+              step = 1
+            ),
+            settings_number(
+              "settings_minmz",
+              "Lower deconvolution range [m/z]",
+              us$deconv_minmz,
+              min = 1,
+              max = 100000,
+              step = 1
+            ),
+            settings_number(
+              "settings_maxmz",
+              "Upper deconvolution range [m/z]",
+              us$deconv_maxmz,
+              min = 1,
+              max = 100000,
+              step = 1
+            ),
+            settings_number(
+              "settings_masslb",
+              "Lower mass range [Da]",
+              us$deconv_masslb,
+              min = 1,
+              max = 2000000,
+              step = 1
+            ),
+            settings_number(
+              "settings_massub",
+              "Upper mass range [Da]",
+              us$deconv_massub,
+              min = 1,
+              max = 2000000,
+              step = 1
+            ),
+            settings_number(
+              "settings_time_start",
+              "Elution start time [min]",
+              us$deconv_time_start,
+              min = 0,
+              max = 100,
+              step = 0.05,
+              tip = "Default start of the retention time window that is summed for deconvolution. Leave blank to read from the first scan."
+            ),
+            settings_number(
+              "settings_time_end",
+              "Elution end time [min]",
+              us$deconv_time_end,
+              min = 0,
+              max = 100,
+              step = 0.05,
+              tip = "Default end of the retention time window that is summed for deconvolution. Leave blank to read to the last scan."
+            ),
+            settings_number(
+              "settings_peakwindow",
+              "Detection window",
+              us$deconv_peakwindow,
+              min = 1,
+              max = 500,
+              step = 1
+            ),
+            settings_row(
+              "Peak normalization",
+              shiny$selectInput(
+                ns("settings_peaknorm"),
+                label = NULL,
+                choices = c(
+                  "None" = 0,
+                  "Maximum" = 1,
+                  "Sum" = 2
+                ),
+                selected = us$deconv_peaknorm
+              ),
+              "settings_peaknorm_feedback"
+            ),
+            settings_number(
+              "settings_peakthresh",
+              "Peak threshold",
+              us$deconv_peakthresh,
+              min = 0,
+              max = 1,
+              step = 0.01
+            ),
+            settings_number(
+              "settings_massbins",
+              "Sample rate",
+              us$deconv_massbins,
+              min = 0.1,
+              max = 10,
+              step = 0.1
+            ),
+            settings_row(
+              "Base configuration",
+              shiny$fileInput(
+                ns("settings_conf_file"),
+                label = NULL,
+                accept = c(".dat", ".txt"),
+                buttonLabel = "Upload",
+                placeholder = "No file"
+              ),
+              "settings_conf_file_display",
+              tip = "Optional UniDec _conf.dat, as UniDec writes it next to its results. Every UniDec parameter not listed above is taken from it; the ones listed above are set on top of it. Applied as soon as it is uploaded."
+            )
+          ),
+          settings_section(
+            "conv",
+            "Conversion Input Values",
+            settings_number(
+              "settings_peak_tol",
+              "Peak Tolerance [Da]",
+              us$peak_tolerance,
+              min = 0,
+              max = 20,
+              step = 0.1
+            ),
+            settings_number(
+              "settings_max_mult",
+              "Max. Stoichiometry",
+              us$max_multiples,
+              min = 1,
+              max = 20,
+              step = 1
+            ),
+            settings_row(
+              "Preferred Assignment",
+              shiny$selectInput(
+                ns("settings_hit_pref"),
+                label = NULL,
+                choices = hit_preference_choices(),
+                selected = hit_preference_rule(us$hit_preference)
+              ),
+              "settings_hit_pref_feedback"
+            )
+          ),
+          settings_section(
+            "kinetics",
+            "Kinetics",
+            lapply(kinetics_fields, function(f) {
+              settings_number(
+                kinetics_input_id(f),
+                f$label,
+                us[[f$key]],
+                f$min,
+                f$max,
+                f$step,
+                f$tip
+              )
+            })
+          ),
+          shiny$actionButton(
+            ns("reset_default"),
+            "Reset All Settings",
+            icon = shiny$icon("rotate-left"),
+            class = "w-100 mt-3"
+          ),
+          footer = shiny$tagList(
+            shiny$modalButton("Dismiss"),
+            shiny$actionButton(
+              ns("save_settings"),
+              "Save",
+              icon = shiny$icon("floppy-disk"),
+              class = "btn-primary"
             )
           )
         )
-      )
+      ))
     }
 
     d <- get_default_user_settings()
@@ -2993,62 +2591,15 @@ server <- function(id) {
     }
 
     do_reset_deconv <- function() {
-      shiny::updateNumericInput(
-        session,
-        "settings_startz",
-        value = d$deconv_startz
-      )
-      shiny::updateNumericInput(session, "settings_endz", value = d$deconv_endz)
-      shiny::updateNumericInput(
-        session,
-        "settings_minmz",
-        value = d$deconv_minmz
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_maxmz",
-        value = d$deconv_maxmz
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_masslb",
-        value = d$deconv_masslb
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_massub",
-        value = d$deconv_massub
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_time_start",
-        value = d$deconv_time_start
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_time_end",
-        value = d$deconv_time_end
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_peakwindow",
-        value = d$deconv_peakwindow
-      )
-      shiny::updateSelectInput(
-        session,
-        "settings_peaknorm",
-        selected = d$deconv_peaknorm
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_peakthresh",
-        value = d$deconv_peakthresh
-      )
-      shiny::updateNumericInput(
-        session,
-        "settings_massbins",
-        value = d$deconv_massbins
-      )
+      for (id in names(deconv_param_settings)) {
+        input_id <- paste0("settings_", id)
+        value <- d[[deconv_param_settings[[id]]]]
+        if (id == "peaknorm") {
+          shiny::updateSelectInput(session, input_id, selected = value)
+        } else {
+          shiny::updateNumericInput(session, input_id, value = value)
+        }
+      }
       # The base configuration lives in this section too, so resetting it has
       # to drop the uploaded file as well -- otherwise it keeps applying to
       # every run after the operator has reset back to UniDec's defaults.
@@ -3179,7 +2730,7 @@ server <- function(id) {
         ),
         if (edit == "delete") {
           shiny$p(
-            class = "settings-profile-question",
+            class = "text-break",
             paste0("Delete profile \"", active, "\"?")
           )
         } else {
@@ -3188,8 +2739,7 @@ server <- function(id) {
               ns("settings_profile_name"),
               label = NULL,
               value = if (edit == "rename") active else "",
-              placeholder = "Profile name",
-              width = "100%"
+              placeholder = "Profile name"
             ),
             shiny$uiOutput(ns("settings_profile_name_feedback"))
           )
@@ -3211,7 +2761,11 @@ server <- function(id) {
 
     output$settings_profile_name_feedback <- shiny$renderUI({
       problem <- settings_profile_problem()
-      if (nzchar(problem)) settings_err_tag(problem) else settings_ok_tag()
+      if (nzchar(problem)) {
+        status_line("err", problem)
+      } else {
+        status_line("ok", "Valid")
+      }
     })
 
     # Switching reopens the modal on the picked profile's stored values, so
@@ -3274,77 +2828,32 @@ server <- function(id) {
       open_settings_modal()
     })
 
-    # Live feedback for output path inside modal
-    output$settings_dest_path_display <- shiny$renderUI({
-      path <- settings_dest_picked()
+    # Live feedback for the folder paths inside the modal
+    folder_feedback <- function(path) {
       if (!nzchar(path)) {
-        return(shiny$div(
-          class = "settings-dest-feedback",
-          shiny$icon("circle-minus"),
-          " No default set"
-        ))
-      }
-      if (dir.exists(path)) {
-        shiny$div(
-          class = "settings-dest-feedback settings-dest-feedback--valid",
-          shiny$icon("circle-check"),
-          " Folder exists"
-        )
+        status_line("info", "No default set")
+      } else if (dir.exists(path)) {
+        status_line("ok", "Folder exists")
       } else {
-        shiny$div(
-          class = "settings-dest-feedback settings-dest-feedback--invalid",
-          shiny$icon("triangle-exclamation"),
-          " Folder not found"
-        )
+        status_line("err", "Folder not found")
       }
-    })
+    }
 
-    # Live feedback for input folder path inside modal
+    output$settings_dest_path_display <- shiny$renderUI(
+      folder_feedback(settings_dest_picked())
+    )
+
     output$settings_input_path_display <- shiny$renderUI({
       path <- settings_input_path_picked()
-      if (!nzchar(path)) {
-        return(shiny$div(
-          class = "settings-dest-feedback",
-          shiny$icon("circle-minus"),
-          " No default set"
-        ))
-      }
       if (has_ms_extension(path)) {
-        shiny$div(
-          class = "settings-dest-feedback settings-dest-feedback--invalid",
-          shiny$icon("triangle-exclamation"),
-          " Cannot use a sample as default input; pick the folder holding it"
-        )
-      } else if (dir.exists(path)) {
-        shiny$div(
-          class = "settings-dest-feedback settings-dest-feedback--valid",
-          shiny$icon("circle-check"),
-          " Folder exists"
+        status_line(
+          "err",
+          "Cannot use a sample as default input; pick the folder holding it"
         )
       } else {
-        shiny$div(
-          class = "settings-dest-feedback settings-dest-feedback--invalid",
-          shiny$icon("triangle-exclamation"),
-          " Folder not found"
-        )
+        folder_feedback(path)
       }
     })
-
-    # Helper tags for settings validation feedback
-    settings_ok_tag <- function(msg = "Valid") {
-      shiny$div(
-        class = "settings-feedback settings-feedback--valid",
-        shiny$icon("circle-check"),
-        paste0(" ", msg)
-      )
-    }
-    settings_err_tag <- function(msg) {
-      shiny$div(
-        class = "settings-feedback settings-feedback--invalid",
-        shiny$icon("triangle-exclamation"),
-        paste0(" ", msg)
-      )
-    }
 
     # Base UniDec configuration. Upload and clear take effect at once rather
     # than on Save, because the file lives beside the settings list, not in it
@@ -3355,11 +2864,11 @@ server <- function(id) {
       conf_changed()
       active <- unidec_conf_file()
       if (!nzchar(active)) {
-        return(shiny$div(class = "settings-feedback", "UniDec defaults"))
+        return(status_line("info", "UniDec defaults"))
       }
       shiny$div(
         class = "d-flex align-items-baseline gap-3",
-        settings_ok_tag(basename(active)),
+        status_line("ok", basename(active)),
         shiny$actionLink(
           ns("clear_conf_file"),
           "Clear",
@@ -3400,248 +2909,118 @@ server <- function(id) {
       conf_changed(conf_changed() + 1L)
     })
 
-    # Peak Tolerance [Da] — min 0, max 20
-    output$settings_peak_tol_feedback <- shiny$renderUI({
-      val <- input$settings_peak_tol
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 0 || val > 20) {
-        return(settings_err_tag("Must be between 0 and 20 Da"))
-      }
-      settings_ok_tag("Valid")
-    })
+    # Live feedback for the other fields. `problem` returns what is wrong with
+    # a value, NULL if nothing is; an `optional` field may be blank.
+    has_value <- function(v) !is.null(v) && !is.na(v)
 
-    # Max. Stoichiometry — min 1, max 20, integer
-    output$settings_max_mult_feedback <- shiny$renderUI({
-      val <- input$settings_max_mult
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 1 || val > 20) {
-        return(settings_err_tag("Must be between 1 and 20"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Kinetics thresholds — bounds come from kinetics_fields
-    for (f in kinetics_fields) {
-      local({
-        fld <- f
-        id <- kinetics_input_id(fld)
-        output[[paste0(id, "_feedback")]] <- shiny$renderUI({
-          val <- input[[id]]
-          if (is.null(val) || is.na(val)) {
-            return(settings_err_tag("Enter a valid number"))
-          }
-          if (fld$integer && val != floor(val)) {
-            return(settings_err_tag("Must be a whole number"))
-          }
-          if (!kinetics_value_ok(fld, val)) {
-            return(settings_err_tag(kinetics_range_msg(fld)))
-          }
-          settings_ok_tag("Valid")
-        })
+    field_feedback <- function(id, problem, optional = FALSE) {
+      output[[paste0(id, "_feedback")]] <- shiny$renderUI({
+        val <- input[[id]]
+        msg <- if (has_value(val)) {
+          problem(val)
+        } else if (!optional) {
+          "Enter a valid number"
+        }
+        if (is.null(msg)) {
+          status_line("ok", "Valid")
+        } else {
+          status_line("err", msg)
+        }
       })
     }
 
-    # Preferred Assignment — always valid (fixed choices)
-    output$settings_hit_pref_feedback <- shiny$renderUI({
-      settings_ok_tag("Valid")
+    field_feedback("settings_peak_tol", function(v) {
+      if (v < 0 || v > 20) "Must be between 0 and 20 Da"
+    })
+    field_feedback("settings_max_mult", function(v) {
+      if (v < 1 || v > 20) {
+        "Must be between 1 and 20"
+      } else if (v != floor(v)) {
+        "Must be a whole number"
+      }
+    })
+    field_feedback("settings_peakwindow", function(v) {
+      if (v < 1 || v > 500) {
+        "Must be between 1 and 500 Da"
+      } else if (v != floor(v)) {
+        "Must be a whole number"
+      }
+    })
+    field_feedback("settings_peakthresh", function(v) {
+      if (v < 0 || v > 1) "Must be between 0 and 1"
+    })
+    # Same bounds as in the deconvolution sidebar
+    field_feedback("settings_massbins", function(v) {
+      if (v < 0.1 || v > 10) "Must be between 0.1 and 10 Da"
+    })
+    lapply(kinetics_fields, function(f) {
+      field_feedback(kinetics_input_id(f), function(v) {
+        if (f$integer && v != floor(v)) {
+          "Must be a whole number"
+        } else if (!kinetics_value_ok(f, v)) {
+          kinetics_range_msg(f)
+        }
+      })
     })
 
-    # Min. charge state [z] — min 1, integer, < endz
-    output$settings_startz_feedback <- shiny$renderUI({
-      val <- input$settings_startz
-      endz <- input$settings_endz
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 1) {
-        return(settings_err_tag("Must be at least 1"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      if (!is.null(endz) && !is.na(endz) && val >= endz) {
-        return(settings_err_tag("Must be less than max. charge state"))
-      }
-      settings_ok_tag("Valid")
-    })
+    # Fixed choices are always valid
+    output$settings_hit_pref_feedback <- shiny$renderUI(
+      status_line("ok", "Valid")
+    )
+    output$settings_peaknorm_feedback <- shiny$renderUI(
+      status_line("ok", "Valid")
+    )
 
-    # Max. charge state [z] — min 1, integer, > startz
-    output$settings_endz_feedback <- shiny$renderUI({
-      val <- input$settings_endz
-      startz <- input$settings_startz
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 1) {
-        return(settings_err_tag("Must be at least 1"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      if (!is.null(startz) && !is.na(startz) && val <= startz) {
-        return(settings_err_tag("Must be greater than min. charge state"))
-      }
-      settings_ok_tag("Valid")
-    })
+    # The two ends of a range: each passes `check`, and low is below high
+    range_feedback <- function(low, high, low_msg, high_msg, check, ...) {
+      field_feedback(low, function(v) {
+        end <- input[[high]]
+        check(v) %||% if (has_value(end) && v >= end) low_msg
+      }, ...)
+      field_feedback(high, function(v) {
+        start <- input[[low]]
+        check(v) %||% if (has_value(start) && v <= start) high_msg
+      }, ...)
+    }
 
-    # Lower deconvolution range [m/z] — min 1, max 100000, integer, < maxmz
-    output$settings_minmz_feedback <- shiny$renderUI({
-      val <- input$settings_minmz
-      maxmz <- input$settings_maxmz
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
+    whole_from_one <- function(v, unit = "") {
+      if (v < 1) {
+        paste0("Must be at least 1", unit)
+      } else if (v != floor(v)) {
+        "Must be a whole number"
       }
-      if (val < 1) {
-        return(settings_err_tag("Must be at least 1"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      if (!is.null(maxmz) && !is.na(maxmz) && val >= maxmz) {
-        return(settings_err_tag("Must be less than upper m/z"))
-      }
-      settings_ok_tag("Valid")
-    })
+    }
 
-    # Upper deconvolution range [m/z] — min 1, max 100000, integer, > minmz
-    output$settings_maxmz_feedback <- shiny$renderUI({
-      val <- input$settings_maxmz
-      minmz <- input$settings_minmz
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 1) {
-        return(settings_err_tag("Must be at least 1"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      if (!is.null(minmz) && !is.na(minmz) && val <= minmz) {
-        return(settings_err_tag("Must be greater than lower m/z"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Lower mass range [Da] — min 1, max 2000000, integer, < massub
-    output$settings_masslb_feedback <- shiny$renderUI({
-      val <- input$settings_masslb
-      massub <- input$settings_massub
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 1) {
-        return(settings_err_tag("Must be at least 1 Da"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      if (!is.null(massub) && !is.na(massub) && val >= massub) {
-        return(settings_err_tag("Must be less than upper mass"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Upper mass range [Da] — min 1, max 2000000, integer, > masslb
-    output$settings_massub_feedback <- shiny$renderUI({
-      val <- input$settings_massub
-      masslb <- input$settings_masslb
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 1) {
-        return(settings_err_tag("Must be at least 1 Da"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      if (!is.null(masslb) && !is.na(masslb) && val <= masslb) {
-        return(settings_err_tag("Must be greater than lower mass"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Elution start time [min] — blank = first scan, else 0-100, < time_end
-    output$settings_time_start_feedback <- shiny$renderUI({
-      val <- input$settings_time_start
-      time_end <- input$settings_time_end
-      if (is.null(val) || is.na(val)) {
-        return(settings_ok_tag("Valid"))
-      }
-      if (val < 0 || val > 100) {
-        return(settings_err_tag("Must be between 0 and 100 min"))
-      }
-      if (!is.null(time_end) && !is.na(time_end) && val >= time_end) {
-        return(settings_err_tag("Must be earlier than end time"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Elution end time [min] — blank = last scan, else 0-100, > time_start
-    output$settings_time_end_feedback <- shiny$renderUI({
-      val <- input$settings_time_end
-      time_start <- input$settings_time_start
-      if (is.null(val) || is.na(val)) {
-        return(settings_ok_tag("Valid"))
-      }
-      if (val < 0 || val > 100) {
-        return(settings_err_tag("Must be between 0 and 100 min"))
-      }
-      if (!is.null(time_start) && !is.na(time_start) && val <= time_start) {
-        return(settings_err_tag("Must be later than start time"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Detection window [Da] — min 1, max 500, integer
-    output$settings_peakwindow_feedback <- shiny$renderUI({
-      val <- input$settings_peakwindow
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 1 || val > 500) {
-        return(settings_err_tag("Must be between 1 and 500 Da"))
-      }
-      if (val != floor(val)) {
-        return(settings_err_tag("Must be a whole number"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Peak normalization — always valid (fixed choices)
-    output$settings_peaknorm_feedback <- shiny$renderUI({
-      settings_ok_tag("Valid")
-    })
-
-    # Peak threshold — min 0, max 1
-    output$settings_peakthresh_feedback <- shiny$renderUI({
-      val <- input$settings_peakthresh
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 0 || val > 1) {
-        return(settings_err_tag("Must be between 0 and 1"))
-      }
-      settings_ok_tag("Valid")
-    })
-
-    # Sample rate (mass bin size) — same bounds as the deconvolution sidebar
-    output$settings_massbins_feedback <- shiny$renderUI({
-      val <- input$settings_massbins
-      if (is.null(val) || is.na(val)) {
-        return(settings_err_tag("Enter a valid number"))
-      }
-      if (val < 0.1 || val > 10) {
-        return(settings_err_tag("Must be between 0.1 and 10 Da"))
-      }
-      settings_ok_tag("Valid")
-    })
+    range_feedback(
+      "settings_startz",
+      "settings_endz",
+      "Must be less than max. charge state",
+      "Must be greater than min. charge state",
+      whole_from_one
+    )
+    range_feedback(
+      "settings_minmz",
+      "settings_maxmz",
+      "Must be less than upper m/z",
+      "Must be greater than lower m/z",
+      whole_from_one
+    )
+    range_feedback(
+      "settings_masslb",
+      "settings_massub",
+      "Must be less than upper mass",
+      "Must be greater than lower mass",
+      function(v) whole_from_one(v, " Da")
+    )
+    # Blank reads from the first or to the last scan
+    range_feedback(
+      "settings_time_start",
+      "settings_time_end",
+      "Must be earlier than end time",
+      "Must be later than start time",
+      function(v) if (v < 0 || v > 100) "Must be between 0 and 100 min",
+      optional = TRUE
+    )
 
     # Stores the modal's fields in a profile, NULL being the selected one. A
     # name not in use yet creates that profile and selects it.
@@ -3659,11 +3038,10 @@ server <- function(id) {
       # Empty/invalid fields are left at their stored value (or built-in default).
       # Note: is.numeric(NA) is FALSE in R, so we use is.na() directly.
       current <- read_user_settings() # already NA-sanitised; contains stored or defaults
-      ok <- function(v) !is.null(v) && !is.na(v)
-      int_ok <- function(v) ok(v) && v == floor(v)
+      int_ok <- function(v) has_value(v) && v == floor(v)
 
       pt <- input$settings_peak_tol
-      if (ok(pt) && pt >= 0 && pt <= 20) {
+      if (has_value(pt) && pt >= 0 && pt <= 20) {
         current$peak_tolerance <- pt
       }
 
@@ -3682,12 +3060,12 @@ server <- function(id) {
       current$deconv_peaknorm <- as.numeric(input$settings_peaknorm)
 
       p2 <- input$settings_peakthresh
-      if (ok(p2) && p2 >= 0 && p2 <= 1) {
+      if (has_value(p2) && p2 >= 0 && p2 <= 1) {
         current$deconv_peakthresh <- p2
       }
 
       mb <- input$settings_massbins
-      if (ok(mb) && mb >= 0.1 && mb <= 10) {
+      if (has_value(mb) && mb >= 0.1 && mb <= 10) {
         current$deconv_massbins <- mb
       }
 
@@ -3745,10 +3123,10 @@ server <- function(id) {
       # NA rather than skipped -- otherwise a stored bound could never be cleared.
       ts <- input$settings_time_start
       te <- input$settings_time_end
-      if (!ok(ts)) {
+      if (!has_value(ts)) {
         ts <- NA_real_
       }
-      if (!ok(te)) {
+      if (!has_value(te)) {
         te <- NA_real_
       }
       ts_ok <- is.na(ts) || (ts >= 0 && ts <= 100)
@@ -3863,10 +3241,7 @@ server <- function(id) {
     shiny$observeEvent(
       deconvolution_sidebar_vars$open_settings_clicked(),
       {
-        open_settings_modal(
-          initial_path = deconvolution_sidebar_vars$targetpath(),
-          open_section = "general"
-        )
+        open_settings_modal(deconvolution_sidebar_vars$targetpath())
       },
       ignoreNULL = TRUE,
       ignoreInit = TRUE
@@ -3976,13 +3351,6 @@ server <- function(id) {
         icon,
         label
       )
-
-      # shiny$actionButton(
-      #   inputId = ns("open_update_modal"),
-      #   label = label,
-      #   icon = icon,
-      #   class = "nav-link"
-      # )
     })
 
     # Switch to the Conversion tab when user forwards
@@ -4021,6 +3389,36 @@ server <- function(id) {
       }
     )
 
+    # A row of the table describing the columns of a config file
+    column_row <- function(column, required, notes) {
+      shiny$tags$tr(
+        shiny$tags$td(shiny$tags$code(column)),
+        shiny$tags$td(
+          class = if (required == "Optional") {
+            "config-col-optional"
+          } else {
+            "config-col-required"
+          },
+          required
+        ),
+        shiny$tags$td(notes)
+      )
+    }
+
+    # What a config holds, beside its state
+    config_summary <- function(state, df) {
+      config_badge(
+        "ok",
+        state,
+        paste0(
+          nrow(df),
+          " samples \u00b7 ",
+          length(grep("^Compound_\\d+$", names(df))),
+          " compound column(s)"
+        )
+      )
+    }
+
     # Modal body — three pages: "upload", "preview", "confirmed"
     output$config_modal_body <- shiny$renderUI({
       state <- config_modal_state()
@@ -4036,7 +3434,7 @@ server <- function(id) {
             " file that maps your sample files to experimental metadata."
           ),
           shiny$tags$table(
-            class = "config-ref-table",
+            class = "table table-sm table-striped small",
             shiny$tags$thead(
               shiny$tags$tr(
                 shiny$tags$th("Column"),
@@ -4045,80 +3443,60 @@ server <- function(id) {
               )
             ),
             shiny$tags$tbody(
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Sample")),
-                shiny$tags$td(class = "config-col-required", "Yes"),
-                shiny$tags$td("Unique identifier per row, no duplicates")
+              column_row(
+                "Sample",
+                "Yes",
+                "Unique identifier per row, no duplicates"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Replicate")),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "Replicate series, e.g. R1, R2 \u00b7 at most 4 \u00b7 partial fill allowed"
-                )
+              column_row(
+                "Replicate",
+                "Optional",
+                "Replicate series, e.g. R1, R2 \u00b7 at most 4 \u00b7 partial fill allowed"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Protein")),
-                shiny$tags$td(class = "config-col-required", "Yes"),
-                shiny$tags$td("Protein name, no empty values")
+              column_row(
+                "Protein",
+                "Yes",
+                "Protein name, no empty values"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Well")),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "Valid well plate ID up to 384-well format (A1\u2013P24) \u00b7 all filled or all empty"
-                )
+              column_row(
+                "Well",
+                "Optional",
+                "Valid well plate ID up to 384-well format (A1\u2013P24) \u00b7 all filled or all empty"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Compound_Concentration")),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "Numeric, or a number with its unit (\u201c10 \u03bcM\u201d, \u201c10 uM\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cConcentration\u201d"
-                )
+              column_row(
+                "Compound_Concentration",
+                "Optional",
+                "Numeric, or a number with its unit (\u201c10 \u03bcM\u201d, \u201c10 uM\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cConcentration\u201d"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Concentration_Unit")),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "M \u00b7 mM \u00b7 \u03bcM (or uM) \u00b7 nM \u00b7 pM \u00b7 same value in every row \u00b7 preselects the Conc. Unit picker \u00b7 may be left out when the values carry their unit"
-                )
+              column_row(
+                "Concentration_Unit",
+                "Optional",
+                "M \u00b7 mM \u00b7 \u03bcM (or uM) \u00b7 nM \u00b7 pM \u00b7 same value in every row \u00b7 preselects the Conc. Unit picker \u00b7 may be left out when the values carry their unit"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Incubation_Time")),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "Numeric, or a number with its unit (\u201c5 min\u201d, \u201c0.5 h\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cTime\u201d"
-                )
+              column_row(
+                "Incubation_Time",
+                "Optional",
+                "Numeric, or a number with its unit (\u201c5 min\u201d, \u201c0.5 h\u201d) \u00b7 all filled or all empty \u00b7 displayed as \u201cTime\u201d"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Time_Unit")),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "s \u00b7 min \u00b7 same value in every row \u00b7 preselects the Time Unit picker \u00b7 may be left out when the values carry their unit"
-                )
+              column_row(
+                "Time_Unit",
+                "Optional",
+                "s \u00b7 min \u00b7 same value in every row \u00b7 preselects the Time Unit picker \u00b7 may be left out when the values carry their unit"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Compound_1 \u2013 Compound_5")),
-                shiny$tags$td(class = "config-col-required", "Min. 1"),
-                shiny$tags$td(
-                  "Compound names \u00b7 no duplicates within a row"
-                )
+              column_row(
+                "Compound_1 \u2013 Compound_5",
+                "Min. 1",
+                "Compound names \u00b7 no duplicates within a row"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(shiny$tags$code("Protein_Mass")),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "Protein mass in Da \u00b7 several proteoforms separated by /"
-                )
+              column_row(
+                "Protein_Mass",
+                "Optional",
+                "Protein mass in Da \u00b7 several proteoforms separated by /"
               ),
-              shiny$tags$tr(
-                shiny$tags$td(
-                  shiny$tags$code("Compound_1_Mass \u2013 Compound_5_Mass")
-                ),
-                shiny$tags$td(class = "config-col-optional", "Optional"),
-                shiny$tags$td(
-                  "Mass shift in Da of the compound in the matching column \u00b7 several separated by /"
-                )
+              column_row(
+                "Compound_1_Mass \u2013 Compound_5_Mass",
+                "Optional",
+                "Mass shift in Da of the compound in the matching column \u00b7 several separated by /"
               )
             )
           ),
@@ -4133,68 +3511,40 @@ server <- function(id) {
             shiny$downloadButton(
               ns("download_example_config_xlsx"),
               "Example .xlsx",
-              class = "btn-sm btn-default"
+              class = "btn-sm"
             ),
             shiny$downloadButton(
               ns("download_example_config"),
               "Example .csv",
-              class = "btn-sm btn-default"
+              class = "btn-sm"
             )
           ),
           shiny$uiOutput(ns("config_check"))
         )
       } else if (state == "preview") {
-        df <- pending_config()
-        n_compounds <- length(grep("^Compound_\\d+$", names(df)))
         shiny$div(
           class = "config-modal-body",
           shiny$tags$p(
-            class = "config-preview-intro",
             "Please verify the table below matches your experiment layout.",
             " Confirm to activate this config across all modules."
           ),
-          config_badge(
-            "ok",
-            "Valid",
-            paste0(
-              nrow(df),
-              " samples \u00b7 ",
-              n_compounds,
-              " compound column(s)"
-            )
-          ),
-          shiny$hr(class = "config-section-hr"),
+          config_summary("Valid", pending_config()),
+          shiny$hr(),
           shiny$div(
             class = "config-table-scroll",
-            shinycssloaders::withSpinner(
-              shiny$tableOutput(ns("config_table")),
-              type = 1,
-              color = "#7777f9"
-            )
+            with_spinner(shiny$tableOutput(ns("config_table")))
           )
         )
       } else {
-        df <- configfile()
-        n_compounds <- length(grep("^Compound_\\d+$", names(df)))
         shiny$div(
           class = "config-modal-body",
           shiny$tags$p("A configuration file is currently active."),
-          config_badge(
-            "ok",
-            "Active",
-            paste0(
-              nrow(df),
-              " samples \u00b7 ",
-              n_compounds,
-              " compound column(s)"
-            )
-          ),
+          config_summary("Active", configfile()),
           shiny$tags$p(
-            class = "config-filename-label",
             shiny$icon("file"),
             shiny$tags$span(class = "config-filename-text", config_filename())
           ),
-          shiny$hr(class = "config-section-hr"),
+          shiny$hr(),
           shiny$div(
             class = "config-table-scroll",
             shiny$tableOutput(ns("confirmed_config_table"))
@@ -4215,13 +3565,13 @@ server <- function(id) {
         ns(id),
         label,
         icon = config_icon(apply = TRUE),
-        class = "btn btn-default config-apply-btn"
+        class = "config-apply-btn"
       )
       if (is.null(block)) {
         return(btn)
       }
       bslib$tooltip(
-        shiny$div(class = "config-apply-btn-wrapper", shinyjs::disabled(btn)),
+        shiny$div(shinyjs::disabled(btn)),
         block,
         placement = "top"
       )
@@ -4234,33 +3584,29 @@ server <- function(id) {
         shiny$modalButton("Dismiss")
       } else if (state == "preview") {
         shiny$tagList(
-          shiny$actionButton(
-            ns("confirm_config"),
-            "Confirm",
-            class = "btn btn-default"
-          ),
+          shiny$modalButton("Dismiss"),
           config_apply_button(
             "confirm_apply_config",
             "Confirm & Apply to Samples"
           ),
-          shiny$modalButton("Dismiss")
+          shiny$actionButton(
+            ns("confirm_config"),
+            "Confirm",
+            class = "btn-primary"
+          )
         )
       } else {
         shiny$tagList(
           config_apply_button("apply_config", "Apply to Samples"),
           shiny$actionButton(
             ns("remove_config"),
-            "Remove Config",
-            class = "btn btn-default"
+            "Remove Config"
           ),
           shiny$modalButton("Dismiss")
         )
       }
     })
 
-    # Preloaded modal bodies (defined here, referenced via uiOutput in showModal)
-    output$licence_modal_body <- shiny$renderUI(licence_modal_body())
-    output$unidec_modal_body <- shiny$renderUI(unidec_modal_body())
     output$update_modal_body <- shiny$renderUI({
       shiny$req(local_version, release, message, link, hint)
       update_modal_body(local_version, release, message, link, hint)
@@ -4273,8 +3619,6 @@ server <- function(id) {
       "config_modal_footer",
       suspendWhenHidden = FALSE
     )
-    shiny$outputOptions(output, "licence_modal_body", suspendWhenHidden = FALSE)
-    shiny$outputOptions(output, "unidec_modal_body", suspendWhenHidden = FALSE)
     shiny$outputOptions(output, "update_modal_body", suspendWhenHidden = FALSE)
 
     # Prepare config data frame for display: convert numeric cols to character
@@ -4308,6 +3652,7 @@ server <- function(id) {
       hover = FALSE,
       bordered = TRUE,
       spacing = "xs",
+      width = "100%",
       na = ""
     )
 
@@ -4321,6 +3666,7 @@ server <- function(id) {
       hover = FALSE,
       bordered = TRUE,
       spacing = "xs",
+      width = "100%",
       na = ""
     )
 
@@ -4424,13 +3770,6 @@ server <- function(id) {
       )
     })
 
-    # Cancel — discard pending, close modal
-    shiny$observeEvent(input$cancel_config, {
-      pending_config(NULL)
-      pending_config_name(NULL)
-      shiny$removeModal()
-    })
-
     # Remove — clear confirmed config, reset check output, switch to upload page
     shiny$observeEvent(input$remove_config, {
       configfile(NULL)
@@ -4449,25 +3788,28 @@ server <- function(id) {
     })
 
     # Shared helper — opens the config modal (used by the sidebar shortcuts)
-    open_config_modal <- function(force_upload = FALSE, from_conversion = FALSE) {
+    open_config_modal <- function(from_conversion = FALSE) {
       config_modal_from_conversion(from_conversion)
       pending_config(NULL)
       pending_config_name(NULL)
       output$config_check <- shiny$renderUI(NULL)
-      if (!force_upload && !is.null(configfile())) {
+      if (!is.null(configfile())) {
         config_modal_state("confirmed")
       } else {
         config_modal_state("upload")
       }
       shiny$showModal(
         shiny$div(
-          class = "unidec-modal help-modal config-modal",
+          class = "help-modal config-modal",
           shiny$modalDialog(
             title = shiny$tagList(config_icon(), " Experiment Configuration"),
             size = "l",
             easyClose = TRUE,
             shiny$uiOutput(ns("config_modal_body")),
-            footer = shiny$uiOutput(ns("config_modal_footer"))
+            footer = shiny$uiOutput(
+              ns("config_modal_footer"),
+              class = "d-flex gap-2"
+            )
           )
         )
       )
@@ -4495,49 +3837,31 @@ server <- function(id) {
 
     # Licence Modal Window ----
     shiny::observeEvent(input$licence, {
-      shiny$showModal(
-        shiny$div(
-          class = "unidec-modal",
-          shiny$modalDialog(
-            title = "End-User License Agreement (GPL v3)",
-            size = "l",
-            easyClose = TRUE,
-            shiny$uiOutput(ns("licence_modal_body")),
-            footer = shiny$modalButton("Dismiss")
-          )
-        )
-      )
+      shiny$showModal(shiny$modalDialog(
+        title = "End-User License Agreement (GPL v3)",
+        size = "l",
+        easyClose = TRUE,
+        licence_modal_body()
+      ))
     })
 
     # Unidec Modal Window ----
     shiny::observeEvent(input$unidec_click, {
-      shiny$showModal(
-        shiny$div(
-          class = "unidec-modal",
-          shiny$modalDialog(
-            title = "UniDec - Acknowledgement",
-            size = "l",
-            easyClose = TRUE,
-            shiny$uiOutput(ns("unidec_modal_body")),
-            footer = shiny$modalButton("Dismiss")
-          )
-        )
-      )
+      shiny$showModal(shiny$modalDialog(
+        title = "UniDec - Acknowledgement",
+        size = "l",
+        easyClose = TRUE,
+        unidec_modal_body()
+      ))
     })
 
     # Update modal
     shiny$observeEvent(input$open_update_modal, {
-      shiny$showModal(
-        shiny$div(
-          class = "start-modal",
-          shiny$modalDialog(
-            title = "Version and Update",
-            easyClose = TRUE,
-            shiny$uiOutput(ns("update_modal_body")),
-            footer = shiny$modalButton("Dismiss")
-          )
-        )
-      )
+      shiny$showModal(shiny$modalDialog(
+        title = "Version and Update",
+        easyClose = TRUE,
+        shiny$uiOutput(ns("update_modal_body"))
+      ))
     })
 
     session$onFlushed(

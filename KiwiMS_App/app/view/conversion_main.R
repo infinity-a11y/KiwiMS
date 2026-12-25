@@ -1,17 +1,13 @@
-# app/view/conversion_card.R
+# app/view/conversion_main.R
 
 box::use(
   shiny[moduleServer, NS],
-  bslib[nav_insert],
 )
 
 box::use(
   app /
     logic /
     conversion_ui[
-      keybind_menu_ui,
-      table_legend,
-      sample_table_legend,
       conversion_declaration_ui,
       binding_results_ui,
       kinact_ki_results_ui,
@@ -46,8 +42,6 @@ box::use(
       kobs_model_at,
       multiple_spectra,
       spectrum_sample_ids,
-      binding_ordered_hits,
-      peaks_trace_indices,
       restyle_peak_symbols,
       relayout_spectrum_legend,
       relayout_spectrum_labels,
@@ -73,6 +67,8 @@ box::use(
       compute_replicate_labels,
       confirm_ui_changes,
       edit_ui_changes,
+      lock_file_input,
+      lock_tab_inputs,
       table_observe,
       clean_prot_comp_table,
       clean_sample_table,
@@ -104,7 +100,6 @@ box::use(
       validate_decon_db,
       overview_choices,
       overview_selection,
-      overview_status_note,
       overview_subset,
       overview_colors,
       overview_compound_distribution,
@@ -122,7 +117,6 @@ box::use(
       convert_conc_keys,
       convert_hits_units,
       convert_kobs_result_units,
-      convert_kinact_ki_params,
       convert_kinact_ki_units,
       convert_result_list_units,
       has_proteoforms,
@@ -144,6 +138,7 @@ box::use(
       compound_mass_entries,
       protein_mass_entries,
       mass_shift_card,
+      tip_item,
       complex_key
     ],
   app /
@@ -161,28 +156,42 @@ box::use(
       setup_plot_dl,
       setup_table_dl,
       prepare_hits_export,
-      plot_dl_popover,
-      card_settings_popover
+      plot_dl_popover
+    ],
+  app /
+    logic /
+    ui_components[
+      card_grid,
+      help_button,
+      panel,
+      result_card,
+      status_line,
+      with_spinner
     ],
   app / logic / logging[get_session_prefix, write_log],
   app / logic / palette[tint],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[conversion_help],
-  app /
-    logic /
-    conversion_constants[
-      empty_protein_table,
-      chart_js,
-      hits_table_names,
-      popover_autoclose,
-    ],
 )
+
+# Content of a value card: the value, and a line below it for each of `...`
+stat_value <- function(value, ..., class = NULL) {
+  shiny::tagList(
+    shiny::div(class = paste(c("stat-value", class), collapse = " "), value),
+    lapply(list(...), shiny::div, class = "stat-sub")
+  )
+}
+
+# What a card shows in place of its plot
+plot_placeholder <- function(...) {
+  shiny::div(class = "m-auto p-3 text-center", ...)
+}
 
 #' @export
 ui <- function(id) {
   ns <- NS(id)
 
-  shiny::div(
+  bslib::as_fill_carrier(shiny::div(
     class = "conversion-main-spinner",
     # Fits the Batch Control plates to their cards (batch_plate_heatmap())
     shiny::tags$script(src = "static/js/plate_heatmap.js"),
@@ -267,34 +276,27 @@ ui <- function(id) {
       })();
     "
     )),
-    shinycssloaders::withSpinner(
-      shiny::uiOutput(ns("conversion_ui"), class = "conversion-result-surface"),
-      type = 1,
-      color = "#7777f9"
-    ),
+    with_spinner(shiny::uiOutput(ns("conversion_ui"), fill = TRUE)),
     # Persistent host for the result interfaces. Each Results Menu entry gets
     # its own panel that is filled the first time the entry is selected and
     # then kept in the DOM, so switching entries only moves the active class
     # instead of re-rendering the plots and tables. The panels are emptied
-    # again when the results are reset.
+    # again when the results are reset. They lie over the declaration interface
+    # and each other, all but the active one invisible.
     shiny::div(
       id = ns("result_interface_stack"),
-      class = "result-interface-stack",
       lapply(
         c("binding", "kinetics", "summary", "hits"),
         function(key) {
-          shiny::div(
+          bslib::as_fillable_container(shiny::div(
             class = "result-interface-panel",
             `data-iface` = key,
-            shiny::uiOutput(
-              ns(paste0("iface_", key)),
-              class = "conversion-result-surface"
-            )
-          )
+            shiny::uiOutput(ns(paste0("iface_", key)), fill = TRUE)
+          ))
         }
       )
     )
-  )
+  ))
 }
 
 #' @export
@@ -370,21 +372,6 @@ server <- function(
     # fall back to their first choice instead of what was analysed.
     conc_unit_selected <- shiny::reactiveVal(NULL)
     time_unit_selected <- shiny::reactiveVal(NULL)
-
-    # Apply initial disabled styling for samples_fileinput after DOM is ready
-    session$onFlushed(
-      function() {
-        shinyjs::addClass(
-          selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-          class = "custom-disable"
-        )
-        shinyjs::addClass(
-          selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-          class = "custom-disable"
-        )
-      },
-      once = TRUE
-    )
 
     # Prepare waiter spinner object
     w <- waiter::Waiter$new(
@@ -577,25 +564,14 @@ server <- function(
     # Conditional adaption of concentration/time input UI
     shiny::observe(
       {
-        if (isTRUE(conversion_sidebar_vars$run_kinact_ki())) {
-          shinyjs::removeClass(
-            selector = ".unit-selectors .form-group .bootstrap-select",
-            class = "custom-disable"
-          )
-          shinyjs::removeClass(
-            selector = ".unit-selectors label",
-            class = "custom-disable"
-          )
-        } else {
-          shinyjs::addClass(
-            selector = ".unit-selectors .form-group .bootstrap-select",
-            class = "custom-disable"
-          )
-          shinyjs::addClass(
-            selector = ".unit-selectors label",
-            class = "custom-disable"
-          )
-        }
+        shinyjs::toggleClass(
+          selector = paste0(
+            ".shiny-input-container:has(",
+            "#app-conversion_main-conc_unit, #app-conversion_main-time_unit)"
+          ),
+          class = "setting-off",
+          condition = !isTRUE(conversion_sidebar_vars$run_kinact_ki())
+        )
       },
       label = "Conditional Adaption of Concentration/Time Input UI"
     )
@@ -698,24 +674,7 @@ server <- function(
 
       session$onFlushed(
         function() {
-          shinyjs::addClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::addClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
-          shinyjs::disable("conc_unit")
-          shinyjs::addClass(
-            selector = ".shiny-input-container:has(#app-conversion_main-conc_unit) .bootstrap-select",
-            class = "custom-disable"
-          )
-          shinyjs::disable("time_unit")
-          shinyjs::addClass(
-            selector = ".shiny-input-container:has(#app-conversion_main-time_unit) .bootstrap-select",
-            class = "custom-disable"
-          )
+          lock_tab_inputs("samples", TRUE)
         },
         once = TRUE
       )
@@ -822,12 +781,9 @@ server <- function(
         return(NULL)
       }
       shiny::div(
-        class = "table-hint table-hint-exclusion",
+        class = "status-line",
         shiny::icon("eye-slash"),
-        shiny::span(
-          class = "table-hint-text",
-          sprintf("%d of %d samples excluded", n_out, nrow(tbl))
-        )
+        shiny::div(sprintf("%d of %d samples excluded", n_out, nrow(tbl)))
       )
     })
 
@@ -839,25 +795,12 @@ server <- function(
       shiny::req(input$tabs %in% c("Proteins", "Compounds", "Samples"))
 
       if (input$tabs == "Proteins") {
-        hints <- "Upload a CSV|TSV|TXT|Excel file or manually enter names and mass values of the <strong>proteins</strong> into the table."
+        hints <- "Upload a CSV or Excel file, or enter names and masses of the <strong>proteins</strong>."
       } else if (input$tabs == "Compounds") {
-        hints <- "Upload a CSV|TSV|TXT|Excel file or manually enter names and mass values of the <strong>compounds</strong> into the table."
+        hints <- "Upload a CSV or Excel file, or enter names and masses of the <strong>compounds</strong>."
       } else if (input$tabs == "Samples") {
         hints <- "Assign <strong>protein-compound complexes</strong> to deconvoluted samples."
       }
-      # TODO
-      # Add hints to result interface
-      # else if (input$tabs == "Binding") {
-      #   hints <- shiny::HTML(
-      #     "Global fit of a concentration series of binding curves determining binding parameters for the selected complex."
-      #   )
-      # } else if (input$tabs == "Hits") {
-      #   hints <- shiny::HTML(
-      #     "The 'Hits' tab shows all signals assigned to the currently selected complex and respectively inferred parameters."
-      #   )
-      # } else {
-      #   hints <- "Binding [%] inferred from time series measurements of a single concentration."
-      # }
 
       # Help modal for the active tab, shown next to its hint
       help_input <- switch(
@@ -868,28 +811,9 @@ server <- function(
       )
 
       shiny::div(
-        class = "declaration-info",
-        shiny::span(
-          class = "declaration-hint",
-          shiny::HTML(paste(
-            '<i class="fa-solid fa-circle-info"></i> &nbsp;&nbsp;',
-            hints
-          ))
-        ),
-        bslib::tooltip(
-          shiny::tags$button(
-            type = "button",
-            class = "btn declaration-help-btn",
-            `aria-label` = "Help",
-            onclick = sprintf(
-              "Shiny.setInputValue('%s', Math.random(), {priority: 'event'});",
-              ns(help_input)
-            ),
-            shiny::icon("question")
-          ),
-          "Help",
-          placement = "bottom"
-        )
+        class = "d-flex align-items-center gap-2",
+        status_line("info", shiny::HTML(hints)),
+        help_button(ns, help_input)
       )
     })
 
@@ -907,15 +831,7 @@ server <- function(
         ))
 
         # Disable result file input
-        shinyjs::disable("samples_fileinput")
-        shinyjs::addClass(
-          selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-          class = "custom-disable"
-        )
-        shinyjs::addClass(
-          selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-          class = "custom-disable"
-        )
+        lock_file_input("samples", TRUE)
 
         # Update info text
         shinyjs::removeClass(
@@ -1043,18 +959,22 @@ server <- function(
     shiny::observeEvent(
       input$compounds_fileinput,
       {
-        write_log(paste(
-          "Compound table loaded from file:",
-          input$compounds_fileinput$name
-        ))
-        compound_table_data(handle_file_upload(
+        compound_table_input <- handle_file_upload(
           file_input = input$compounds_fileinput,
           type = "compound",
           output = output,
           declaration_vars = declaration_vars
-        ))
-        declaration_vars$compound_table_disabled <- FALSE
-        compound_table_trigger(compound_table_trigger() + 1)
+        )
+        # NULL for a refused file: the table stays as it is
+        if (!is.null(compound_table_input)) {
+          write_log(paste(
+            "Compound table loaded from file:",
+            input$compounds_fileinput$name
+          ))
+          compound_table_data(compound_table_input)
+          declaration_vars$compound_table_disabled <- FALSE
+          compound_table_trigger(compound_table_trigger() + 1)
+        }
       },
       ignoreInit = TRUE,
       label = "Compound Table File Upload"
@@ -1079,15 +999,7 @@ server <- function(
         }
         if (!is.null(db_err)) {
           unblock_ui()
-          shinyjs::enable("samples_fileinput")
-          shinyjs::removeClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::removeClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
+          lock_file_input("samples", FALSE)
           output$samples_table_info <- shiny::renderText(
             "Add Deconvoluted Samples"
           )
@@ -1150,15 +1062,7 @@ server <- function(
     ### Sample file upload completion ----
     # Enable the sample table controls and validate the table
     activate_sample_table_ui <- function(table) {
-      shinyjs::enable("samples_fileinput")
-      shinyjs::removeClass(
-        selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-        class = "custom-disable"
-      )
-      shinyjs::removeClass(
-        selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-        class = "custom-disable"
-      )
+      lock_file_input("samples", FALSE)
 
       # Enable clear button and unit selectors while table is active
       shinyjs::enable("clear_samples")
@@ -1619,15 +1523,7 @@ server <- function(
           )
 
           # Disable file upload
-          shinyjs::disable("samples_fileinput")
-          shinyjs::addClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::addClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
+          lock_file_input("samples", TRUE)
 
           # Disable confirm button, clear button, and unit selectors
           shinyjs::disable("confirm_samples")
@@ -1642,15 +1538,7 @@ server <- function(
           })
 
           # Enable file upload
-          shinyjs::enable("samples_fileinput")
-          shinyjs::removeClass(
-            selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-            class = "custom-disable"
-          )
-          shinyjs::removeClass(
-            selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-            class = "custom-disable"
-          )
+          lock_file_input("samples", FALSE)
 
           # Disable confirm button, clear button, and unit selectors
           shinyjs::disable("confirm_samples")
@@ -2123,47 +2011,24 @@ server <- function(
 
           # Show confirmation dialogue
           shiny::showModal(
-            shiny::div(
-              class = "conversion-modal",
-              shiny::modalDialog(
-                title = htmltools::tags$span("Upload new result file?"),
-                easyClose = FALSE,
-                footer = shiny::tagList(
-                  shiny::actionButton(
-                    ns("conversion_cont_cancel"),
-                    "Cancel",
-                    width = "auto"
-                  ),
-                  shiny::actionButton(
-                    ns("conversion_cont_conf"),
-                    "Continue",
-                    class = "load-db",
-                    width = "auto"
-                  )
+            shiny::modalDialog(
+              title = "Upload new result file?",
+              easyClose = FALSE,
+              footer = shiny::tagList(
+                shiny::actionButton(
+                  ns("conversion_cont_cancel"),
+                  "Cancel"
                 ),
-                shiny::fluidRow(
-                  shiny::br(),
-                  shiny::column(
-                    width = 12,
-                    shiny::div(
-                      shiny::p(
-                        shiny::HTML(
-                          '<b>Sample table is already present.</b><br><br>'
-                        )
-                      ),
-                      shiny::div(
-                        class = "info-symbol-container",
-                        shiny::HTML(paste0(
-                          '<i class="fa-solid fa-circle-exclamation" style="font-size:',
-                          '1em; color:black; margin-right: 10px;"></i>'
-                        )),
-                        shiny::HTML(
-                          'Continuing will delete all entries and reevaluate the table with the new results.'
-                        )
-                      )
-                    )
-                  )
+                shiny::actionButton(
+                  ns("conversion_cont_conf"),
+                  "Continue",
+                  class = "btn-primary"
                 )
+              ),
+              shiny::p(shiny::tags$b("Sample table is already present.")),
+              status_line(
+                "warn",
+                "Continuing will delete all entries and reevaluate the table with the new results."
               )
             )
           )
@@ -2302,15 +2167,7 @@ server <- function(
             shinyjs::disable("edit_samples")
 
             # Enable file upload
-            shinyjs::enable("samples_fileinput")
-            shinyjs::removeClass(
-              selector = ".btn-file:has(#app-conversion_main-samples_fileinput)",
-              class = "custom-disable"
-            )
-            shinyjs::removeClass(
-              selector = ".input-group:has(#app-conversion_main-samples_fileinput) > .form-control",
-              class = "custom-disable"
-            )
+            lock_file_input("samples", FALSE)
 
             # Adapt table status tab indicator
             shinyjs::delay(
@@ -3114,10 +2971,10 @@ server <- function(
           )
           conversion_vars$color_key <- ckey
 
-          shinyWidgets::updateMaterialSwitch(
-            session,
+          bslib::update_switch(
             "stats_boxplot_show_points",
-            value = nrow(hits_summary) <= 100
+            value = nrow(hits_summary) <= 100,
+            session = session
           )
 
           # Without concentrations the spectra are never grouped by
@@ -3236,7 +3093,7 @@ server <- function(
                 binding_text <- collapse_species(ifelse(
                   sb$limit %in% "shared",
                   sprintf(
-                    "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">N/A</span>",
+                    "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">N/A</span>",
                     proteoform_limit_note("shared")
                   ),
                   ifelse(
@@ -3246,7 +3103,7 @@ server <- function(
                       is.na(sb$limit),
                       sprintf("%.2f%%", sb$binding),
                       sprintf(
-                        "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%.2f%%</span>",
+                        "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%.2f%%</span>",
                         proteoform_limit_note(sb$limit),
                         sb$binding
                       )
@@ -3288,7 +3145,7 @@ server <- function(
               ))
 
               if (!nrow(tbl) || (is.na(correct) && is.na(unmatched))) {
-                return(shiny::div("N/A", class = "na-placeholder"))
+                return(shiny::div(class = "stat-text", "N/A"))
               }
 
               # Peak count behind the metrics: assigned are the protein
@@ -3308,11 +3165,9 @@ server <- function(
                   return("N/A")
                 }
                 cls <- if (err(value)) {
-                  "protocol-stat-err"
+                  "value-err"
                 } else if (warn(value)) {
-                  "protocol-stat-warn"
-                } else {
-                  NULL
+                  "value-warn"
                 }
                 as.character(shiny::span(
                   class = cls,
@@ -3354,19 +3209,14 @@ server <- function(
               ]
 
               if (nrow(tbl) < 1) {
-                shiny::div(
-                  class = "plot-placeholder",
+                plot_placeholder(
                   shiny::textOutput(ns("samples_present_compounds_na"))
                 )
               } else {
-                shinycssloaders::withSpinner(
-                  plotly::plotlyOutput(
-                    ns("samples_compound_distribution"),
-                    height = "100%"
-                  ),
-                  type = 1,
-                  color = "#7777f9"
-                )
+                with_spinner(plotly::plotlyOutput(
+                  ns("samples_compound_distribution"),
+                  height = "100%"
+                ))
               }
             })
 
@@ -3629,7 +3479,7 @@ server <- function(
             output$overview_protein_mass_shifts <- shiny::renderUI({
               protein <- overview_protein()
               if (is.null(protein) || is.na(protein)) {
-                return(shiny::div("N/A", class = "na-placeholder"))
+                return(shiny::div(class = "stat-text", "N/A"))
               }
 
               mass_shift_card(protein_mass_entries(
@@ -3647,8 +3497,8 @@ server <- function(
                   !is.na(protein) &&
                   nrow(ov_choices$compounds[[protein]]) > 0
                 return(shiny::div(
-                  if (declared) "No compound selected" else "No compounds declared",
-                  class = "na-placeholder"
+                  class = "stat-text",
+                  if (declared) "No compound selected" else "No compounds declared"
                 ))
               }
 
@@ -3677,19 +3527,14 @@ server <- function(
               shiny::req(!is.na(ov_has_binding()))
 
               if (!ov_has_binding()) {
-                shiny::div(
-                  class = "plot-placeholder",
+                plot_placeholder(
                   shiny::textOutput(ns("overview_distribution_na"))
                 )
               } else {
-                shinycssloaders::withSpinner(
-                  plotly::plotlyOutput(
-                    ns("overview_compound_distribution"),
-                    height = "100%"
-                  ),
-                  type = 1,
-                  color = "#7777f9"
-                )
+                with_spinner(plotly::plotlyOutput(
+                  ns("overview_compound_distribution"),
+                  height = "100%"
+                ))
               }
             })
 
@@ -3779,15 +3624,15 @@ server <- function(
                 }
                 sample_ids <- unique(as.character(stats::na.omit(sample_ids)))
 
-                shinyWidgets::updateMaterialSwitch(
-                  session,
+                bslib::update_switch(
                   "overview_distribution_labels",
                   value = if (length(cmps) > 1) {
                     max(nchar(cmps)) <= 22
                   } else {
                     length(sample_ids) <= 50 ||
                       max(nchar(sample_ids), 0) <= 22
-                  }
+                  },
+                  session = session
                 )
               },
               ignoreInit = TRUE
@@ -3895,20 +3740,14 @@ server <- function(
 
               switch(
                 mode,
-                none = shiny::div(
-                  class = "plot-placeholder",
+                none = plot_placeholder(
                   shiny::textOutput(ns("overview_spectrum_na"))
                 ),
-                plot = shinycssloaders::withSpinner(
-                  plotly::plotlyOutput(
-                    ns("overview_annotated_spectrum"),
-                    height = "100%"
-                  ),
-                  type = 1,
-                  color = "#7777f9"
-                ),
-                prompt = shiny::div(
-                  class = "plot-placeholder spectrum-render-prompt",
+                plot = with_spinner(plotly::plotlyOutput(
+                  ns("overview_annotated_spectrum"),
+                  height = "100%"
+                )),
+                prompt = plot_placeholder(
                   shiny::p(shiny::textOutput(
                     ns("overview_spectrum_prompt"),
                     inline = TRUE
@@ -4074,15 +3913,15 @@ server <- function(
                 ov_labels_val(view$labels)
                 ov_symbols_val(view$symbols)
 
-                shinyWidgets::updateMaterialSwitch(
-                  session,
+                bslib::update_switch(
                   "overview_spectrum_symbols",
-                  value = view$symbols
+                  value = view$symbols,
+                  session = session
                 )
-                shinyWidgets::updateMaterialSwitch(
-                  session,
+                bslib::update_switch(
                   "overview_spectrum_labels",
-                  value = view$labels
+                  value = view$labels,
+                  session = session
                 )
 
                 # A single spectrum is drawn flat, without sample labels
@@ -4235,8 +4074,7 @@ server <- function(
                   ns("color_variable"),
                   label = NULL,
                   choices = choices,
-                  selected = default_color_variable(ckey, units),
-                  width = "140px"
+                  selected = default_color_variable(ckey, units)
                 ),
                 "Color mapping",
                 placement = "top"
@@ -4295,20 +4133,17 @@ server <- function(
             if (is.null(result_list$binding_kobs_result)) {
               render_result_interface(
                 "kinetics",
-                bslib::card(
-                  class = "kinetics-unavailable",
-                  bslib::card_body(
-                    shiny::h4(kinetics_complex$key),
-                    shiny::p(shiny::HTML(kinetic_symbols_html(paste0(
-                      "No binding kinetics for this complex: ",
-                      if (is.null(kinetics_complex$reason)) {
-                        "no k_obs could be fitted"
-                      } else {
-                        kinetics_complex$reason
-                      },
-                      ". The protocol log has the details."
-                    ))))
-                  )
+                panel(
+                  shiny::h4(kinetics_complex$key),
+                  shiny::p(shiny::HTML(kinetic_symbols_html(paste0(
+                    "No binding kinetics for this complex: ",
+                    if (is.null(kinetics_complex$reason)) {
+                      "no k_obs could be fitted"
+                    } else {
+                      kinetics_complex$reason
+                    },
+                    ". The protocol log has the details."
+                  ))))
                 )
               )
               unblock_ui()
@@ -4469,40 +4304,22 @@ server <- function(
             # to one HTML string so it can be pasted into labels
             fmt_num <- function(x) as.character(format_scientific(x))
 
-            # A hover tooltip in the same visual language as the Alerts /
-            # Warnings list (bold title, dimmer detail line below). Used
-            # wherever a short label needs an on-hover explanation, instead
-            # of the native title attribute, which browsers render as a
-            # plain unstyled system tooltip.
-            hover_info <- function(
-              trigger,
-              detail,
-              title = NULL,
-              accent = "#8f9bb3"
-            ) {
-              bslib::tooltip(
-                trigger,
+            # Wherever a short label needs an on-hover explanation, instead of
+            # the native title attribute, which browsers render as a plain
+            # unstyled system tooltip
+            hover_info <- function(trigger, detail) {
+              bslib::tooltip(trigger, detail, placement = "auto")
+            }
+
+            # Badge naming a warning, explained on hover
+            warning_badge <- function(label, detail) {
+              hover_info(
                 shiny::div(
-                  style = "text-align:left; max-width:22rem;",
-                  if (!is.null(title)) {
-                    shiny::div(
-                      style = paste0(
-                        "font-weight:700; font-size:0.85rem; color:",
-                        accent,
-                        ";"
-                      ),
-                      shiny::HTML(title)
-                    )
-                  },
-                  shiny::div(
-                    style = paste0(
-                      "font-size:0.78rem; color:#fff; opacity:0.9;",
-                      if (!is.null(title)) " margin-top:0.15rem;" else ""
-                    ),
-                    shiny::HTML(detail)
-                  )
+                  class = "result-warning has-hint",
+                  shiny::icon("triangle-exclamation"),
+                  shiny::span(label)
                 ),
-                placement = "auto"
+                detail
               )
             }
 
@@ -4535,29 +4352,18 @@ server <- function(
               )
               shiny::div(
                 class = "result-warnings",
-                hover_info(
-                  shiny::div(
-                    class = "result-warning",
-                    shiny::icon("triangle-exclamation"),
-                    sprintf(
-                      "%d concentration%s excluded",
-                      n,
-                      if (n == 1) "" else "s"
-                    )
+                warning_badge(
+                  sprintf(
+                    "%d concentration%s excluded",
+                    n,
+                    if (n == 1) "" else "s"
                   ),
-                  detail = detail,
-                  title = "Not included in the fit",
-                  accent = "#ffa53a"
+                  tip_item("warn", "Not included in the fit", shiny::HTML(detail))
                 )
               )
             }
 
-            card_warnings <- function(
-              res,
-              codes = NULL,
-              exclude = NULL,
-              class = NULL
-            ) {
+            card_warnings <- function(res, codes = NULL, exclude = NULL) {
               warnings <- res$Warnings
               if (!is.null(codes)) {
                 warnings <- Filter(function(w) w$code %in% codes, warnings)
@@ -4569,16 +4375,11 @@ server <- function(
                 return(NULL)
               }
               shiny::div(
-                class = paste(c("result-warnings", class), collapse = " "),
+                class = "result-warnings",
                 lapply(warnings, function(w) {
-                  hover_info(
-                    shiny::div(
-                      class = "result-warning",
-                      shiny::icon("triangle-exclamation"),
-                      shiny::span(shiny::HTML(kinetic_symbols_html(w$title)))
-                    ),
-                    detail = kinetic_symbols_html(w$detail),
-                    accent = "#ffa53a"
+                  warning_badge(
+                    shiny::HTML(kinetic_symbols_html(w$title)),
+                    shiny::HTML(kinetic_symbols_html(w$detail))
                   )
                 })
               )
@@ -4591,51 +4392,38 @@ server <- function(
               paste0("95% CI ", fmt_num(ci[1]), " – ", fmt_num(ci[2]))
             }
 
-            # Compact card layout: the value and unit on the left, the
-            # statistics beside it as short items that wrap onto further lines
-            # only when the card is narrow, warnings below. The container
-            # scrolls instead of clipping when the card is small.
-            kinetic_card <- function(...) {
-              shiny::div(
-                class = "result-card-content kinetic-card-content",
-                ...
-              )
-            }
-
-            kinetic_line <- function(
-              html,
-              class = "kinetic-detail",
-              title = NULL
-            ) {
-              if (is.null(html) || length(html) == 0) {
+            kinetic_line <- function(html, title) {
+              if (length(html) == 0) {
                 return(NULL)
               }
-              el <- shiny::div(class = class, shiny::HTML(html))
-              if (is.null(title)) el else hover_info(el, detail = title)
+              hover_info(
+                shiny::div(class = "stat-sub has-hint", shiny::HTML(html)),
+                title
+              )
             }
 
             kinetic_value <- function(value, unit_label) {
-              shiny::div(
-                class = "kinetic-main",
-                shiny::HTML(paste0(
-                  value,
-                  " <span class='kinetic-unit'>",
-                  unit_label,
-                  "</span>"
-                ))
-              )
+              stat_value(shiny::HTML(paste0(
+                value,
+                " <small>",
+                unit_label,
+                "</small>"
+              )))
             }
 
-            # Statistics as inline items (± SE, CI, t/p) that share lines
+            # Statistics as inline items (± SE, CI) that share lines
             kinetic_stats <- function(...) {
               items <- Filter(function(x) length(x) > 0, list(...))
               if (length(items) == 0) {
                 return(NULL)
               }
               shiny::div(
-                class = "kinetic-stats",
+                class = paste(
+                  "stat-sub d-flex flex-wrap justify-content-center",
+                  "column-gap-3"
+                ),
                 lapply(items, function(item) {
-                  shiny::span(class = "kinetic-stat", shiny::HTML(item))
+                  shiny::span(shiny::HTML(item))
                 })
               )
             }
@@ -4643,9 +4431,10 @@ server <- function(
             # Card content when the kinact/KI fit failed; the k_obs table and
             # plots below still show what was measured
             fit_failed_card <- function() {
-              kinetic_card(
-                shiny::div(class = "kinetic-main result-nd", "N/A"),
-                kinetic_stats(paste0(
+              stat_value(
+                class = "opacity-50",
+                "N/A",
+                shiny::HTML(paste0(
                   "The k<sub>inact</sub>/K<sub>I</sub> fit failed - ",
                   "see the protocol log"
                 ))
@@ -4656,30 +4445,24 @@ server <- function(
               params <- res$Params
               if (res$Status != "saturated" || is.na(params[row, 1])) {
                 # The warnings say why (saturation not reached / KI not
-                # determinable), so the value itself only reads n.d. The card
-                # holds nothing else, so the badges can be larger.
-                warnings <- card_warnings(
-                  res,
-                  c("no_saturation", "ki_undetermined"),
-                  class = "result-warnings-lg"
-                )
-                return(kinetic_card(
+                # determinable), so the value itself only reads n.d.
+                return(shiny::tagList(
                   hover_info(
-                    shiny::div(class = "kinetic-main result-nd", "n.d."),
-                    detail = "not determinable"
+                    shiny::div(
+                      class = "stat-value opacity-50 has-hint",
+                      "n.d."
+                    ),
+                    "not determinable"
                   ),
-                  if (is.null(warnings)) {
+                  card_warnings(res, c("no_saturation", "ki_undetermined")) %||%
                     kinetic_stats("not determinable")
-                  } else {
-                    warnings
-                  }
                 ))
               }
 
               # No t / p: they test the constant against zero, which any
               # binding data passes and which reads like a quality measure;
               # the confidence interval answers how well it is determined
-              kinetic_card(
+              shiny::tagList(
                 kinetic_value(fmt_num(params[row, 1]), unit_label),
                 kinetic_stats(
                   paste0("± ", fmt_num(params[row, 2])),
@@ -4739,7 +4522,7 @@ server <- function(
                 )
               }
 
-              kinetic_card(
+              shiny::tagList(
                 kinetic_value(
                   fmt_num(ratio[["Estimate"]]),
                   paste0(
@@ -5003,17 +4786,18 @@ server <- function(
               is_3d <- identical(input$binding_view, "3d")
               shinyjs::toggleClass(
                 "surface_log_conc_wrap",
-                "kiwi-setting-off",
+                "setting-off",
                 condition = !is_3d
               )
               shinyjs::toggleState("surface_log_conc", condition = is_3d)
               shinyjs::toggleClass(
                 "binding_2d_settings",
-                "kiwi-setting-off",
+                "setting-off",
                 condition = is_3d
               )
               shinyjs::toggleState("binding_points", condition = !is_3d)
-              shinyjs::toggleState("binding_show_single", condition = !is_3d)            })
+              shinyjs::toggleState("binding_show_single", condition = !is_3d)
+            })
 
             # 2D: one curve per concentration; 3D: the same global fit as one
             # surface over time and concentration. Screen and export share it.
@@ -5499,25 +5283,9 @@ server <- function(
             })
 
             # Value cards: the global fit as the main value, the concentration
-            # fitted on its own beneath it for comparison. Laid out inline: the
-            # card body's large font suits a single number, not extra lines.
-            conc_card <- function(main, ...) {
-              shiny::div(
-                style = paste(
-                  "width: 100%; text-align: center; padding: 0 10px;",
-                  "line-height: 1.25;"
-                ),
-                shiny::div(
-                  style = "font-size: 0.85em; white-space: nowrap;",
-                  shiny::HTML(main)
-                ),
-                lapply(Filter(Negate(is.null), list(...)), function(line) {
-                  shiny::div(
-                    style = "font-size: 0.42em; opacity: 0.85; margin-top: 6px;",
-                    shiny::HTML(line)
-                  )
-                })
-              )
+            # fitted on its own beneath it for comparison
+            conc_card <- function(...) {
+              do.call(stat_value, lapply(list(...), shiny::HTML))
             }
             # Power-of-ten notation with 3 significant digits; a standard
             # error shares the exponent of the value: (9.59 ± 0.69) × 10⁻⁴
@@ -5784,35 +5552,6 @@ server <- function(
               )
             })
 
-            track_iface_observer(shiny::observeEvent(
-              conversion_sidebar_vars$console_log_snapshot(),
-              {
-                shiny::req(conversion_sidebar_vars$console_log_snapshot())
-                shinyjs::runjs(sprintf(
-                  "
-                (function() {
-                  var el = document.getElementById('%s');
-                  var t  = document.getElementById('%s');
-                  var b  = document.getElementById('%s');
-                  if (!el || !t || !b) return;
-                  function update() {
-                    t.disabled = el.scrollTop <= 10;
-                    b.disabled = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 10;
-                  }
-                  el.onscroll = update;
-                  t.onclick = function() { el.scrollTo({ top: 0, behavior: 'smooth' }); };
-                  b.onclick = function() { el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); };
-                  update();
-                })();
-              ",
-                  ns("protocol_log"),
-                  ns("protocol_scroll_top"),
-                  ns("protocol_scroll_bot")
-                ))
-              },
-              ignoreNULL = TRUE
-            ))
-
             output$stats_histogram <- plotly::renderPlotly({
               rl <- conversion_sidebar_vars$result_list()
               shiny::req(rl, rl$hits_summary)
@@ -5956,73 +5695,54 @@ server <- function(
                   return(NULL)
                 }
 
-                # Only the variable cards without a setting go without the
-                # settings menu
-                has_settings <- isTRUE(vm$is_combined) || isTRUE(vm$is_pct)
-                settings_content <- shiny::div(
-                  if (isTRUE(vm$is_combined)) {
-                    shinyWidgets::radioGroupButtons(
-                      ns(paste0(vm$id, "_var_select")),
-                      label = NULL,
-                      choices = vm$var_labels[vm$var_labels %in% available],
-                      selected = vm$values[1],
-                      size = "sm"
-                    )
-                  },
-                  if (isTRUE(vm$is_pct)) {
-                    shinyWidgets::materialSwitch(
-                      ns(paste0(vm$id, "_pct_scale_100")),
-                      label = "Full Scale (0–100%)",
-                      value = FALSE,
-                      right = TRUE
-                    )
-                  },
-                  style = "margin-right:20px;"
-                )
-                settings <- if (has_settings) {
-                  card_settings_popover(settings_content)
-                }
-                shiny::div(
-                  class = "card-custom",
-                  bslib::card(
-                    full_screen = TRUE,
-                    bslib::card_header(
-                      class = "bg-dark help-header d-flex justify-content-between",
-                      vm$label,
-                      shiny::div(
-                        class = "box-header-settings-help",
-                        settings,
-                        plot_dl_popover(ns, vm$id),
-                        bslib::tooltip(
-                          shiny::div(
-                            class = "tooltip-bttn",
-                            shiny::actionButton(
-                              ns(paste0(vm$id, "_help")),
-                              NULL,
-                              icon = shiny::icon("circle-question")
-                            )
-                          ),
-                          "Help",
-                          placement = "top"
+                result_card(
+                  ns,
+                  vm$label,
+                  with_spinner(plotly::plotlyOutput(
+                    ns(vm$id),
+                    height = "100%"
+                  )),
+                  help = paste0(vm$id, "_help"),
+                  # Only the variable cards without a setting go without the
+                  # settings menu
+                  settings = if (isTRUE(vm$is_combined) || isTRUE(vm$is_pct)) {
+                    shiny::tagList(
+                      if (isTRUE(vm$is_combined)) {
+                        shinyWidgets::radioGroupButtons(
+                          ns(paste0(vm$id, "_var_select")),
+                          label = NULL,
+                          choices = vm$var_labels[vm$var_labels %in% available],
+                          selected = vm$values[1],
+                          size = "sm",
+                          justified = TRUE
                         )
-                      )
-                    ),
-                    bslib::card_body(shinycssloaders::withSpinner(
-                      plotly::plotlyOutput(ns(vm$id), height = "100%"),
-                      type = 1,
-                      color = "#7777f9"
-                    ))
-                  )
+                      },
+                      if (isTRUE(vm$is_pct)) {
+                        bslib::input_switch(
+                          ns(paste0(vm$id, "_pct_scale_100")),
+                          "Full Scale (0–100%)"
+                        )
+                      }
+                    )
+                  },
+                  export = plot_dl_popover(ns, vm$id)
                 )
               })
               cards <- Filter(Negate(is.null), cards)
-              # Six cards go three by two, four two by two (main.scss)
-              shiny::div(
-                class = paste0(
-                  "batch-heatmap-grid batch-heatmap-grid-",
-                  length(cards)
-                ),
-                do.call(shiny::tagList, cards)
+              # Six cards go three by two on a wide screen, four two by two
+              do.call(
+                card_grid,
+                c(
+                  cards,
+                  list(
+                    col_widths = if (length(cards) == 4) {
+                      bslib::breakpoints(md = 6)
+                    } else {
+                      bslib::breakpoints(md = 6, xxl = 4)
+                    },
+                    class = "batch-heatmap-grid"
+                  )
+                )
               )
             })
 
@@ -6284,15 +6004,9 @@ server <- function(
             }))
 
             output$pstat_n_samples <- shiny::renderUI({
-              shiny::div(
-                shiny::div(
-                  class = "protocol-stat-value",
-                  length(unique(hits_summary$`Sample ID`))
-                ),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  "samples subjected to analysis"
-                )
+              stat_value(
+                length(unique(hits_summary$`Sample ID`)),
+                "samples subjected to analysis"
               )
             })
 
@@ -6300,13 +6014,9 @@ server <- function(
               rl <- conversion_sidebar_vars$result_list()
               shiny::req(rl, rl$hits_summary)
 
-              n <- sum(is_complex_row(rl$hits_summary))
-              shiny::div(
-                shiny::div(class = "protocol-stat-value", n),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  "binding compounds observed"
-                )
+              stat_value(
+                sum(is_complex_row(rl$hits_summary)),
+                "binding compounds observed"
               )
             })
 
@@ -6321,28 +6031,17 @@ server <- function(
               per_sample <- hits_per_sample(rl$hits_summary)
               shiny::req(length(per_sample) > 0)
 
-              value <- shiny::div(
-                class = "protocol-stat-value",
-                max(per_sample)
-              )
               if (length(unique(per_sample)) == 1) {
-                return(shiny::div(
-                  value,
-                  shiny::div(
-                    class = "protocol-stat-sub",
-                    sprintf(
-                      "in each of %d samples",
-                      length(per_sample)
-                    )
-                  )
+                return(stat_value(
+                  max(per_sample),
+                  sprintf("in each of %d samples", length(per_sample))
                 ))
               }
               bslib::tooltip(
                 shiny::div(
-                  class = "pstat-count-trigger",
-                  value,
-                  shiny::div(
-                    class = "protocol-stat-sub",
+                  class = "has-hint",
+                  stat_value(
+                    max(per_sample),
                     sprintf(
                       "%d-%d over %d samples",
                       min(per_sample),
@@ -6357,114 +6056,49 @@ server <- function(
                     per_sample,
                     ifelse(per_sample == 1, "", "s")
                   ),
-                  "pstat-msg-warn"
+                  "warn"
                 ),
                 placement = "auto"
               )
             })
 
-            # Protocol tab cards - use captured hits_summary, no filtering
-            output$pstat_correct <- shiny::renderUI({
+            # Mean of a quality metric over all samples; `warn` and `err` say
+            # whether it calls for a warning colour
+            quality_stat <- function(col, warn, err) {
               hs <- dplyr::distinct(hits_summary, `Sample ID`, .keep_all = TRUE)
-              vals <- suppressWarnings(as.numeric(hs[["Correct [%]"]]))
+              vals <- suppressWarnings(as.numeric(hs[[col]]))
               m <- mean(vals, na.rm = TRUE)
-              s <- stats::sd(vals, na.rm = TRUE)
-              cls <- if (!is.na(m) && m < 10) {
-                "protocol-stat-value protocol-stat-err"
-              } else if (!is.na(m) && m < 50) {
-                "protocol-stat-value protocol-stat-warn"
-              } else {
-                "protocol-stat-value"
-              }
-              shiny::div(
-                shiny::div(class = cls, sprintf("%.2f%%", m)),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  sprintf("+/- %.2f%% SD", s)
-                )
+              stat_value(
+                sprintf("%.2f%%", m),
+                sprintf("+/- %.2f%% SD", stats::sd(vals, na.rm = TRUE)),
+                class = if (isTRUE(err(m))) {
+                  "value-err"
+                } else if (isTRUE(warn(m))) {
+                  "value-warn"
+                }
               )
-            })
-
-            output$pstat_unmatched <- shiny::renderUI({
-              hs <- dplyr::distinct(hits_summary, `Sample ID`, .keep_all = TRUE)
-              vals <- suppressWarnings(as.numeric(hs[["Unmatched [%]"]]))
-              m <- mean(vals, na.rm = TRUE)
-              s <- stats::sd(vals, na.rm = TRUE)
-              cls <- if (!is.na(m) && m > 90) {
-                "protocol-stat-value protocol-stat-err"
-              } else if (!is.na(m) && m > 50) {
-                "protocol-stat-value protocol-stat-warn"
-              } else {
-                "protocol-stat-value"
-              }
-              shiny::div(
-                shiny::div(class = cls, sprintf("%.2f%%", m)),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  sprintf("+/- %.2f%% SD", s)
-                )
-              )
-            })
-
-            # Statistics tab cards
-            output$pstat_correct_stat <- shiny::renderUI({
-              hs <- dplyr::distinct(hits_summary, `Sample ID`, .keep_all = TRUE)
-              vals <- suppressWarnings(as.numeric(hs[["Correct [%]"]]))
-              m <- mean(vals, na.rm = TRUE)
-              s <- stats::sd(vals, na.rm = TRUE)
-              cls <- if (!is.na(m) && m < 10) {
-                "protocol-stat-value protocol-stat-err"
-              } else if (!is.na(m) && m < 50) {
-                "protocol-stat-value protocol-stat-warn"
-              } else {
-                "protocol-stat-value"
-              }
-              shiny::div(
-                shiny::div(class = cls, sprintf("%.2f%%", m)),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  sprintf("+/- %.2f%% SD", s)
-                )
-              )
-            })
-
-            output$pstat_unmatched_stat <- shiny::renderUI({
-              hs <- dplyr::distinct(hits_summary, `Sample ID`, .keep_all = TRUE)
-              vals <- suppressWarnings(as.numeric(hs[["Unmatched [%]"]]))
-              m <- mean(vals, na.rm = TRUE)
-              s <- stats::sd(vals, na.rm = TRUE)
-              cls <- if (!is.na(m) && m > 90) {
-                "protocol-stat-value protocol-stat-err"
-              } else if (!is.na(m) && m > 50) {
-                "protocol-stat-value protocol-stat-warn"
-              } else {
-                "protocol-stat-value"
-              }
-              shiny::div(
-                shiny::div(class = cls, sprintf("%.2f%%", m)),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  sprintf("+/- %.2f%% SD", s)
-                )
-              )
-            })
+            }
+            # Shown in the Protocol and in the Statistics tab
+            output$pstat_correct <- output$pstat_correct_stat <-
+              shiny::renderUI(quality_stat(
+                "Correct [%]",
+                warn = function(m) m < 50,
+                err = function(m) m < 10
+              ))
+            output$pstat_unmatched <- output$pstat_unmatched_stat <-
+              shiny::renderUI(quality_stat(
+                "Unmatched [%]",
+                warn = function(m) m > 50,
+                err = function(m) m > 90
+              ))
 
             # Shared helpers for Alerts / Warnings cards; the messages come
             # from parse_log_lines()
             # The card only shows the count; the messages are listed in a
             # tooltip, each with its title (the text before the first ": ")
             # in bold, the explanation below it and how often it occurred.
-            # Styled inline: bslib's tooltip web component reparents this
-            # element into a Bootstrap tooltip popup, and stylesheet classes
-            # on it are unreliable there, so every rule that matters for
-            # legibility is written directly onto the tags.
-            pstat_accent <- function(item_cls) {
-              if (identical(item_cls, "pstat-msg-err")) "#ff6b66" else "#ffa53a"
-            }
-
-            make_pstat_tooltip <- function(msgs, item_cls) {
+            make_pstat_tooltip <- function(msgs, state) {
               tbl <- sort(table(msgs), decreasing = TRUE)
-              accent <- pstat_accent(item_cls)
               items <- lapply(seq_along(tbl), function(i) {
                 txt <- names(tbl)[i]
                 cnt <- as.integer(tbl[[i]])
@@ -6479,75 +6113,35 @@ server <- function(
                 detail <- if (split_at > 0) {
                   substr(txt, split_at + 2, nchar(txt))
                 }
-                shiny::div(
-                  style = paste(
-                    "text-align:left; padding:0.35rem 0 0.35rem 0.6rem;",
-                    "border-left:3px solid",
-                    paste0(accent, ";"),
-                    "line-height:1.35;"
-                  ),
-                  shiny::div(
-                    style = paste(
-                      "display:flex; justify-content:space-between;",
-                      "align-items:baseline; gap:0.75rem;",
-                      "font-weight:700; font-size:0.85rem; color:",
-                      paste0(accent, ";")
-                    ),
-                    shiny::span(shiny::HTML(kinetic_symbols_html(title))),
-                    if (cnt > 1) {
-                      shiny::span(
-                        style = paste(
-                          "flex-shrink:0; font-weight:400; opacity:0.8;",
-                          "font-variant-numeric:tabular-nums;"
-                        ),
-                        paste0("×", cnt)
-                      )
-                    }
-                  ),
+                tip_item(
+                  state,
+                  shiny::HTML(kinetic_symbols_html(title)),
                   if (!is.null(detail)) {
-                    shiny::div(
-                      style = paste(
-                        "font-size:0.78rem; color:#fff; opacity:0.9;",
-                        "margin-top:0.15rem;"
-                      ),
-                      shiny::HTML(kinetic_symbols_html(detail))
-                    )
-                  }
+                    shiny::HTML(kinetic_symbols_html(detail))
+                  },
+                  count = if (cnt > 1) cnt
                 )
               })
-              shiny::div(
-                style = paste(
-                  "display:flex; flex-direction:column; gap:0.5rem;",
-                  "max-height:50vh; max-width:100%;",
-                  "overflow-y:auto; text-align:left;"
-                ),
-                items
-              )
+              shiny::div(class = "tip-list", items)
             }
 
-            pstat_count_card <- function(n, msgs, item_cls) {
-              cls <- if (n > 0) {
-                "protocol-stat-value protocol-stat-warn"
-              } else {
-                "protocol-stat-value"
-              }
+            pstat_count_card <- function(n, msgs, state) {
               if (n == 0) {
-                return(shiny::div(
-                  shiny::div(class = cls, n),
-                  shiny::div(class = "protocol-stat-sub", "No alerts")
-                ))
+                return(stat_value(n, "No alerts"))
               }
               bslib::tooltip(
                 shiny::div(
-                  class = "pstat-count-trigger",
-                  shiny::div(class = cls, n),
-                  shiny::div(
-                    class = "protocol-stat-sub",
-                    shiny::icon("circle-info"),
-                    "Hover for details"
+                  class = "has-hint",
+                  stat_value(
+                    n,
+                    shiny::tagList(
+                      shiny::icon("circle-info"),
+                      "Hover for details"
+                    ),
+                    class = "value-warn"
                   )
                 ),
-                make_pstat_tooltip(msgs, item_cls),
+                make_pstat_tooltip(msgs, state),
                 placement = "auto"
               )
             }
@@ -6555,30 +6149,20 @@ server <- function(
             output$pstat_alerts <- shiny::renderUI({
               shiny::req(conversion_sidebar_vars$console_log_snapshot())
               parsed <- parse_log_lines(conversion_sidebar_vars$console_log_snapshot())
-              pstat_count_card(parsed$n_err, parsed$err_msgs, "pstat-msg-err")
+              pstat_count_card(parsed$n_err, parsed$err_msgs, "err")
             })
 
             output$pstat_warnings <- shiny::renderUI({
               shiny::req(conversion_sidebar_vars$console_log_snapshot())
               parsed <- parse_log_lines(conversion_sidebar_vars$console_log_snapshot())
-              pstat_count_card(
-                parsed$n_warn_total,
-                parsed$warn_msgs,
-                "pstat-msg-warn"
-              )
+              pstat_count_card(parsed$n_warn_total, parsed$warn_msgs, "warn")
             })
 
             output$pstat_peak_tol <- shiny::renderUI({
               val <- conversion_sidebar_vars$peak_tolerance()
-              shiny::div(
-                shiny::div(
-                  class = "protocol-stat-value",
-                  sprintf("%g Da", if (is.null(val)) 3 else val)
-                ),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  "maximum acceptable mass deviation"
-                )
+              stat_value(
+                sprintf("%g Da", if (is.null(val)) 3 else val),
+                "maximum acceptable mass deviation"
               )
             })
 
@@ -6587,42 +6171,31 @@ server <- function(
               # sidebar value (which may have been changed since the run)
               cap <- result_list$max_multiples
               observed <- max_observed_stoichiometry(hits_summary)
-              shiny::div(
-                shiny::div(
-                  class = "protocol-stat-value",
-                  if (is.na(observed)) "N/A" else observed
-                ),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  if (is.null(cap)) {
-                    "highest stoichiometry assigned in the run"
-                  } else {
-                    sprintf("of %s searched for", cap)
-                  }
-                )
+              stat_value(
+                if (is.na(observed)) "N/A" else observed,
+                if (is.null(cap)) {
+                  "highest stoichiometry assigned in the run"
+                } else {
+                  sprintf("of %s searched for", cap)
+                }
               )
             })
 
             output$pstat_n_proteins <- shiny::renderUI({
               # Not one whose samples have no protein or complex peak
               detected <- length(unique(stats::na.omit(
-                hits_summary$Protein[!is.na(hits_summary$`Total % Binding`)]
+                hits_summary$Protein[!is.na(suppressWarnings(as.numeric(
+                  hits_summary$`Tot. Binding [%]`
+                )))]
               )))
               declared <- sum(
                 !is.na(protein_table_data()$Protein) &
                   nzchar(trimws(as.character(protein_table_data()$Protein)))
               )
-              cls <- if (detected < declared) {
-                "protocol-stat-value protocol-stat-warn"
-              } else {
-                "protocol-stat-value"
-              }
-              shiny::div(
-                shiny::div(class = cls, detected),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  sprintf("of %d declared", declared)
-                )
+              stat_value(
+                detected,
+                sprintf("of %d declared", declared),
+                class = if (detected < declared) "value-warn"
               )
             })
 
@@ -6637,17 +6210,10 @@ server <- function(
                 !is.na(compound_table_data()$Compound) &
                   nzchar(trimws(as.character(compound_table_data()$Compound)))
               )
-              cls <- if (detected < declared) {
-                "protocol-stat-value protocol-stat-warn"
-              } else {
-                "protocol-stat-value"
-              }
-              shiny::div(
-                shiny::div(class = cls, detected),
-                shiny::div(
-                  class = "protocol-stat-sub",
-                  sprintf("of %d declared", declared)
-                )
+              stat_value(
+                detected,
+                sprintf("of %d declared", declared),
+                class = if (detected < declared) "value-warn"
               )
             })
 

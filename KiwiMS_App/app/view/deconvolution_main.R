@@ -1,7 +1,7 @@
 # app/view/deconvolution_main.R
 
 box::use(
-  bslib[card, card_body, card_header, tooltip],
+  bslib[as_fill_carrier, tooltip],
   DBI[dbConnect, dbDisconnect, dbExistsTable, dbGetQuery],
   RSQLite[SQLite, SQLITE_RO],
   plotly[
@@ -14,17 +14,16 @@ box::use(
   ],
   processx[process],
   shiny,
-  shinyjs[delay, disable, disabled, enable, hide, show, hidden, runjs],
+  shinyjs[delay, disable, disabled, enable, hide, runjs, show],
   shinyWidgets[
-    progressBar,
-    radioGroupButtons,
-    updateProgressBar,
     pickerInput,
     pickerOptions,
-    updatePickerInput
+    updatePickerInput,
+    updateProgressBar
   ],
   clipr[write_clip],
-  waiter[useWaiter, spin_wave, waiter_show, waiter_hide, withWaiter],
+  utils[tail],
+  waiter[spin_wave, waiter_hide, waiter_show, withWaiter],
 )
 
 box::use(
@@ -66,7 +65,14 @@ box::use(
     ],
   app /
     logic /
-    logging[write_log, get_log, get_session_dir, get_session_prefix, log_tail],
+    logging[
+      write_log,
+      get_log,
+      get_session_dir,
+      get_session_id,
+      get_session_prefix,
+      log_tail
+    ],
   app /
     logic /
     user_settings[
@@ -76,7 +82,7 @@ box::use(
       unidec_conf_file,
       conf_run_copy
     ],
-  app / logic / conversion_functions[read_decon_metadata, multiple_spectra],
+  app / logic / conversion_functions[multiple_spectra],
   app / logic / palette[sample_colors],
   app /
     logic /
@@ -88,12 +94,6 @@ box::use(
     ],
   app /
     logic /
-    logging[
-      write_log,
-      get_session_id,
-    ],
-  app /
-    logic /
     ms_formats[
       is_ms_input,
       list_ms_inputs,
@@ -102,7 +102,8 @@ box::use(
       ms_sample_in,
       ms_duplicate_samples,
       describe_duplicate_samples
-    ]
+    ],
+  app / logic / ui_components[key, shortcut, status_line, with_spinner]
 )
 
 #' @export
@@ -113,18 +114,13 @@ ui <- function(id) {
     shiny$tags$head(
       shiny$tags$script(src = "static/js/deconvolution.js")
     ),
-    shiny$div(
-      class = "deconvolution-ui-interface",
-      shiny::div(
-        id = ns("deconvolution_ui_container"),
-        class = "conversion-main-spinner deconv-pre-init",
-        shinycssloaders::withSpinner(
-          shiny$uiOutput(ns("deconvolution_ui")),
-          type = 1,
-          color = "#7777f9"
-        )
-      )
-    )
+    as_fill_carrier(shiny$div(
+      id = ns("deconvolution_ui_container"),
+      class = "conversion-main-spinner deconv-pre-init",
+      as_fill_carrier(with_spinner(
+        shiny$uiOutput(ns("deconvolution_ui"), fill = TRUE)
+      ))
+    ))
   )
 }
 
@@ -720,14 +716,7 @@ server <- function(
       msg <- deconv_validation_msg()
 
       if (!is.null(msg)) {
-        return(shiny$div(
-          class = "analysis-name-feedback-row",
-          shiny$tags$span(
-            style = "color: #D17050; flex-shrink:0;",
-            shiny$icon("triangle-exclamation")
-          ),
-          shiny$HTML(paste0(" ", msg))
-        ))
+        return(status_line("warn", msg))
       }
 
       # All valid — show DB file path feedback
@@ -743,9 +732,8 @@ server <- function(
 
       db_exists <- file.exists(full_path)
       shiny$div(
-        class = "analysis-name-feedback-row analysis-path-feedback",
-        shiny$tags$span(
-          class = "analysis-path-label",
+        shiny$div(
+          class = "small fst-italic",
           if (db_exists) {
             "Will extend existing analysis:"
           } else {
@@ -753,8 +741,8 @@ server <- function(
           }
         ),
         shiny$tags$pre(
-          class = "path-selector-pre",
-          style = "border-color: rgb(139, 195, 74);",
+          class = "border border-success rounded p-1",
+          title = full_path,
           full_path
         )
       )
@@ -782,23 +770,11 @@ server <- function(
       }
 
       tooltip(
-        shiny$div(
-          style = "cursor:pointer; margin-bottom: 5px;",
-          onclick = paste0(
-            "Shiny.setInputValue('",
-            ns("open_dest"),
-            "', Math.random())"
-          ),
-          shiny$tags$span(
-            style = "color:#5cb85c; flex-shrink:0;",
-            shiny$icon("folder-open")
-          ),
-          shiny$HTML(paste(
-            "<code style='cursor:pointer;'>",
-            "Saved in:",
-            display_path,
-            "</code>"
-          ))
+        shiny$actionLink(
+          ns("open_dest"),
+          paste("Saved in:", display_path),
+          icon = shiny$icon("folder-open"),
+          class = "small font-monospace"
         ),
         "Click to open in File Explorer",
         placement = "bottom"
@@ -1110,15 +1086,11 @@ server <- function(
     ### Start button ----
     output$deconvolute_start_ui <- shiny$renderUI({
       reset_button()
-      btn <- shiny$div(
-        class = "start-button",
-        style = "height: 100%;",
-        shiny$actionButton(
-          ns("deconvolute_start"),
-          "Start",
-          icon = shiny$icon("circle-play"),
-          width = "100%"
-        )
+      btn <- shiny$actionButton(
+        ns("deconvolute_start"),
+        "Start",
+        icon = shiny$icon("circle-play"),
+        class = "btn-primary"
       )
       if (!is.null(deconv_validation_msg())) disabled(btn) else btn
     })
@@ -1147,6 +1119,18 @@ server <- function(
     # Re-rendered only when its choices change: a re-render every poll would
     # close the dropdown under a user who is just picking a sample.
     picker_state <- new.env(parent = emptyenv())
+    result_picker <- function(choices, selected = NULL) {
+      pickerInput(
+        ns("result_picker"),
+        "Select Sample",
+        choices = choices,
+        selected = selected,
+        options = pickerOptions(
+          liveSearch = TRUE,
+          liveSearchPlaceholder = "Search samples ..."
+        )
+      )
+    }
     render_result_picker <- function(choices, selected) {
       if (identical(picker_state$choices, choices)) {
         return(invisible(NULL))
@@ -1154,21 +1138,8 @@ server <- function(
       picker_state$choices <- choices
 
       output$result_picker_ui <- shiny$renderUI(
-        shiny$div(
-          class = "result-picker",
-          pickerInput(
-            ns("result_picker"),
-            "Select Sample",
-            choices = choices,
-            selected = selected,
-            options = pickerOptions(
-              liveSearch = TRUE,
-              liveSearchPlaceholder = "Search samples ..."
-            )
-          )
-        )
+        result_picker(choices, selected)
       )
-      session$sendCustomMessage("selectize-init", "result_picker")
     }
 
     #### refresh_results ----
@@ -1239,6 +1210,16 @@ server <- function(
           "})(0);"
         ),
         id
+      ))
+    }
+
+    #### block_page ----
+    # The page-wide wait-cursor overlay. A style, not a class: other modules and
+    # static/js/deconvolution.js raise and lift the same element.
+    block_page <- function(on) {
+      runjs(sprintf(
+        "document.getElementById('blocking-overlay').style.display = '%s';",
+        if (on) "block" else "none"
       ))
     }
 
@@ -1736,20 +1717,11 @@ server <- function(
             clicked_sample %in% picker_state$choices
           )
 
-          runjs(paste0(
-            'document.getElementById("blocking-overlay").styl',
-            'e.display = "block";'
-          ))
+          block_page(TRUE)
           result_files_sel(clicked_sample)
           updatePickerInput(session, "result_picker", selected = clicked_sample)
           # Unblock after renders complete (delay covers the spectrum)
-          delay(
-            2000,
-            runjs(paste0(
-              'document.getElementById("blocking-overlay").styl',
-              'e.display = "none";'
-            ))
-          )
+          delay(2000, block_page(FALSE))
         }
       ))
 
@@ -1789,7 +1761,7 @@ server <- function(
 
       # The Spectrum settings offer the Cubic/Planar switch for "Show All"
       # and the single-sample ones otherwise. They live in a popover that is
-      # not in the DOM while closed, so the swap is a body class main.scss
+      # not in the DOM while closed, so the swap is a body class the stylesheet
       # keys on rather than hiding the inputs themselves.
       set_run_observer("spectrum_settings_mode", shiny$observe({
         runjs(sprintf(
@@ -2033,7 +2005,7 @@ server <- function(
           if (!isTRUE(read_user_settings()$deconv_keep_raw_output)) {
             paste0(
               "No raw m/z spectrum available.<br>",
-              "Enable \"Keep UniDec output files\" in Settings before running ",
+              "Enable \"Keep UniDec output files\" in Settings<br>before running ",
               "deconvolution to store raw spectra for this view."
             )
           } else {
@@ -2058,7 +2030,7 @@ server <- function(
               yanchor = "middle",
               text = hint_text,
               showarrow = FALSE,
-              font = list(size = 14, color = "white")
+              font = list(size = 14, color = "black")
             ))
           )
       })
@@ -2112,22 +2084,17 @@ server <- function(
         }
         info <- current$info
         shiny$div(
-          class = "sample-failed-msg",
-          shiny$div(
-            class = "sample-failed-msg-title",
-            "Sample failed to deconvolute"
-          ),
-          if (!is.null(info)) {
-            shiny$div(class = "sample-failed-msg-cause", info$cause)
-          },
+          class = "d-flex flex-column align-items-center gap-2 m-auto p-3 text-center",
+          shiny$div(class = "fw-bold", "Sample failed to deconvolute"),
+          if (!is.null(info)) shiny$div(info$cause),
           if (!is.null(info) && !is.null(info$detail)) {
-            shiny$tags$pre(class = "sample-failed-msg-detail", info$detail)
+            shiny$tags$pre(class = "scroll-box", info$detail)
           },
           shiny$actionButton(
             ns("spectrum_copy_error"),
             "Copy",
             icon = shiny$icon("clipboard"),
-            class = "sample-failed-copy-btn"
+            class = "btn-sm"
           )
         )
       })
@@ -2170,18 +2137,12 @@ server <- function(
     shiny$observeEvent(input$deconvolute_start, {
       shiny$showModal(
         shiny$div(
-          class = "start-modal deconvolute-modal",
+          class = "deconvolute-modal",
           shiny$modalDialog(
-            shiny$fluidRow(
-              shiny$column(
-                width = 12,
-                shiny$uiOutput(ns("message_ui")),
-                shiny$uiOutput(ns("target_sel_ui")),
-                shiny$br(),
-                shiny$uiOutput(ns("warning_ui")),
-                shiny$uiOutput(ns("selector_ui")),
-              )
-            ),
+            shiny$uiOutput(ns("message_ui")),
+            shiny$uiOutput(ns("target_sel_ui")),
+            shiny$uiOutput(ns("warning_ui")),
+            shiny$uiOutput(ns("selector_ui")),
             title = "Start Deconvolution",
             easyClose = TRUE,
             footer = shiny$tagList(
@@ -2189,8 +2150,7 @@ server <- function(
               shiny$actionButton(
                 ns("deconvolute_start_conf"),
                 "Continue",
-                class = "load-db",
-                width = "auto"
+                class = "btn-primary"
               )
             )
           )
@@ -2260,14 +2220,12 @@ server <- function(
           ))
           warnings_list <- c(
             warnings_list,
-            list(shiny$p(shiny$HTML(paste0(
-              '<i class="fa-solid fa-circle-exclamation" style="font-size:1em;',
-              ' color:black; margin-right:10px;"></i>',
-              "<b>",
-              n_aff,
-              "</b> sample(s) have leftover UniDec output in the",
-              " output path. Continuing will delete these files before reprocessing."
-            ))))
+            list(status_line(
+              "warn",
+              shiny$tags$b(n_aff),
+              "sample(s) have leftover UniDec output in the output path.",
+              "Continuing will delete these files before reprocessing."
+            ))
           )
         }
       }
@@ -2308,15 +2266,12 @@ server <- function(
           reactVars$overwrite <- dup_bases
           warnings_list <- c(
             warnings_list,
-            list(shiny$p(shiny$HTML(paste0(
-              '<i class="fa-solid fa-circle-exclamation" style="font-size:1em;',
-              ' color:black; margin-right:10px;"></i>',
-              "<b>",
-              length(dup_bases),
-              "</b> sample(s) queried for deconvolution",
-              " are already present in the existing analysis database.",
-              " Please choose how to proceed:"
-            ))))
+            list(status_line(
+              "warn",
+              shiny$tags$b(length(dup_bases)),
+              "sample(s) queried for deconvolution are already present in the",
+              "existing analysis database. Please choose how to proceed:"
+            ))
           )
         }
       }
@@ -2325,11 +2280,7 @@ server <- function(
       cap_msg <- sample_cap_message(planned_db_samples())
       if (!is.null(cap_msg)) {
         warnings_list <- c(
-          list(shiny$p(shiny$HTML(paste0(
-            '<i class="fa-solid fa-circle-xmark" style="font-size:1em;',
-            ' color:#ff5a23; margin-right:10px;"></i>',
-            cap_msg
-          )))),
+          list(status_line("err", shiny$HTML(cap_msg))),
           warnings_list
         )
       }
@@ -2338,11 +2289,7 @@ server <- function(
       dup_msg <- duplicate_sample_message(planned_inputs())
       if (!is.null(dup_msg)) {
         warnings_list <- c(
-          list(shiny$p(shiny$HTML(paste0(
-            '<i class="fa-solid fa-circle-xmark" style="font-size:1em;',
-            ' color:#ff5a23; margin-right:10px;"></i>',
-            dup_msg
-          )))),
+          list(status_line("err", shiny$HTML(dup_msg))),
           warnings_list
         )
       }
@@ -2379,27 +2326,15 @@ server <- function(
       input$deconvolute_start
       enable(selector = "#app-deconvolution_main-deconvolute_start_conf")
 
-      icon_warn <- '<i class="fa-solid fa-circle-exclamation" style="font-size:1em; color:black; margin-right:10px;"></i>'
-      icon_info <- '<i class="fa-solid fa-circle-info" style="margin-right:4px;"></i>'
-
-      make_warning <- function(text) {
-        paste0(icon_warn, "<i>", text, "</i>")
-      }
-
       make_details <- function(label, items) {
-        paste0(
-          "<details style='font-size:0.85em; color:gray; cursor:pointer;'>",
-          "<summary style='user-select:none;'>",
-          icon_info,
-          label,
-          "</summary>",
-          "<div style='margin-top:6px; max-height:150px; overflow-y:auto;",
-          " border:1px solid #ddd; border-radius:4px; padding:6px; background:#f8f8f8;'>",
-          "<div style='font-family:monospace; font-size:0.9em;'>",
-          paste(items, collapse = "<br>"),
-          "</div></div></details>"
+        shiny$tags$details(
+          class = "small",
+          shiny$tags$summary(label),
+          shiny$tags$pre(class = "scroll-box", paste(items, collapse = "\n"))
         )
       }
+
+      title <- function(text) shiny$p(shiny$tags$b(text))
 
       message <- NULL
 
@@ -2422,69 +2357,65 @@ server <- function(
             !ms_sample_in(raw_dirs, config_file()[["Sample"]])
           ]
 
-          html <- if (sum(presence) == 0) {
+          if (!any(presence) || any(duplicated(config_file()[["Sample"]]))) {
             disable(selector = "#app-deconvolution_main-deconvolute_start_conf")
-            paste0(
-              "<b>Multiple target file(s) selected</b><br><br>",
-              make_warning(
-                "None of the sample(s) present in the config file can be found in the selected folder."
+          }
+
+          message <- shiny$tagList(
+            title("Multiple target file(s) selected"),
+            if (!any(presence)) {
+              status_line(
+                "warn",
+                "None of the sample(s) present in the config file can be found",
+                "in the selected folder."
               )
-            )
-          } else {
-            parts <- paste0(
-              "<b>Multiple target file(s) selected</b><br><br>",
-              "<b>",
-              sum(presence),
-              "</b> sample(s) present in the config file are queried for deconvolution."
-            )
-            if (!all(presence)) {
-              missing <- config_file()[["Sample"]][!presence]
-              parts <- paste0(
-                parts,
-                "<br><br>",
-                make_warning(paste0(
-                  "<b>",
-                  sum(!presence),
-                  "</b> of the samples specified in the config file are <b>NOT</b> present in the selected folder."
-                )),
-                "<br>",
-                make_details("View missing sample(s)", missing)
+            } else {
+              shiny$p(
+                shiny$tags$b(sum(presence)),
+                "sample(s) present in the config file are queried for",
+                "deconvolution."
+              )
+            },
+            if (any(presence) && !all(presence)) {
+              shiny$tagList(
+                status_line(
+                  "warn",
+                  shiny$tags$b(sum(!presence)),
+                  "of the samples specified in the config file are",
+                  shiny$tags$b("NOT"),
+                  "present in the selected folder."
+                ),
+                make_details(
+                  "View missing sample(s)",
+                  config_file()[["Sample"]][!presence]
+                )
+              )
+            },
+            if (length(extras) > 0) {
+              shiny$tagList(
+                status_line(
+                  "warn",
+                  shiny$tags$b(length(extras)),
+                  "sample(s) present in the selected folder are",
+                  shiny$tags$b("NOT"),
+                  "in the experiment config and will not be deconvoluted."
+                ),
+                make_details("View unqueued sample(s)", extras)
               )
             }
-            parts
-          }
-
-          if (length(extras) > 0) {
-            html <- paste0(
-              html,
-              "<br>",
-              make_warning(paste0(
-                "<b>",
-                length(extras),
-                "</b> sample(s) present in the selected folder are <b>NOT</b> in the experiment config and will not be deconvoluted."
-              )),
-              "<br>",
-              make_details("View unqueued sample(s)", extras)
-            )
-          }
-
-          if (any(duplicated(config_file()[["Sample"]]))) {
-            disable(selector = "#app-deconvolution_main-deconvolute_start_conf")
-          }
-
-          message <- shiny$p(shiny$HTML(html))
+          )
         } else {
           dir_path_msg <- deconvolution_sidebar_vars$dir()
           if (
             is_ms_input(dir_path_msg)
           ) {
-            message <- shiny$p(shiny$HTML(paste0(
-              "<b>Single target file selected</b><br><br>",
-              "<span style='white-space:nowrap;'>",
-              basename(dir_path_msg),
-              "</span>",
-              " is queried for deconvolution."
-            )))
+            message <- shiny$tagList(
+              title("Single target file selected"),
+              shiny$p(
+                shiny$span(class = "text-break", basename(dir_path_msg)),
+                "is queried for deconvolution."
+              )
+            )
           } else {
             num_targets <- length(input$target_selector) %||% 0
 
@@ -2494,14 +2425,15 @@ server <- function(
               )
             }
 
-            message <- shiny$p(shiny$HTML(paste0(
-              "<b>Multiple target file(s) selected</b><br><br>",
-              "<b>",
-              num_targets,
-              "</b> raw file(s) in the selected directory are currently",
-              " queried for deconvolution. If you wish to process only a subset select the",
-              " respective target files."
-            )))
+            message <- shiny$tagList(
+              title("Multiple target file(s) selected"),
+              shiny$p(
+                shiny$tags$b(num_targets),
+                "raw file(s) in the selected directory are currently queried",
+                "for deconvolution. If you wish to process only a subset",
+                "select the respective target files."
+              )
+            )
           }
         }
       }
@@ -2536,22 +2468,19 @@ server <- function(
             length(config_file()) == 0)
       ) {
         files <- basename(list_ms_inputs(dir_sel))
-        # Key chips as in the conversion tab's shortcut bar
-        key <- function(k) shiny$span(class = "key", k)
-        shortcut <- function(...) shiny$div(class = "shortcut-item", ...)
         picker <- shiny$div(
           class = "kiwi-file-selector",
           shiny$div(
-            class = "kiwi-file-actions",
+            class = "d-flex gap-2 mb-1",
             shiny$actionButton(
               ns("target_select_all"),
               "Select All",
-              class = "btn btn-default btn-sm"
+              class = "btn-sm w-100"
             ),
             shiny$actionButton(
               ns("target_deselect_all"),
               "Deselect All",
-              class = "btn btn-default btn-sm"
+              class = "btn-sm w-100"
             )
           ),
           shiny$div(
@@ -2560,13 +2489,12 @@ server <- function(
               ns("target_selector"),
               NULL,
               choices = files,
-              selected = files,
-              width = "100%"
+              selected = files
             )
           ),
           # Mouse and keyboard handling lives in static/js/deconvolution.js
           shiny$div(
-            class = "kiwi-file-hint",
+            class = "shortcut-bar",
             shortcut(key("Shift"), " + ", key("Click"), " / ", key("Drag"), " Range"),
             shortcut(key("↑"), key("↓"), " Move"),
             shortcut(key("Shift"), " + ", key("↑"), key("↓"), " Extend"),
@@ -2587,7 +2515,7 @@ server <- function(
         ]
         if (length(queued) > 0) {
           picker <- shiny$div(
-            class = "kiwi-file-selector kiwi-file-selector-readonly",
+            class = "kiwi-file-selector",
             shiny$div(
               class = "kiwi-file-list",
               lapply(queued, function(f) {
@@ -2661,10 +2589,7 @@ server <- function(
       write_log("Deconvolution initiated")
 
       # UI changes
-      runjs(paste0(
-        'document.getElementById("blocking-overlay").style.display ',
-        '= "block";'
-      ))
+      block_page(TRUE)
 
       ##### Deconvolution init and mode ----
       if (run_selected == "folder") {
@@ -2729,9 +2654,7 @@ server <- function(
               type = "warning",
               duration = 5
             )
-            runjs(paste0(
-              'document.getElementById("blocking-overlay").style.display = "none";'
-            ))
+            block_page(FALSE)
             reset_progress()
             return()
           }
@@ -2796,22 +2719,7 @@ server <- function(
       reactVars$plate <- plate_layout(reactVars$sample_names, run_wells)
 
       # Render disabled results picker
-      output$result_picker_ui <- shiny$renderUI(
-        shiny$div(
-          class = "result-picker",
-          disabled(pickerInput(
-            ns("result_picker"),
-            "Select Sample",
-            choices = "",
-            options = pickerOptions(
-              liveSearch = TRUE,
-              liveSearchPlaceholder = "Search samples ..."
-            )
-          ))
-        )
-      )
-      # Apply JS modifications for picker
-      session$sendCustomMessage("selectize-init", "result_picker")
+      output$result_picker_ui <- shiny$renderUI(disabled(result_picker("")))
 
       # Initialization variables
       reactVars$is_running <- TRUE
@@ -3015,10 +2923,7 @@ server <- function(
         reactVars$is_running <- FALSE
 
         # End mouse pointer blocking overlay
-        runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "none";'
-        ))
+        block_page(FALSE)
 
         # Stop execution of following expressions
         return()
@@ -3056,10 +2961,7 @@ server <- function(
       delay(1000, show(selector = "#app-deconvolution_main-processing"))
 
       # Unblock mouse pointer
-      runjs(paste0(
-        'document.getElementById("blocking-overlay").style.display ',
-        '= "none";'
-      ))
+      block_page(FALSE)
     })
 
     ### Event spectrum drawn ----
@@ -3083,42 +2985,22 @@ server <- function(
     ### Event end/reset deconvolution ----
     shiny$observeEvent(input$deconvolute_end, {
       if (reactVars$is_running) {
-        shiny$showModal(
-          shiny$div(
-            class = "start-modal",
-            shiny$modalDialog(
-              shiny$fluidRow(
-                shiny$br(),
-                shiny$column(
-                  width = 11,
-                  shiny$p(
-                    shiny$HTML(
-                      "Are you sure you want to cancel the deconvolution?"
-                    )
-                  )
-                ),
-                shiny$br()
-              ),
-              title = "Abort Deconvolution",
-              easyClose = TRUE,
-              footer = shiny$tagList(
-                shiny$modalButton("Dismiss"),
-                shiny$actionButton(
-                  ns("deconvolute_end_conf"),
-                  "Abort",
-                  class = "load-db",
-                  width = "auto"
-                )
-              )
+        shiny$showModal(shiny$modalDialog(
+          "Are you sure you want to cancel the deconvolution?",
+          title = "Abort Deconvolution",
+          easyClose = TRUE,
+          footer = shiny$tagList(
+            shiny$modalButton("Dismiss"),
+            shiny$actionButton(
+              ns("deconvolute_end_conf"),
+              "Abort",
+              class = "btn-primary"
             )
           )
-        )
+        ))
       } else {
         # Block mouse pointer
-        runjs(paste0(
-          'document.getElementById("blocking-overlay").styl',
-          'e.display = "block";'
-        ))
+        block_page(TRUE)
 
         # Hide status indication spinners
         hide(selector = "#app-deconvolution_main-processing")
@@ -3161,10 +3043,7 @@ server <- function(
         })
 
         # Unblock mouse pointer
-        runjs(paste0(
-          'document.getElementById("blocking-overlay").styl',
-          'e.display = "none";'
-        ))
+        block_page(FALSE)
 
         # Show the sidebar again
         runjs("document.body.classList.remove('decon-run');")
@@ -3283,45 +3162,25 @@ server <- function(
         reactVars$deconvolution_log
       })
 
-      shiny$showModal(
-        shiny$div(
-          class = "start-modal log-modal",
-          shiny$modalDialog(
-            shiny$fluidRow(
-              shiny$br(),
-              shiny$column(
-                width = 12,
-                shiny$verbatimTextOutput(ns("logtext"))
-              )
-            ),
-            title = "Deconvolution Output",
-            easyClose = TRUE,
-            footer = shiny$tagList(
-              shiny$div(
-                class = "modal-button",
-                shiny$modalButton("Dismiss")
-              ),
-              shiny$div(
-                class = "modal-button",
-                shiny$actionButton(
-                  ns("copy_deconvolution_log"),
-                  "Clip",
-                  icon = shiny$icon("clipboard")
-                )
-              ),
-              shiny$div(
-                class = "modal-button",
-                shiny$downloadButton(
-                  ns("save_deconvolution_log"),
-                  "Save",
-                  class = "load-db",
-                  width = "auto"
-                )
-              )
-            )
+      shiny$showModal(shiny$modalDialog(
+        shiny$verbatimTextOutput(ns("logtext")),
+        title = "Deconvolution Output",
+        size = "l",
+        easyClose = TRUE,
+        footer = shiny$tagList(
+          shiny$modalButton("Dismiss"),
+          shiny$actionButton(
+            ns("copy_deconvolution_log"),
+            "Clip",
+            icon = shiny$icon("clipboard")
+          ),
+          shiny$downloadButton(
+            ns("save_deconvolution_log"),
+            "Save",
+            class = "btn-primary"
           )
         )
-      )
+      ))
 
       delay(2000, runjs("App.smartScroll('deconvolution_main-logtext')"))
     })
@@ -3340,7 +3199,7 @@ server <- function(
     shiny$observeEvent(input$copy_deconvolution_log, {
       shiny$req(reactVars$deconvolution_log)
 
-      shinyjs::runjs("alert('Log copied to clipboard!');")
+      runjs("alert('Log copied to clipboard!');")
       write_clip(reactVars$deconvolution_log, allow_non_interactive = TRUE)
     })
 
@@ -3353,13 +3212,13 @@ server <- function(
       )
 
       # Disable continuation/forward button
-      shinyjs::disable("forward_deconvolution")
+      disable("forward_deconvolution")
     })
 
     # Event continuation and overwrite present sample table cancelled
     shiny::observeEvent(conversion_main_vars$cancel_continuation(), {
       # Reenable continuiation/forward button
-      shinyjs::enable("forward_deconvolution")
+      enable("forward_deconvolution")
 
       # Set "continue_conversion" reactive variable back to NULL
       reactVars$continue_conversion <- NULL

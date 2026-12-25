@@ -17,7 +17,7 @@ box::use(
   ],
   plotly[as_widget, layout, plotly_build, plotly_json],
   shiny,
-  shinyWidgets[materialSwitch, show_toast],
+  shinyWidgets[show_toast],
 )
 
 box::use(
@@ -25,98 +25,110 @@ box::use(
   rlang[`%||%`],
 )
 
-# Wraps a gear-icon popover in a "Settings" hover tooltip.
-#' @export
-card_settings_popover <- function(content) {
-  bslib::tooltip(
-    shiny::div(
-      bslib::popover(
-        shiny::icon("gear"),
-        content,
-        title = NULL
+# An icon in a card header opening a menu; `hint` is its hover tooltip.
+header_popover <- function(icon, hint, title, ...) {
+  bslib$tooltip(
+    shiny$span(
+      class = "icon-button",
+      bslib$popover(
+        shiny$icon(icon),
+        ...,
+        title = title,
+        placement = "bottom",
+        # Beside the icon it would reach over the navbar
+        options = list(fallbackPlacements = list("top"))
       )
     ),
-    "Settings",
-    placement = "top"
+    hint,
+    placement = "top",
+    # Not on focus, which the icon gets back as its menu closes
+    options = list(trigger = "hover")
   )
 }
 
-# The export popover of a card header, preceded by the report toggle where the
-# reports know the card (report.R).
+# The settings of a card
+#' @export
+card_settings_popover <- function(content) {
+  header_popover("gear", "Settings", "Settings", content)
+}
+
+# An export menu: `...` are its buttons, `options` the inputs above them
+#' @export
+export_popover <- function(title, ..., options = NULL) {
+  header_popover(
+    "arrow-up-from-bracket",
+    "Export",
+    title,
+    options,
+    shiny$div(class = "control-label", "File Format"),
+    shiny$div(class = "export-buttons", ...)
+  )
+}
+
+# The report toggle of a card, where the reports know it (report.R), goes in
+# front of its export menu
+with_report_toggle <- function(ns, prefix, menu) {
+  shiny$tagList(report_toggle(ns, prefix), menu)
+}
+
 #' @export
 plot_dl_popover <- function(ns, prefix) {
-  shiny::tagList(report_toggle(ns, prefix), bslib::tooltip(
-    shiny::div(
-      bslib::popover(
-        shiny::icon("arrow-up-from-bracket"),
-        shiny::div(
-          class = "plot-dl-popover",
-          shiny::radioButtons(
-            ns(paste0(prefix, "_dl_theme")),
-            label = "Theme",
-            # Label and value used to be crossed over ("Dark" produced the
-            # light theme), so the picker promised the opposite of what it
-            # exported. The default is unchanged - still the light theme, the
-            # one this first entry always produced - it just says so now.
-            choices = c("Light" = "light", "Dark" = "dark"),
-            selected = "light",
-            inline = TRUE
-          ),
-          # Same call shape as the plot settings switches so it picks up the
-          # existing .popover .material-switch styling rather than the
-          # status-coloured variant.
-          materialSwitch(
-            ns(paste0(prefix, "_dl_transparent")),
-            label = "Transparent Background",
-            value = FALSE,
-            right = TRUE
-          ),
-          shiny::radioButtons(
-            ns(paste0(prefix, "_dl_quality")),
-            label = "Quality (PNG)",
-            choices = c("Low" = "low", "Normal" = "normal", "High" = "high"),
-            selected = "normal",
-            inline = TRUE
-          ),
-          shiny::radioButtons(
-            ns(paste0(prefix, "_dl_context")),
-            label = "Label Size",
-            choices = c(
-              "Small" = "small",
-              "Medium" = "normal",
-              "Large" = "large",
-              "Very Large" = "xlarge"
-            ),
-            selected = "large",
-            inline = TRUE
-          ),
-          shiny::div(class = "plot-dl-label", "File Format"),
-          shiny::div(
-            class = "plot-dl-buttons",
-            shiny::downloadButton(
-              ns(paste0("dl_", prefix, "_html")),
-              "HTML",
-              class = "btn-sm btn-default",
-              icon = NULL
-            ),
-            shiny::actionButton(
-              ns(paste0("dl_", prefix, "_png")),
-              "PNG",
-              class = "btn-sm btn-default"
-            ),
-            shiny::actionButton(
-              ns(paste0("dl_", prefix, "_svg")),
-              "SVG",
-              class = "btn-sm btn-default"
-            )
-          )
+  # A short list of options shown side by side
+  choice <- function(id, label, choices, selected) {
+    shiny$radioButtons(
+      ns(paste0(prefix, id)),
+      label = label,
+      choices = choices,
+      selected = selected,
+      inline = TRUE
+    )
+  }
+  image_button <- function(format) {
+    shiny$actionButton(
+      ns(paste0("dl_", prefix, "_", tolower(format))),
+      format,
+      class = "btn-sm"
+    )
+  }
+  with_report_toggle(ns, prefix, export_popover(
+    "Export Plot",
+    options = shiny$tagList(
+      choice("_dl_theme", "Theme", c("Light" = "light", "Dark" = "dark"), "light"),
+      bslib$input_switch(
+        ns(paste0(prefix, "_dl_transparent")),
+        "Transparent Background"
+      ),
+      choice(
+        "_dl_quality",
+        "Quality (PNG)",
+        c("Low" = "low", "Normal" = "normal", "High" = "high"),
+        "normal"
+      ),
+      choice(
+        "_dl_context",
+        "Label Size",
+        c(
+          "Small" = "small",
+          "Medium" = "normal",
+          "Large" = "large",
+          "Very Large" = "xlarge"
         ),
-        title = "Export Plot"
+        "large"
       )
     ),
-    "Export",
-    placement = "top"
+    file_button(ns, prefix, "html", "HTML"),
+    image_button("PNG"),
+    image_button("SVG")
   ))
+}
+
+file_button <- function(ns, prefix, format, label) {
+  shiny$downloadButton(
+    ns(paste0("dl_", prefix, "_", format)),
+    label,
+    class = "btn-sm",
+    icon = NULL
+  )
 }
 
 # Resolves the background an export should be drawn on. NULL keeps the plot
@@ -594,55 +606,21 @@ setup_plot_dl <- function(
 # Export popover for DT tables inside card headers (same icon as plot exports).
 #' @export
 table_dl_popover <- function(ns, prefix) {
-  shiny::tagList(report_toggle(ns, prefix), bslib::tooltip(
-    shiny::div(
-      bslib::popover(
-        shiny::icon("arrow-up-from-bracket"),
-        shiny::div(
-          class = "plot-dl-popover",
-          shiny::div(class = "plot-dl-label", "File Format"),
-          shiny::div(
-            class = "plot-dl-buttons",
-            shiny::downloadButton(
-              ns(paste0("dl_", prefix, "_csv")),
-              "CSV",
-              class = "btn-sm btn-default",
-              icon = NULL
-            ),
-            shiny::downloadButton(
-              ns(paste0("dl_", prefix, "_xlsx")),
-              "Excel",
-              class = "btn-sm btn-default",
-              icon = NULL
-            )
-          )
-        ),
-        title = "Export Table"
-      )
-    ),
-    "Export",
-    placement = "top"
+  with_report_toggle(ns, prefix, export_popover(
+    "Export Table",
+    file_button(ns, prefix, "csv", "CSV"),
+    file_button(ns, prefix, "xlsx", "Excel")
   ))
 }
 
 # Renders CSV/Excel export buttons for a DT table.
 #' @export
 table_dl_buttons <- function(ns, prefix) {
-  shiny::div(
-    class = "table-dl-buttons",
+  shiny$div(
+    class = "export-buttons",
     report_toggle(ns, prefix),
-    shiny::downloadButton(
-      ns(paste0("dl_", prefix, "_csv")),
-      "CSV",
-      class = "btn-sm btn-default",
-      icon = NULL
-    ),
-    shiny::downloadButton(
-      ns(paste0("dl_", prefix, "_xlsx")),
-      "Excel",
-      class = "btn-sm btn-default",
-      icon = NULL
-    )
+    file_button(ns, prefix, "csv", "CSV"),
+    file_button(ns, prefix, "xlsx", "Excel")
   )
 }
 

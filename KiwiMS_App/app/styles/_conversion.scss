@@ -1,0 +1,434 @@
+// Result interfaces ----
+// Every entry of the results menu keeps its panel, so switching between them
+// does not draw its plots and tables anew. The inactive ones are hidden but
+// keep their box: Shiny suspends outputs without one.
+
+.result-interface-panel {
+  position: absolute;
+  inset: 0;
+
+  &:not(.result-interface-panel--active) {
+    z-index: -1;
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+
+// The interface shows through while no panel is active, not while one is
+.conversion-main-spinner {
+  position: relative;
+
+  .shiny-output-recalculating,
+  .kiwi-rendering {
+    visibility: hidden;
+  }
+}
+
+// Results menu ----
+
+.interface-select {
+  .shiny-options-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .radio label {
+    display: block;
+    padding: 0.45rem 0.6rem 0.45rem 2rem;
+    border: 1px solid rgb(53 53 122 / 30%);
+    border-radius: 4px;
+    background: rgb(255 255 255 / 35%);
+
+    &:has(input:checked) {
+      border-color: var(--kiwi-indigo);
+      background: rgb(255 255 255 / 75%);
+      font-weight: 600;
+    }
+  }
+}
+
+// The protein picker hangs from the last entry
+#complex-picker-connector {
+  flex: none;
+  width: 1.2rem;
+  height: 1.9rem;
+  margin: -0.75rem 0.4rem 0 1rem;
+  border: solid #999;
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 5px;
+
+  &.complex-picker-connector-color {
+    border-color: var(--kiwi-indigo);
+  }
+}
+
+.complex-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+// Declaration ----
+
+// State of a table in its tab: open, or confirmed
+#app-conversion_main-tabs
+  .nav-link:is(
+    [data-value="Proteins"],
+    [data-value="Compounds"],
+    [data-value="Samples"]
+  ) {
+  &::before {
+    content: "\f0c8";
+    margin-right: 0.4rem;
+    font:
+      400 1em "Font Awesome 6 Free",
+      sans-serif;
+    opacity: 0.7;
+  }
+
+  &.done::before {
+    content: "\f14a";
+    font-weight: 900;
+    color: var(--kiwi-ok);
+    opacity: 1;
+  }
+
+  &.done.active::before {
+    color: var(--kiwi-ok-text);
+  }
+}
+
+.table-buttons {
+  display: flex;
+  flex: 3 1 auto;
+  gap: 0.5rem;
+
+  > * {
+    flex: 1 1 auto;
+  }
+
+  .btn {
+    width: 100%;
+  }
+}
+
+// What the check of a table found
+[id$="_table_info"] {
+  --info: var(--kiwi-mint);
+  --info-icon: "\f05a"; // circle-info
+
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.2rem;
+  padding: 0.2rem 0.75rem;
+  border-left: 3px solid var(--info);
+  background: rgb(20 21 31 / 80%);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #fff;
+
+  &::before {
+    content: var(--info-icon);
+    font:
+      900 1em "Font Awesome 6 Free",
+      sans-serif;
+    color: var(--info);
+  }
+
+  &.table-info-green {
+    --info: var(--kiwi-ok);
+    --info-icon: "\f058"; // circle-check
+  }
+
+  &.table-info-red {
+    --info: #ff7a4d;
+    --info-icon: "\f071"; // triangle-exclamation
+  }
+
+  // While it is checked, whatever the last check said
+  &.table-info-loading {
+    --info: var(--kiwi-mint);
+    --info-icon: "\f110"; // spinner
+
+    &::before {
+      animation: spin 1s linear infinite;
+    }
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.unit-option {
+  display: inline-grid;
+  grid-template-columns: 2.5rem 6.5rem auto;
+
+  b {
+    font-weight: 500;
+  }
+}
+
+// Findings about the table, above it, and the count of excluded samples
+.table-hints {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  gap: 1rem;
+
+  > * {
+    min-width: 0;
+  }
+
+  // The count of excluded samples does not move the table when it appears
+  &:has(> :nth-child(2)) {
+    min-height: 2rem;
+  }
+
+  .status-line {
+    padding: 0.35rem 0.75rem;
+    font: italic 0.85rem monospace;
+
+    > div {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+}
+
+.table-legend,
+.shortcut-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.5rem;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.8rem;
+}
+
+.shortcut-bar {
+  justify-content: space-between;
+  border-top: 1px solid var(--kiwi-line);
+  background: var(--kiwi-shade);
+}
+
+.table-legend-item,
+.shortcut-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.table-legend .cell {
+  width: 3rem;
+  height: 1.2rem;
+  border: 1px solid #e5e5e5;
+  font-size: 0.7rem;
+  text-align: center;
+}
+
+.key {
+  padding: 0.05rem 0.4rem;
+  border: 1px solid rgb(0 0 0 / 20%);
+  border-radius: 4px;
+  background: #909090;
+  font-weight: 600;
+  color: #fff;
+}
+
+// Cells of the declaration tables, and their legend
+.duplicated-names {
+  --cell: orange;
+}
+
+.numeric-mass {
+  --cell: red;
+}
+
+.duplicated-mass {
+  --cell: repeating-linear-gradient(
+    -45deg,
+    #fbfbe7,
+    #fbfbe7 5px,
+    #ffe9c4 5px,
+    #ffd68f 10px
+  );
+}
+
+.duplicated-mass-between {
+  --cell: #f3f3ce;
+}
+
+// Samples left out of the conversion
+.sample-excluded {
+  --cell: #d2d2d7;
+
+  color: #7c7c84;
+}
+
+.sample-excluded-name {
+  text-decoration: line-through;
+}
+
+.table-legend .cell,
+.handsontable td {
+  background: var(--cell, #f7f7f7);
+}
+
+// Values on the cards ----
+
+.stat-value {
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+
+  small {
+    font-size: 0.6em;
+  }
+}
+
+// Lines below the value
+.stat-sub {
+  font-size: max(0.78rem, 0.4em);
+  line-height: 1.35;
+
+  > span {
+    white-space: nowrap;
+  }
+}
+
+.stat-text {
+  max-width: 100%;
+  padding-inline: 0.5rem;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+// Labels and values of a sample; a value that wraps keeps the rows in line
+.info-rows {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0 1.5rem;
+  text-align: left;
+}
+
+.value-warn {
+  font-weight: 600;
+  color: var(--kiwi-warn-text);
+}
+
+.value-err {
+  font-weight: 600;
+  color: var(--kiwi-err-text);
+}
+
+.result-warnings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25em 0.3em;
+  margin-top: 0.3em;
+  font-size: 0.72rem;
+}
+
+.result-warning {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45em;
+  padding: 0.05em 0.5em;
+  border: 1px solid var(--kiwi-warn-border);
+  border-radius: 0.5em;
+  background: var(--kiwi-warn-fill);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--kiwi-warn-text);
+}
+
+// Batch control ----
+
+// The cards fill the tab, or scroll once they would get too small to read
+.batch-control {
+  overflow: auto;
+}
+
+.batch-heatmap-grid {
+  --bslib-grid--row-heights: minmax(17.5rem, 1fr);
+
+  flex: 1 0 auto;
+  height: auto;
+
+  // Sized by the grid alone, or a drawn plot would keep its row from shrinking
+  .result-card {
+    contain: size;
+  }
+}
+
+// Protocol ----
+
+.protocol-log {
+  position: relative;
+  min-height: 0;
+
+  pre {
+    height: 100%;
+    padding: 0.6rem 2.5rem 0.6rem 0.75rem;
+    overflow: auto;
+    border: 0;
+    background: none;
+    font-size: 0.8rem;
+    line-height: 1.3;
+    white-space: pre;
+    color: inherit;
+  }
+
+  // Messages stand out from the card
+  .log-warn,
+  .log-err {
+    padding: 0 0.4em;
+    border-radius: 0.4em;
+  }
+
+  .log-warn {
+    background: var(--kiwi-warn-fill);
+    color: var(--kiwi-warn-text);
+  }
+
+  .log-err {
+    background: var(--kiwi-err-fill);
+    color: var(--kiwi-err-text);
+  }
+}
+
+.scroll-button {
+  position: absolute;
+  right: 1rem;
+  z-index: 5;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 75%);
+  color: #fff;
+  opacity: 0.5;
+
+  &:hover {
+    opacity: 1;
+  }
+
+  &:disabled {
+    opacity: 0.2;
+  }
+}
+
+.scroll-button-arrow-up {
+  top: 0.6rem;
+}
+
+.scroll-button-arrow-down {
+  bottom: 0.6rem;
+}

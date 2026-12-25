@@ -1,0 +1,366 @@
+// Loading ----
+
+.splash {
+  text-align: center;
+  color: #000;
+
+  img {
+    width: min(400px, 50vh);
+  }
+
+  div {
+    font: 50px monospace;
+    opacity: 0;
+    animation: fade-in 1s 1s ease-in forwards;
+  }
+}
+
+@keyframes fade-in {
+  to {
+    opacity: 1;
+  }
+}
+
+.waiter-overlay {
+  z-index: 9999;
+  background-color: rgb(20 21 31 / 25%) !important; // set inline by waiter
+
+  &.waiter-fullscreen {
+    background: var(--kiwi-gradient) !important;
+    cursor: wait;
+  }
+}
+
+.waver > div {
+  background-color: var(--kiwi-violet);
+}
+
+// Shown by the server while the page must not be used
+#blocking-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999999;
+  display: none;
+  cursor: wait;
+}
+
+// Dialogs ----
+
+.modal {
+  --bs-modal-width: min(36rem, 95vw);
+  --bs-modal-zindex: 99999;
+  --bs-modal-margin: 4vh;
+  --bs-modal-header-padding: 0.8rem 1.25rem;
+  --bs-modal-padding: 1.25rem;
+  --bs-modal-border-radius: 6px;
+  --bs-modal-inner-border-radius: 5px;
+}
+
+.modal-lg {
+  --bs-modal-width: min(57rem, 95vw);
+}
+
+.modal-footer {
+  border-top: 1px solid var(--bs-border-color);
+}
+
+.modal-content {
+  box-shadow: 0 0 4rem rgb(0 0 0 / 50%);
+}
+
+.modal-header {
+  background: var(--kiwi-mint);
+}
+
+.modal-title {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.modal-body {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+// sweetalert2 pins toasts to 360px, which wraps longer messages into a narrow
+// column. Above dialogs, whose backdrop filter blurs what is below them. The
+// leading html outranks the plugin's stylesheet, which loads later.
+html body.swal2-toast-shown .swal2-container {
+  z-index: 100000;
+  width: auto;
+  min-width: min(360px, calc(100vw - 2rem));
+  max-width: min(32rem, calc(100vw - 2rem));
+}
+
+// Start of a deconvolution: wide enough for whole file names and never taller
+// than the window. The list of files takes the height the rest leaves and
+// scrolls.
+.deconvolute-modal {
+  .modal-dialog {
+    max-width: min(48rem, 95vw);
+  }
+
+  .modal-content {
+    max-height: 92vh;
+  }
+
+  .modal-body {
+    max-height: none;
+  }
+
+  #app-deconvolution_main-target_sel_ui:has(.kiwi-file-selector) {
+    min-height: 12rem;
+  }
+
+  .shiny-input-container {
+    margin-bottom: 0;
+  }
+
+  .modal-body,
+  #app-deconvolution_main-target_sel_ui,
+  .kiwi-file-selector {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .modal-body > :not(#app-deconvolution_main-target_sel_ui) {
+    flex: none;
+  }
+
+  .kiwi-file-list {
+    flex: 1 1 auto;
+    min-height: 7.5rem;
+  }
+
+  .shortcut-bar {
+    gap: 0.35rem 0.5rem;
+    padding: 0.4rem 0 0;
+    font-size: 0.72rem;
+    background: none;
+  }
+
+  .status-line {
+    margin-block: 0.4rem;
+  }
+}
+
+.kiwi-file-selector {
+  padding: 0.4rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 4px;
+  background: #f9f9f9;
+}
+
+.kiwi-file-list {
+  overflow-y: auto;
+  font-size: 0.85rem;
+  user-select: none;
+
+  .shiny-input-container {
+    margin: 0;
+  }
+
+  .checkbox {
+    padding: 0;
+    border-bottom: 1px solid #e5e5e5;
+
+    &:hover {
+      background: #ececf4;
+    }
+
+    &:has(input:focus-visible) {
+      outline: 2px solid var(--kiwi-indigo);
+      outline-offset: -2px;
+    }
+
+    label {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.2rem 0.75rem;
+
+      input {
+        position: static;
+        flex: none;
+        margin: 0;
+      }
+    }
+  }
+
+  // Fixed by the experiment config: rows to read
+  .kiwi-file-item {
+    padding: 0.2rem 0.75rem;
+    border-bottom: 1px solid #e5e5e5;
+    user-select: text;
+  }
+}
+
+// Text to scroll through: error details, lists of samples, logs, the licence
+.scroll-box,
+.licence-text,
+.modal-body > .shiny-text-output {
+  max-width: 100%;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  overflow: auto;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 4px;
+  background: #f8f9f8;
+  font-size: 0.8rem;
+  text-align: left;
+}
+
+.scroll-box {
+  max-height: 10rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+// Experiment configuration ----
+
+.config-icon--apply {
+  position: relative;
+  margin-right: 0.7em;
+
+  .config-icon-badge {
+    position: absolute;
+    right: -1em;
+    bottom: -0.3em;
+    font-size: 0.7em;
+    line-height: 1;
+  }
+}
+
+// Green like the "Active" badge while the config can be applied
+.config-apply-btn:not(:disabled),
+#app-conversion_main-use_config:not(:disabled) {
+  --bs-btn-color: #365f14;
+  --bs-btn-bg: #dcebc9;
+  --bs-btn-border-color: #7cb342;
+  --bs-btn-hover-color: #365f14;
+  --bs-btn-hover-bg: #c6dfa8;
+  --bs-btn-hover-border-color: #7cb342;
+}
+
+.config-col-required {
+  color: var(--kiwi-ok-text);
+}
+
+.config-col-optional,
+.config-filename-text {
+  color: var(--bs-secondary-color);
+}
+
+.config-modal .table {
+  --bs-table-striped-bg: #f1f3f1;
+}
+
+.config-table-scroll {
+  overflow: auto;
+  font-size: 0.8rem;
+
+  .table {
+    margin: 0;
+    white-space: nowrap;
+  }
+}
+
+.config-upload-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+
+  > .shiny-input-container {
+    flex: 1;
+    min-width: 0;
+  }
+
+  > .btn {
+    flex: none;
+    min-height: 2.2rem;
+    align-content: center;
+  }
+}
+
+// Settings ----
+
+.settings-modal .modal-dialog {
+  max-width: min(max(62rem, 65vw), 95vw);
+}
+
+.settings-label-tooltip {
+  cursor: help;
+
+  &::after {
+    content: "\f059";
+    margin-left: 0.3em;
+    font:
+      900 0.8em "Font Awesome 6 Free",
+      sans-serif;
+    opacity: 0.5;
+  }
+}
+
+// Fixed layout: the same columns in every section, whatever its labels
+.settings-table {
+  table-layout: fixed;
+  margin-bottom: 0;
+
+  td {
+    padding: 0.5rem 0.75rem;
+    vertical-align: middle;
+  }
+
+  .shiny-input-container {
+    margin-bottom: 0;
+  }
+}
+
+.settings-table-label {
+  width: 30%;
+  font-weight: 500;
+}
+
+.settings-table-feedback {
+  width: 35%;
+  overflow-wrap: anywhere;
+}
+
+.settings-collapse-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+  padding: 0.45rem 0.75rem;
+  background: #eceeec;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+
+  .settings-collapse-icon {
+    transition: transform 0.2s ease;
+  }
+
+  &.collapsed .settings-collapse-icon {
+    transform: rotate(-90deg);
+  }
+}
+
+.settings-profile-buttons {
+  display: flex;
+  gap: 0.75rem;
+
+  &:not(:first-child) {
+    margin-top: 0.5rem;
+  }
+
+  .btn {
+    flex: 1;
+  }
+}
