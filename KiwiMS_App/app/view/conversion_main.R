@@ -154,7 +154,13 @@ box::use(
       fill_declaration_table,
       match_declared_in_sample,
     ],
-  app / logic / deconvolution_functions[spectrum_plot, unmatched_trace_tag, ],
+  app /
+    logic /
+    deconvolution_functions[
+      relayout_spectrum_marks,
+      spectrum_plot,
+      unmatched_trace_tag,
+    ],
   app /
     logic /
     plot_download[
@@ -364,6 +370,15 @@ server <- function(
     # reason it is emptied whenever the results are reset. Bounded, since a
     # built figure is several MB.
     spectrum_cache <- cachem::cache_mem(max_size = 256 * 1024^2)
+
+    # "Fit Mass Range" on the spectrum on screen (static/js/webgl.js)
+    fit_spectrum <- function(output_id, fit) {
+      shinyjs::runjs(sprintf(
+        "kiwiFitSpectrum('%s', %s);",
+        session$ns(output_id),
+        tolower(isTRUE(fit))
+      ))
+    }
 
     # Last unit selection of the declaration interface. Held separately from
     # the inputs because a reset re-renders the pickers, which would otherwise
@@ -3416,22 +3431,10 @@ server <- function(
             # Shiny suspends hidden outputs, so their inputs fire NULL→value on first
             # open. Using observeEvent(ignoreInit=TRUE) + reactiveVal ensures those
             # initialization events never trigger a re-render.
-            smpl_spectrum_settings <- shiny::reactiveVal(0L)
             ov_dist_settings <- shiny::reactiveVal(0L)
 
             track_iface_observer(shiny::observeEvent(
               list(
-                input$sample_view_spectrum_annotation,
-                input$sample_view_spectrum_diff,
-                input$sample_view_spectrum_unmatched
-              ),
-              smpl_spectrum_settings(smpl_spectrum_settings() + 1L),
-              ignoreInit = TRUE,
-              ignoreNULL = TRUE
-            ))
-            track_iface_observer(shiny::observeEvent(
-              list(
-                input$overview_distribution_labels,
                 input$overview_distribution_scale,
                 input$overview_distribution_sort_binding,
                 input$overview_distribution_unmatched
@@ -3457,14 +3460,7 @@ server <- function(
             )
 
             ###### Annotated spectrum ----
-            output$samples_annotated_spectrum <- plotly::renderPlotly({
-              shiny::req(
-                hits_summary,
-                input$color_variable,
-                input$conversion_sample_picker,
-                !is.null(input$truncate_names)
-              )
-
+            sample_spectrum <- function() {
               color_variable <- input$color_variable
               selected_sample <- input$conversion_sample_picker
 
@@ -3492,25 +3488,67 @@ server <- function(
                   )
                 },
                 color_variable = color_mode(color_variable),
-                show_peak_labels = ifelse(
-                  is.null(input$sample_view_spectrum_annotation),
-                  FALSE,
+                show_peak_labels = isTRUE(
                   input$sample_view_spectrum_annotation
                 ),
-                show_mass_diff = ifelse(
-                  is.null(input$sample_view_spectrum_diff),
-                  TRUE,
-                  input$sample_view_spectrum_diff
-                ),
-                show_unmatched = isTRUE(input$sample_view_spectrum_unmatched)
+                show_mass_diff = !isFALSE(input$sample_view_spectrum_diff),
+                show_unmatched = isTRUE(input$sample_view_spectrum_unmatched),
+                fit_range = !isFALSE(input$sample_view_spectrum_fit)
               )
+            }
+
+            output$samples_annotated_spectrum <- plotly::renderPlotly({
+              shiny::req(
+                hits_summary,
+                input$color_variable,
+                input$conversion_sample_picker,
+                !is.null(input$truncate_names)
+              )
+              sample_spectrum()
             }) |>
               shiny::bindEvent(
                 render_trigger(),
                 input$conversion_sample_picker,
-                input$truncate_names,
-                smpl_spectrum_settings()
+                input$truncate_names
               )
+
+            # The settings change the labels, brackets and unmatched peaks of
+            # the figure on screen; its spectrum stays as it is
+            track_iface_observer(shiny::observeEvent(
+              list(
+                input$sample_view_spectrum_annotation,
+                input$sample_view_spectrum_diff,
+                input$sample_view_spectrum_unmatched
+              ),
+              {
+                shiny::req(
+                  input$color_variable,
+                  input$conversion_sample_picker
+                )
+                figure <- sample_spectrum()
+                relayout_spectrum_marks(
+                  session,
+                  "samples_annotated_spectrum",
+                  figure
+                )
+                restyle_peak_symbols(
+                  session,
+                  "samples_annotated_spectrum",
+                  function() figure,
+                  isTRUE(input$sample_view_spectrum_unmatched),
+                  tag = unmatched_trace_tag
+                )
+              },
+              ignoreInit = TRUE
+            ))
+            track_iface_observer(shiny::observeEvent(
+              input$sample_view_spectrum_fit,
+              fit_spectrum(
+                "samples_annotated_spectrum",
+                input$sample_view_spectrum_fit
+              ),
+              ignoreInit = TRUE
+            ))
 
             ###### Samples view table ----
             # The hits table of the selected sample
@@ -3716,7 +3754,9 @@ server <- function(
                 truncate_names = input$truncate_names,
                 key = ckey,
                 distribution_scale = input$overview_distribution_scale,
-                distribution_labels = input$overview_distribution_labels,
+                distribution_labels = shiny::isolate(
+                  ov_dist_labels() %||% input$overview_distribution_labels
+                ),
                 # The order of the table and the sample colours, unless
                 # ranked by binding
                 sample_order = if (
@@ -3765,7 +3805,11 @@ server <- function(
 
             ####### Show labels (update static switch) ----
             # Compound names are the axis labels once several compounds are
-            # plotted, sample names otherwise
+            # plotted, sample names otherwise. Set ahead of the figure
+            # (priority), which is rebuilt with the value; the switch following
+            # it changes nothing, the user's flip is applied to the figure on
+            # screen.
+            ov_dist_labels <- shiny::reactiveVal(NULL)
             track_iface_observer(shiny::observeEvent(
               list(ov_selection(), input$truncate_names),
               {
@@ -3779,16 +3823,34 @@ server <- function(
                 }
                 sample_ids <- unique(as.character(stats::na.omit(sample_ids)))
 
+                ov_dist_labels(if (length(cmps) > 1) {
+                  max(nchar(cmps)) <= 22
+                } else {
+                  length(sample_ids) <= 50 ||
+                    max(nchar(sample_ids), 0) <= 22
+                })
                 shinyWidgets::updateMaterialSwitch(
                   session,
                   "overview_distribution_labels",
-                  value = if (length(cmps) > 1) {
-                    max(nchar(cmps)) <= 22
-                  } else {
-                    length(sample_ids) <= 50 ||
-                      max(nchar(sample_ids), 0) <= 22
-                  }
+                  value = ov_dist_labels()
                 )
+              },
+              ignoreInit = TRUE,
+              priority = 10
+            ))
+            track_iface_observer(shiny::observeEvent(
+              input$overview_distribution_labels,
+              {
+                show <- input$overview_distribution_labels
+                shiny::req(!identical(show, ov_dist_labels()))
+                ov_dist_labels(show)
+                if (isTRUE(ov_has_binding())) {
+                  plotly::plotlyProxyInvoke(
+                    plotly::plotlyProxy("overview_compound_distribution", session),
+                    "relayout",
+                    list(xaxis.showticklabels = show)
+                  )
+                }
               },
               ignoreInit = TRUE
             ))
@@ -3976,6 +4038,9 @@ server <- function(
                   show_mass_diff = FALSE,
                   show_unmatched = isTRUE(shiny::isolate(
                     input$overview_spectrum_unmatched
+                  )),
+                  fit_range = !isFALSE(shiny::isolate(
+                    input$overview_spectrum_fit
                   ))
                 )
               } else {
@@ -3999,6 +4064,9 @@ server <- function(
                   legend_show = shiny::isolate(input$overview_spectrum_legend),
                   unmatched_show = isTRUE(shiny::isolate(
                     input$overview_spectrum_unmatched
+                  )),
+                  fit_range = !isFALSE(shiny::isolate(
+                    input$overview_spectrum_fit
                   ))
                 )
               }
@@ -4023,6 +4091,7 @@ server <- function(
                 shiny::isolate(ov_symbols_val()),
                 shiny::isolate(input$overview_spectrum_legend),
                 shiny::isolate(input$overview_spectrum_unmatched),
+                shiny::isolate(!isFALSE(input$overview_spectrum_fit)),
                 cache = spectrum_cache
               ) |>
               shiny::bindEvent(
@@ -4156,6 +4225,15 @@ server <- function(
                   tag = unmatched_trace_tag
                 )
               },
+              ignoreInit = TRUE
+            ))
+
+            track_iface_observer(shiny::observeEvent(
+              input$overview_spectrum_fit,
+              fit_spectrum(
+                "overview_annotated_spectrum",
+                input$overview_spectrum_fit
+              ),
               ignoreInit = TRUE
             ))
 
@@ -5058,8 +5136,16 @@ server <- function(
               }
             }
 
+            # Fitting every proteoform takes seconds, and Shiny sends the outputs
+            # of a flush together: the panel is shown with the pooled fit first
+            # and the curve redrawn with the overlay once it is on screen.
+            kobs_overlay_due <- shiny::reactiveVal(!show_proteoforms)
+
             output$kobs_plot <- plotly::renderPlotly({
               shiny::req(result_list)
+              if (!kobs_overlay_due()) {
+                session$onFlushed(function() kobs_overlay_due(TRUE))
+              }
 
               make_kobs_plot(
                 kinact_ki_result = view_results()$kinact_ki_result,
@@ -5070,7 +5156,7 @@ server <- function(
                 show_constants = isTRUE(input$kobs_show_constants),
                 show_two_step = isTRUE(input$kobs_show_two_step),
                 log_conc = isTRUE(input$kobs_log_conc),
-                proteoforms = kobs_overlay(),
+                proteoforms = if (kobs_overlay_due()) kobs_overlay(),
                 proteoform_palette = if (show_proteoforms) proteoform_palette,
                 kobs_table = view_results()$binding_kobs_result$kobs_result_table
               )
@@ -5727,7 +5813,8 @@ server <- function(
                 hits_summary = view_hits(),
                 units = view_units(),
                 time_factor = unit_view()$time_factor,
-                key = ckey
+                key = ckey,
+                fit_range = !isFALSE(input$conc_tab_fit)
               )
             }) |>
               shiny::bindEvent(
@@ -5735,6 +5822,12 @@ server <- function(
                 input$conc_tab_kind,
                 unit_view()
               )
+
+            track_iface_observer(shiny::observeEvent(
+              input$conc_tab_fit,
+              fit_spectrum("conc_tab_spectra", input$conc_tab_fit),
+              ignoreInit = TRUE
+            ))
 
             setup_plot_dl(
               input,
@@ -5752,6 +5845,7 @@ server <- function(
                   units = view_units(),
                   time_factor = unit_view()$time_factor,
                   key = ckey,
+                  fit_range = !isFALSE(input$conc_tab_fit),
                   theme = theme
                 )
               },
@@ -7151,6 +7245,7 @@ server <- function(
           show_peak_labels = isTRUE(input$sample_view_spectrum_annotation),
           show_mass_diff = !isFALSE(input$sample_view_spectrum_diff),
           show_unmatched = isTRUE(input$sample_view_spectrum_unmatched),
+          fit_range = !isFALSE(input$sample_view_spectrum_fit),
           theme = theme
         )
       },
@@ -7247,6 +7342,7 @@ server <- function(
             show_peak_labels = TRUE,
             show_mass_diff = FALSE,
             show_unmatched = isTRUE(input$overview_spectrum_unmatched),
+            fit_range = !isFALSE(input$overview_spectrum_fit),
             theme = theme
           )
         } else {
@@ -7268,6 +7364,7 @@ server <- function(
             symbols_show = input$overview_spectrum_symbols,
             legend_show = input$overview_spectrum_legend,
             unmatched_show = isTRUE(input$overview_spectrum_unmatched),
+            fit_range = !isFALSE(input$overview_spectrum_fit),
             theme = theme
           )
         }

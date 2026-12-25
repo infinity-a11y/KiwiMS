@@ -219,6 +219,17 @@ test_that("the deconvolution report follows the plot settings of the app", {
 
   html <- sections(list(labels = TRUE, symbols = TRUE, symbols_all = FALSE))
   single <- figures(html$individual)
+  # Each on its own mass range, unless switched off; SVG in the file
+  expect_true(all(vapply(single, function(f) length(f$layout$xaxis$range) == 2, NA)))
+  expect_false(any(grepl("scattergl", unlist(html), fixed = TRUE)))
+  full <- sections(list(
+    labels = TRUE, symbols = TRUE, symbols_all = FALSE, fit = FALSE
+  ))
+  expect_true(all(vapply(
+    figures(full$individual),
+    function(f) is.null(f$layout$xaxis$range),
+    NA
+  )))
   expect_true(all(vapply(single, n_labels, 0) == 1))
   expect_true(all(vapply(single, n_markers, 0) == 1))
 })

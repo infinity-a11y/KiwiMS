@@ -1058,6 +1058,13 @@ deconvolution_results_ui <- function(ns, state = NULL) {
                   right = TRUE
                 )
               ),
+              # No effect on the raw m/z view
+              shinyWidgets::materialSwitch(
+                ns("spectrum_fit"),
+                label = "Fit Mass Range",
+                value = TRUE,
+                right = TRUE
+              ),
               # The sample's metrics, or their mean and SD for "Show All"
               shinyWidgets::materialSwitch(
                 ns("spectrum_metrics"),

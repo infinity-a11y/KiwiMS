@@ -39,6 +39,7 @@ box::use(
       plate_sample_at,
       read_decon_metrics,
       read_decon_peak_counts,
+      relayout_spectrum_marks,
       spectrum_plot,
       summarise_decon_metrics,
       decon_failed_samples,
@@ -463,7 +464,8 @@ server <- function(
           view = list(
             labels = !isFALSE(input$spectrum_annotation),
             symbols = !isFALSE(input$spectrum_symbols),
-            symbols_all = isTRUE(input$spectrum_symbols_all)
+            symbols_all = isTRUE(input$spectrum_symbols_all),
+            fit = !isFALSE(input$spectrum_fit)
           )
         )
       },
@@ -1870,6 +1872,37 @@ server <- function(
         ignoreInit = TRUE
       ))
 
+      # Mass range and mass labels, isolated and applied to the figure on
+      # screen for the same reason
+      fit_mass_range <- function() {
+        shiny$isolate(!isFALSE(input$spectrum_fit))
+      }
+
+      set_run_observer("spectrum_fit", shiny$observeEvent(
+        input$spectrum_fit,
+        runjs(sprintf(
+          "kiwiFitSpectrum('%s', %s);",
+          ns("spectrum"),
+          tolower(fit_mass_range())
+        )),
+        ignoreInit = TRUE
+      ))
+
+      set_run_observer("spectrum_annotation", shiny$observeEvent(
+        input$spectrum_annotation,
+        {
+          shiny$req(
+            spectrum_ready(),
+            !is_show_all(),
+            !isTRUE(as.logical(input$toggle_result))
+          )
+          figure <- build_spectrum()
+          shiny$req(figure)
+          relayout_spectrum_marks(session, "spectrum", figure)
+        },
+        ignoreInit = TRUE
+      ))
+
       all_spectra_plot <- function(theme = "light") {
         data <- show_all_data()
         data <- data[!vapply(data, is.null, logical(1))]
@@ -1892,6 +1925,7 @@ server <- function(
           # sample axis still name the spectra
           legend_show = length(samples) <= 12,
           symbols_show = show_peak_symbols(all = TRUE),
+          fit_range = fit_mass_range(),
           theme = theme,
           plot_data = data
         )
@@ -1944,7 +1978,7 @@ server <- function(
         result_dir <- file.path(analysis_dest(), ms_result_dirname(sel))
         db_sp <- run_db_path()
         is_raw_toggle <- isTRUE(as.logical(input$toggle_result))
-        show_labels <- !isFALSE(input$spectrum_annotation)
+        show_labels <- shiny$isolate(!isFALSE(input$spectrum_annotation))
 
         # Try DB first (works even when raw files were cleaned up), and fall
         # back to the file-based reader when it is not available (older runs)
@@ -1958,6 +1992,7 @@ server <- function(
             show_peak_labels = show_labels,
             show_mass_diff = FALSE,
             show_peak_symbols = show_peak_symbols(),
+            fit_range = fit_mass_range(),
             theme = theme
           )
         } else if (dir.exists(result_dir)) {
@@ -1967,6 +2002,7 @@ server <- function(
             show_peak_labels = show_labels,
             show_mass_diff = FALSE,
             show_peak_symbols = show_peak_symbols(),
+            fit_range = fit_mass_range(),
             theme = theme
           )
         }

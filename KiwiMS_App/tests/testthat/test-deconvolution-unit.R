@@ -29,6 +29,7 @@ box::use(
     parse_wells,
     read_decon_metrics,
     read_decon_peak_counts,
+    spectrum_focus_range,
     spectrum_plot,
     summarise_decon_metrics
   ],
@@ -830,4 +831,68 @@ test_that("every deconvolution parameter is assigned before UniDec runs", {
       info = paste(key, "is missing from the Python params string")
     )
   }
+})
+
+# KIWI-152: a spectrum over 10 - 60 kDa with signal around 20 kDa only
+wide_spectrum <- function() {
+  mass <- data.frame(mass = 10000:60000)
+  mass$intensity <- 0.5 + (mass$mass %% 7) / 100
+  mass$intensity[mass$mass %in% 19990:20010] <- 100
+  mass$intensity[mass$mass == 20500] <- 3
+  list(mass = mass, highlight_peaks = mass[mass$mass %in% c(20000, 20500), ])
+}
+
+test_that("the focus range covers peaks and signal, not the baseline", {
+  d <- wide_spectrum()
+  # 5 % of the maximum finds 19990 - 20010, the peak list the one at 20500
+  expect_equal(spectrum_focus_range(list(d)), c(19990 - 250, 20500 + 250))
+
+  # Signal no peak was detected for counts too
+  d$mass$intensity[d$mass$mass == 25000] <- 20
+  expect_gt(spectrum_focus_range(list(d))[2], 25000)
+
+  # One range for several spectra; none without a spectrum
+  other <- d
+  other$highlight_peaks$mass <- 40000
+  expect_gt(spectrum_focus_range(list(d, NULL, other))[2], 40000)
+  expect_null(spectrum_focus_range(list(NULL)))
+  expect_null(spectrum_focus_range(list(list(mass = NULL))))
+})
+
+test_that("spectrum_plot opens on the focus range and carries both ranges", {
+  d <- wide_spectrum()
+  fit <- spectrum_plot(plot_data = d)$x
+  full <- spectrum_plot(plot_data = d, fit_range = FALSE)$x
+  focus <- spectrum_focus_range(list(d))
+
+  expect_equal(unlist(fit$layout$xaxis$range), focus)
+  expect_null(full$layout$xaxis$range)
+  # The whole spectrum is there either way
+  expect_equal(fit$data[[1]]$x, full$data[[1]]$x)
+  expect_equal(fit$data[[1]]$type, "scattergl")
+
+  # Switching gives the labels the place a new build would
+  views <- fit$layout$meta$x_views
+  expect_equal(views$fit$xaxis.range, focus)
+  expect_true(views$full$xaxis.autorange)
+  # (behind the bracket of the mass difference, which stays)
+  moved <- setdiff(names(views$full), "xaxis.autorange")
+  expect_length(moved, 4)
+  for (key in moved) {
+    part <- strsplit(key, "[].[]+")[[1]]
+    item <- full$layout[[part[1]]][[as.integer(part[2]) + 1]]
+    expect_equal(views$full[[key]], item[[part[3]]])
+  }
+})
+
+test_that("downsampling leaves most points to the focus range", {
+  d <- wide_spectrum()
+  focus <- spectrum_focus_range(list(d))
+  thin <- downsample_spectrum(d$mass, 400, peaks = 20500, focus = focus)
+  inside <- thin$mass >= focus[1] & thin$mass <= focus[2]
+  expect_lte(nrow(thin), 410)
+  expect_gte(sum(inside), 280)
+  expect_true(20500 %in% thin$mass)
+  expect_false(is.unsorted(thin$mass))
+  expect_equal(range(thin$mass), c(10000, 60000))
 })

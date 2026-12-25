@@ -9,7 +9,9 @@ box::use(
       parse_wells,
       plate_format,
       slim_spectrum,
+      spectrum_focus_range,
       spectrum_plot,
+      spectrum_x_meta,
       process_plot_data,
       unmatched_marker,
       unmatched_trace_tag,
@@ -10545,7 +10547,9 @@ multiple_spectra <- function(
   max_points = NULL,
   theme = "light",
   plot_data = NULL,
-  key = NULL
+  key = NULL,
+  # Show the mass range with signal only, see spectrum_focus_range()
+  fit_range = TRUE
 ) {
   # Omit NA in samples
   samples <- samples[!is.na(samples)]
@@ -10585,22 +10589,31 @@ multiple_spectra <- function(
     }
   }
 
-  for (i in seq_along(samples)) {
+  sample_spectra <- lapply(seq_along(samples), function(i) {
     # A spectrum without a declared time has no place on the time axis
     if (time && is.na(time_of[i])) {
-      next
+      return(NULL)
     }
 
     # `plot_data` hands over the spectra ready-made, one per sample and named
     # by it (the deconvolution page reads them from the run database), in
     # place of parsing them from results_list.
-    sample_data <- if (!is.null(plot_data)) {
+    if (!is.null(plot_data)) {
       plot_data[[samples[i]]]
     } else {
       process_plot_data(
         results_list$deconvolution[[samples[i]]],
         result_path = NULL
       )
+    }
+  })
+  focus <- spectrum_focus_range(sample_spectra)
+  fit_range <- !isFALSE(fit_range) && !is.null(focus)
+
+  for (i in seq_along(samples)) {
+    sample_data <- sample_spectra[[i]]
+    if (is.null(sample_data)) {
+      next
     }
 
     z_value <- if (time) time_of[i] else samples[i]
@@ -10617,7 +10630,12 @@ multiple_spectra <- function(
         sample_data$unmatched_peaks$mass
       )
       part <- bin_spectrum(
-        downsample_spectrum(mass_df, max_points = max_points, peaks = peaks),
+        downsample_spectrum(
+          mass_df,
+          max_points = max_points,
+          peaks = peaks,
+          focus = focus
+        ),
         peaks = peaks
       )
       part$z <- z_value
@@ -11292,14 +11310,8 @@ multiple_spectra <- function(
     }
 
     # Lines as WebGL rather than SVG: a spectrum runs to thousands of points
-    # per sample, which the SVG renderer draws one path node at a time. (The
-    # single-sample spectrum_plot() draws one SVG line, so its markers can sit
-    # in front of it.) Downloads go out via saveWidget(), so WebGL traces
-    # export fine.
-    # Markers as SVG. Note that plotly.js stacks the WebGL canvas above the SVG
-    # that holds scatter traces, so these markers sit behind the spectrum
-    # lines where they overlap. WebGL markers are no way out: they draw garbled
-    # on some GPUs (see unmatched_marker()).
+    # per sample, which the SVG renderer draws one path node at a time.
+    # Markers as SVG, in front of the lines (see unmatched_marker()).
     per_sample <- sample_traces(
       "scattergl",
       function(lvl, rows) {
@@ -11463,6 +11475,19 @@ multiple_spectra <- function(
   }
   fig$x$data <- c(per_sample, fig$x$data)
 
+  if (fit_range) {
+    if (cubic) {
+      fig$x$layout$scene$xaxis$range <- focus
+    } else {
+      fig$x$layout$xaxis$range <- focus
+    }
+  }
+  fig$x$layout$meta <- spectrum_x_meta(
+    focus,
+    fit_range,
+    axis = if (cubic) "scene.xaxis" else "xaxis"
+  )
+
   # TRIAL: how the axes are named (scene_axis_titles())
   if (cubic && nrow(spectrum_data) > 0) {
     z_levels <- levels(spectrum_data$z)
@@ -11473,7 +11498,7 @@ multiple_spectra <- function(
         xaxis = list(
           title = "Mass [Da]",
           unit = "Da",
-          lim = range(spectrum_data$mass, na.rm = TRUE),
+          lim = if (fit_range) focus else range(spectrum_data$mass, na.rm = TRUE),
           thousands = TRUE,
           at = c(0.5, 0, 1),
           shift = c(-74, -42)
@@ -11507,7 +11532,7 @@ multiple_spectra <- function(
     # aside for relayout_spectrum_labels(), which shows them on demand. (On a
     # time axis the grid follows the ticks, so they stay.)
     if (!time) {
-      fig$x$layout$meta <- list(sample_labels = I(z_levels))
+      fig$x$layout$meta$sample_labels <- I(z_levels)
       if (!labels_show) {
         fig$x$layout$scene$zaxis[c("tickvals", "ticktext")] <- NULL
       }
@@ -14551,156 +14576,98 @@ prot_compound_distribution <- function(
       )
     )
 
-    groups <- unique(tbl$Group)
-    n_groups <- length(groups)
-    group_map <- stats::setNames(0:(n_groups - 1), groups)
-
-    compound_local_n <- tbl |>
-      dplyr::group_by(`Cmp Name`) |>
-      dplyr::summarize(local_n = dplyr::n_distinct(Group), .groups = "drop")
-    compound_local_n_map <- stats::setNames(
-      compound_local_n$local_n,
-      compound_local_n$`Cmp Name`
-    )
-
-    max_local_n <- max(compound_local_n$local_n)
-    bar_width <- min(0.3, 0.85 / (max_local_n + max(0, max_local_n - 1) * 0.15))
-    group_gap <- bar_width * 0.15
-
+    # Bars of a compound side by side around its position, in sample order
     local_i_map <- tbl |>
       dplyr::distinct(`Cmp Name`, Group) |>
       dplyr::arrange(`Cmp Name`, Group) |>
       dplyr::group_by(`Cmp Name`) |>
-      dplyr::mutate(local_i = dplyr::row_number() - 1L) |>
+      dplyr::mutate(
+        local_i = dplyr::row_number() - 1L,
+        local_n = dplyr::n()
+      ) |>
       dplyr::ungroup()
 
-    if (n_groups > 1) {
-      for (i in 2:n_groups) {
-        axis_name <- paste0("yaxis", i)
-        layout_list[[axis_name]] <- list(
-          visible = FALSE,
-          matches = "y",
-          overlaying = "y",
-          anchor = "x",
-          range = range,
-          dtick = dtick,
-          tick0 = 0
-        )
-      }
-    }
+    max_local_n <- max(local_i_map$local_n)
+    bar_width <- min(0.3, 0.85 / (max_local_n + max(0, max_local_n - 1) * 0.15))
+    group_gap <- bar_width * 0.15
+
+    place <- local_i_map[
+      match(
+        paste(tbl$`Cmp Name`, tbl$Group),
+        paste(local_i_map$`Cmp Name`, local_i_map$Group)
+      ),
+    ]
+    cluster_width <- place$local_n * bar_width + (place$local_n - 1) * group_gap
+    tbl$.x <- match(as.character(tbl$`Cmp Name`), cmp_levels) - 1 -
+      cluster_width / 2 +
+      place$local_i * (bar_width + group_gap) +
+      bar_width / 2
+    tbl$.y <- as.numeric(as.character(tbl$`Binding [%]`))
 
     bar_chart <- plotly::plot_ly(showlegend = FALSE)
-    bar_chart <- do.call(
-      plotly::layout,
-      c(list(bar_chart), layout_list)
-    )
 
-    # One Unmatched [%] marker per sample of a compound, over its bar
-    markers <- list()
+    # Nothing measured: no bar, the marker says what there is to say.
+    # All bars are one trace: each sample of a compound has its own x, where
+    # its segments stack in row order.
+    bars <- tbl[!is.na(tbl$.y), , drop = FALSE]
+    if (nrow(bars)) {
+      bar_col <- unname(bars$bg_hex)
+      bar_col[is.na(bar_col)] <- status_colors(theme)$muted
 
-    for (i in 1:nrow(tbl)) {
-      row <- tbl[i, ]
-      g <- row$Group[[1]]
-      i_group <- group_map[[g]]
-      yax <- ifelse(i_group == 0, "y", paste0("y", i_group + 1))
-      local_n <- compound_local_n_map[[as.character(row$`Cmp Name`[[1]])]]
-      local_cluster_width <- local_n *
-        bar_width +
-        max(0, local_n - 1) * group_gap
-      local_i <- local_i_map$local_i[
-        local_i_map$`Cmp Name` == as.character(row$`Cmp Name`[[1]]) &
-          local_i_map$Group == g
-      ]
-      off <- -local_cluster_width / 2 + local_i * (bar_width + group_gap)
-      x_pos <- match(as.character(row$`Cmp Name`[[1]]), cmp_levels) - 1
-
-      marker_key <- paste(row$`Cmp Name`[[1]], g, sep = "\r")
-      if (is.null(markers[[marker_key]])) {
-        markers[[marker_key]] <- data.frame(
-          x = x_pos + off + bar_width / 2,
-          y = row$.unmatched[[1]],
-          sample = as.character(row$`Sample ID`[[1]]),
-          sample_id = row$.sid[[1]],
-          compound = as.character(row$`Cmp Name`[[1]])
-        )
-      }
-
-      y_val <- as.numeric(as.character(row$`Binding [%]`[[1]]))
-      # Nothing measured: no bar, the marker says what there is to say
-      if (is.na(y_val)) {
-        next
-      }
-
-      if (color_variable == "Compounds") {
-        var <- as.character(row$`Cmp Name`[[1]])
-      } else if (color_variable == "Samples") {
-        var <- as.character(row$`Sample ID`[[1]])
-      }
-
-      col <- unname(colors[var])
-      if (is.na(col)) {
-        col <- status_colors(theme)$muted
-      }
-
-      hover_text <- paste0(
-        "<span style='opacity: 0.8'>Mass Shift:</span> <b>",
-        if (nzchar(row$mass_stoich_raw[[1]])) {
-          row$mass_stoich_raw[[1]]
-        } else {
-          "No complex found"
-        },
-        "</b><br>",
-        "<span style='opacity: 0.8'>Binding [%]:</span> <b>",
-        distribution_binding_text(y_val),
-        "</b>",
-        "<extra><div style='text-align: left;'>",
-        "<span style='opacity: 0.8;;'>Cmp Name: </span><b>",
-        row$`Cmp Name`[[1]],
-        "</b><br>",
-        "<span style='opacity: 0.8;'>Sample ID: </span><b>",
-        row$`Sample ID`[[1]],
-        "</b>",
-        "</div></extra>"
-      )
-
-      bar_chart <- plotly::add_bars(
+      bar_chart <- plotly::add_trace(
         bar_chart,
-        x = x_pos,
-        y = y_val,
-        offsetgroup = local_i,
-        offset = off,
+        type = "bar",
+        x = bars$.x,
+        y = bars$.y,
         width = bar_width,
-        text = row$mass_stoich[[1]],
+        text = bars$mass_stoich,
         textposition = 'inside',
         insidetextanchor = 'middle',
         textfont = list(size = 12),
-        hovertemplate = hover_text,
+        hovertemplate = paste0(
+          "<span style='opacity: 0.8'>Mass Shift:</span> <b>",
+          ifelse(
+            nzchar(bars$mass_stoich_raw),
+            bars$mass_stoich_raw,
+            "No complex found"
+          ),
+          "</b><br>",
+          "<span style='opacity: 0.8'>Binding [%]:</span> <b>",
+          distribution_binding_text(bars$.y),
+          "</b>",
+          "<extra><div style='text-align: left;'>",
+          "<span style='opacity: 0.8;;'>Cmp Name: </span><b>",
+          bars$`Cmp Name`,
+          "</b><br>",
+          "<span style='opacity: 0.8;'>Sample ID: </span><b>",
+          bars$`Sample ID`,
+          "</b>",
+          "</div></extra>"
+        ),
         hoverlabel = list(align = "left", valign = "middle"),
         marker = list(
-          color = col,
+          color = bar_col,
           line = list(color = axis_color, width = 1)
         ),
-        customdata = I(row$.sid[[1]]),
-        yaxis = yax,
+        customdata = I(bars$.sid),
         showlegend = FALSE
       )
     }
 
-    bar_chart <- bar_chart |>
+    bar_chart <- do.call(plotly::layout, c(list(bar_chart), layout_list)) |>
       plotly::layout(xaxis = list(title = list(text = NULL)))
 
-    if (show_unmatched && length(markers)) {
-      markers <- do.call(rbind, markers)
+    # One Unmatched [%] marker per sample of a compound, over its bar
+    if (show_unmatched) {
+      first <- !duplicated(tbl$.x)
       bar_chart <- add_unmatched_markers(
         bar_chart,
-        x = markers$x,
-        y = markers$y,
-        sample = markers$sample,
-        compound = markers$compound,
+        x = tbl$.x[first],
+        y = tbl$.unmatched[first],
+        sample = as.character(tbl$`Sample ID`[first]),
+        compound = as.character(tbl$`Cmp Name`[first]),
         theme = theme,
-        sample_id = markers$sample_id,
-        # After the bars' axes, one per group
-        yaxis = paste0("y", n_groups + 1)
+        sample_id = tbl$.sid[first]
       )
     }
   } else {
@@ -14883,18 +14850,16 @@ cmp_compound_distribution <- function(
       )
     )
 
-  if (color_variable == "Compounds") {
-    color <- ~`Cmp Name`
-  } else if (color_variable == "Samples") {
-    color <- ~`Sample ID`
-  }
-
   axis_color <- if (theme == "light") "black" else "#ffffff"
   grid_color <- if (theme == "light") "rgba(0,0,0,0.2)" else "#7f7f7fff"
 
   # A sample without a measured binding has no bar; it keeps its place on the
   # axis through the levels of Sample ID
   bars <- tbl[!is.na(tbl$`Binding [%]`), , drop = FALSE]
+  # All bars are one trace with a colour each: the segments of a sample stack
+  # in row order. Mapped through `color` and `name`, every sample and label
+  # became a trace of its own, some 240 for a plate, slow to build and draw.
+  bars <- bars[order(bars$mass_stoich), , drop = FALSE]
   bar_chart <- if (!nrow(bars)) {
     plotly::plot_ly()
   } else {
@@ -14902,10 +14867,7 @@ cmp_compound_distribution <- function(
       plotly::add_trace(
         x = ~`Sample ID`,
         y = ~`Binding [%]`,
-        color = color,
-        colors = colors,
         type = 'bar',
-        name = ~mass_stoich,
         hovertemplate = ~ paste0(
           "<span style='opacity: 0.8'>Mass Shift:</span> <b>",
           ifelse(nzchar(mass_stoich_raw), mass_stoich_raw, "No complex found"),
@@ -14926,7 +14888,10 @@ cmp_compound_distribution <- function(
         text = ~mass_stoich,
         textposition = 'inside',
         textfont = list(size = 12),
-        marker = list(line = list(color = axis_color, width = 1)),
+        marker = list(
+          color = ~ unname(bg_hex),
+          line = list(color = axis_color, width = 1)
+        ),
         customdata = ~.sid,
         showlegend = FALSE
       )

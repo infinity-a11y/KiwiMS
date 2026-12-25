@@ -20,6 +20,7 @@ box::use(
       plate_heatmap,
       process_plot_data,
       process_plot_data_db,
+      spectrum_focus_range,
       spectrum_plot,
       summarise_decon_metrics
     ],
@@ -151,7 +152,8 @@ thin_spectrum <- function(plot_data, max_points) {
   plot_data$mass <- downsample_spectrum(
     plot_data$mass,
     max_points,
-    peaks = plot_data$highlight_peaks$mass
+    peaks = plot_data$highlight_peaks$mass,
+    focus = spectrum_focus_range(list(plot_data))
   )
   plot_data
 }
@@ -160,15 +162,21 @@ thin_spectrum <- function(plot_data, max_points) {
 # The same figure as spectrum_plot() per sample. It is built once, and only
 # the data, the labels and the intensity axis are exchanged for the others,
 # which takes about a sixth of the time. `labels` and `symbols` show the masses
-# and the markers of the peaks.
+# and the markers of the peaks, `fit` the mass range with signal only.
 #' @export
-decon_spectrum_json <- function(spectra, labels = TRUE, symbols = TRUE) {
+decon_spectrum_json <- function(
+  spectra,
+  labels = TRUE,
+  symbols = TRUE,
+  fit = TRUE
+) {
   build <- function(d) {
     spectrum_plot(
       plot_data = d,
       show_peak_labels = labels,
       show_mass_diff = FALSE,
-      show_peak_symbols = symbols
+      show_peak_symbols = symbols,
+      fit_range = fit
     )$x
   }
   template <- NULL
@@ -193,9 +201,11 @@ decon_spectrum_json <- function(spectra, labels = TRUE, symbols = TRUE) {
       x$data[[2]]$text <- I(paste0(
         "Mass: ", peaks$mass, " Da<br />Intensity: ", round(peaks$intensity, 2), "%"
       ))
+      focus <- if (fit) spectrum_focus_range(list(d))
+      x$layout$xaxis$range <- focus
       top <- 100
       if (labels) {
-        marks <- peak_label_marks(peaks, d$mass$mass)
+        marks <- peak_label_marks(peaks, focus %||% d$mass$mass)
         x$layout$shapes <- marks$shapes
         x$layout$annotations <- marks$annotations
         top <- max(100, vapply(marks$annotations, function(a) a$y, 0))
@@ -229,7 +239,7 @@ decon_report <- function(
   individual = character(0),
   dest = dirname(db),
   cached = NULL,
-  view = list(labels = TRUE, symbols = TRUE, symbols_all = FALSE)
+  view = list(labels = TRUE, symbols = TRUE, symbols_all = FALSE, fit = TRUE)
 ) {
   res <- decon_results(db, samples, plate)
   tab <- res$table
@@ -325,7 +335,8 @@ decon_report <- function(
           decon_overlay(
             mget(needed, spectra, ifnotfound = list(NULL)),
             kind,
-            symbols = view$symbols_all
+            symbols = view$symbols_all,
+            fit = !isFALSE(view$fit)
           )
         })
       })
@@ -556,7 +567,13 @@ scene_beside_legend <- function(plot) {
 # The "Show All" figure of the Spectrum card, without its side tables. `colors`
 # are named by the samples.
 #' @export
-decon_overlay <- function(data, kind, colors = NULL, symbols = FALSE) {
+decon_overlay <- function(
+  data,
+  kind,
+  colors = NULL,
+  symbols = FALSE,
+  fit = TRUE
+) {
   data <- data[!vapply(data, is.null, logical(1))]
   if (length(data) < 2) {
     return("")
@@ -573,6 +590,7 @@ decon_overlay <- function(data, kind, colors = NULL, symbols = FALSE) {
     # The legend names the samples
     labels_show = FALSE,
     symbols_show = symbols,
+    fit_range = fit,
     theme = "light",
     plot_data = data
   )
@@ -604,7 +622,8 @@ decon_individual <- function(samples, spectra, raw, dest, ids, view) {
   json <- decon_spectrum_json(
     lapply(data[!missing], thin_spectrum, 1200),
     labels = view$labels,
-    symbols = view$symbols
+    symbols = view$symbols,
+    fit = !isFALSE(view$fit)
   )
   figure <- function(title, json, id = NULL) {
     paste0(

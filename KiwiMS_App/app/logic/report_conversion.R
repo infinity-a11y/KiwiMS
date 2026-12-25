@@ -184,12 +184,14 @@ conv_report_view <- function(input, hits, units, key, raw) {
       labels = input$overview_spectrum_labels,
       symbols = input$overview_spectrum_symbols,
       legend = on("overview_spectrum_legend"),
-      unmatched = off("overview_spectrum_unmatched")
+      unmatched = off("overview_spectrum_unmatched"),
+      fit = on("overview_spectrum_fit")
     ),
     sample = list(
       labels = off("sample_view_spectrum_annotation"),
       shifts = on("sample_view_spectrum_diff"),
-      unmatched = off("sample_view_spectrum_unmatched")
+      unmatched = off("sample_view_spectrum_unmatched"),
+      fit = on("sample_view_spectrum_fit")
     ),
     binding = list(
       surface = identical(input$binding_view, "3d"),
@@ -1186,7 +1188,8 @@ conv_overview_spectra <- function(ctx, protein, compounds, single = FALSE) {
         symbol_cmp = symbols,
         color_variable = color_mode(color),
         show_mass_diff = FALSE,
-        show_unmatched = view$unmatched
+        show_unmatched = view$unmatched,
+        fit_range = view$fit
       ),
       "Annotated spectrum",
       esc(samples),
@@ -1211,7 +1214,8 @@ conv_overview_spectra <- function(ctx, protein, compounds, single = FALSE) {
     # A legend of more than a dozen sample names takes the width the
     # spectra need, and a printed page cuts it off.
     legend_show = view$legend && n <= 12,
-    unmatched_show = view$unmatched
+    unmatched_show = view$unmatched,
+    fit_range = view$fit
   )
   report_figure(
     if (view$cubic) scene_beside_legend(plot) else plot,
@@ -1252,6 +1256,7 @@ conv_sample_spectra <- function(ctx, samples) {
         show_peak_labels = view$labels,
         show_mass_diff = view$shifts,
         show_unmatched = view$unmatched,
+        fit_range = view$fit,
         # Room for the label of each
         diff_spacing = 13
       )
