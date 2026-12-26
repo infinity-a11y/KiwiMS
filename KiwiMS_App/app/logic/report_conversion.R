@@ -69,7 +69,6 @@ box::use(
     logic /
     deconvolution_functions[
       decon_param_rows,
-      mean_decon_metrics,
       scale_spectrum,
       spectrum_plot
     ],
@@ -81,6 +80,7 @@ box::use(
       report_elements,
       report_figure,
       report_notes,
+      report_parts,
       report_table,
       report_terms,
       report_tiles,
@@ -319,6 +319,8 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
   choices <- overview_choices(hits)
   proteins <- choices$proteins$protein
 
+  parts <- report_parts(conv_report_elements, selected)
+  part <- parts$part
   steps <- list()
   add <- function(section, title, label, run) {
     steps[[length(steps) + 1]] <<- list(
@@ -327,14 +329,15 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
   }
 
   add("summary", "Summary", "Summary", function() {
-    paste0(
-      if (has("summary")) conv_tiles(ctx, log = has("log")),
-      if (has("summary")) {
-        hits_view <- ctx$view$hits
-        conv_summary_notes(ctx, choices, marked = has("hits_unified_tab") &&
-          (hits_view$sample_view || "Preferred" %in% hits_view$columns))
-      }
-    )
+    if (!has("summary")) {
+      return("")
+    }
+    hits_view <- ctx$view$hits
+    part("summary", paste0(
+      conv_tiles(ctx, log = has("log")),
+      conv_summary_notes(ctx, choices, marked = has("hits_unified_tab") &&
+        (hits_view$sample_view || "Preferred" %in% hits_view$columns))
+    ))
   })
 
   # Kinetics, one section per complex
@@ -343,6 +346,9 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
       key <- key
       title <- if (length(complexes) > 1) paste("Kinetics –", key) else "Binding kinetics"
       id <- paste0("kinetics_", match(key, complexes))
+      # An element may be there for one complex and not for another
+      where <- if (length(complexes) > 1) key
+      part <- function(id, html) parts$part(id, html, where)
       kin <- NULL
       prepare <- function() {
         if (is.null(kin)) {
@@ -352,7 +358,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
       }
       if (has("kinetics")) {
         add(id, title, paste("Kinetics,", key), function() {
-          conv_kinetics_summary(prepare(), key, length(complexes) > 1)
+          part("kinetics", conv_kinetics_summary(prepare(), key, length(complexes) > 1))
         })
       }
       for (el in c("binding", "kobs", "kobs_result")) {
@@ -360,7 +366,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
           el <- el
           if (has(el)) {
             add(id, title, paste("Kinetics,", key), function() {
-              conv_kinetics_part(prepare(), el, ctx$view)
+              part(el, conv_kinetics_part(prepare(), el, ctx$view))
             })
           }
         })
@@ -371,7 +377,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
       )
       if (length(diagnostics)) {
         add(id, title, paste("Fit diagnostics,", key), function() {
-          conv_diagnostics(prepare(), diagnostics, ctx$view)
+          conv_diagnostics(prepare(), diagnostics, ctx$view, part)
         })
       }
       proteoforms <- intersect(
@@ -380,7 +386,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
       )
       if (length(proteoforms)) {
         add(id, title, paste("Proteoforms,", key), function() {
-          conv_proteoforms(prepare(), proteoforms, ctx$view)
+          conv_proteoforms(prepare(), proteoforms, ctx$view, part)
         })
       }
     })
@@ -393,15 +399,20 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
         protein <- protein
         id <- paste0("binding_", match(protein, proteins))
         title <- if (length(proteins) > 1) paste("Binding –", protein) else "Relative binding"
+        where <- if (length(proteins) > 1) protein
         cmps <- choices$compounds[[protein]]$compound
         if (has("overview_cmp_dist")) {
           add(id, title, paste("Binding,", protein), function() {
-            conv_distribution(ctx, protein, cmps)
+            part("overview_cmp_dist", conv_distribution(ctx, protein, cmps), where)
           })
         }
         if (has("overview_spectrum")) {
           add(id, title, paste("Spectra,", protein), function() {
-            conv_overview_spectra(ctx, protein, cmps, single = length(samples) > 0)
+            part(
+              "overview_spectrum",
+              conv_overview_spectra(ctx, protein, cmps, single = length(samples) > 0),
+              where
+            )
           })
         }
       })
@@ -411,9 +422,9 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
   if (length(samples)) {
     for (chunk in split(samples, (seq_along(samples) - 1) %/% 4)) {
       local({
-        part <- chunk
+        ids <- chunk
         add("samples", "Individual sample spectra", "Sample spectra", function() {
-          conv_sample_spectra(ctx, part)
+          conv_sample_spectra(ctx, ids)
         })
       })
     }
@@ -425,48 +436,53 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
   )
   if (length(quality)) {
     add("quality", "Data quality", "Data quality", function() {
-      conv_quality(ctx, quality)
+      conv_quality(ctx, quality, part)
     })
   }
 
   maps <- intersect(grep("^batch_heatmap", conv_report_elements$id, value = TRUE), selected)
   if (length(maps) && conv_has_wells(hits)) {
     add("plates", "Plate maps", "Plate maps", function() {
-      conv_plate_maps(ctx, maps)
+      conv_plate_maps(ctx, maps, part)
     })
   }
 
   if (has("hits_unified_tab")) {
-    add("hits", "Hits table", "Hits table", function() conv_hits_table(ctx))
+    add("hits", "Hits table", "Hits table", function() {
+      part("hits_unified_tab", conv_hits_table(ctx))
+    })
   }
 
   decon <- intersect(grep("^decon_", conv_report_elements$id, value = TRUE), selected)
   if (length(decon)) {
-    conv_decon_steps(ctx, decon, function(label, run) {
-      add("deconvolution", "Deconvolution", label, run)
-    })
+    conv_decon_steps(
+      ctx,
+      decon,
+      function(label, run) add("deconvolution", "Deconvolution", label, run),
+      part
+    )
   }
 
   if (has("parameters") || has("masses") || has("terms")) {
     add("method", "Method", "Method", function() {
       paste0(
-        if (has("parameters")) conv_settings(ctx),
-        if (has("masses")) conv_masses(ctx, choices),
-        if (has("terms")) conv_terms(
+        if (has("parameters")) part("parameters", conv_settings(ctx)),
+        if (has("masses")) part("masses", conv_masses(ctx, choices)),
+        if (has("terms")) part("terms", conv_terms(
           ctx,
           decon = length(decon) > 0,
           sample_view = has("hits_unified_tab") && ctx$view$hits$sample_view
-        )
+        ))
       )
     })
   }
   if (has("log")) {
     add("log", "Protocol log", "Protocol log", function() {
-      paste0(
+      part("log", paste0(
         "<p>Messages recorded during the analysis.</p><div class=\"log\">",
         log_html(ctx$log),
         "</div>"
-      )
+      ))
     })
   }
 
@@ -481,12 +497,14 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
         c(Analysed = format(ctx$settings$run_time, "%Y-%m-%d %H:%M"))
       }
     ),
-    steps = steps
+    steps = steps,
+    missing = parts$missing
   )
 }
 
 # The log is HTML for the spans that colour its alerts and warnings, but names
 # are in it as they were declared: any other markup is shown, not run
+#' @export
 log_html <- function(log) {
   gsub(
     '<(?!/span>|span class="log-(warn|err)"( style="font-weight: bold;")?>)',
@@ -559,13 +577,13 @@ conv_tiles <- function(ctx, log = FALSE) {
     c("Unmatched", mean_sd(one_row$`Unmatched [%]`)),
     c(
       "Peak tolerance",
-      if (length(tolerance)) paste(format(tolerance), "Da") else "–",
+      if (length(tolerance)) paste(esc(format(tolerance)), "Da") else "–",
       "maximum mass deviation"
     ),
     c(
       "Max. stoichiometry",
       if (is.na(stoich)) "–" else stoich,
-      if (length(limit)) paste("search limit:", limit) else "highest assigned"
+      if (length(limit)) paste("search limit:", esc(limit)) else "highest assigned"
     ),
     c("Alerts", counts$n_err %||% "–", messages(counts$n_err)),
     c("Warnings", counts$n_warn_total %||% "–", messages(counts$n_warn_total))
@@ -655,6 +673,10 @@ conv_summary_notes <- function(ctx, choices, marked = TRUE) {
 conv_kinetics <- function(ctx, key) {
   rl <- select_complex_kinetics(ctx$result_list, key)
   view <- ctx$unit_view
+  # The units come from the column names of the table that was loaded. All that
+  # is made of them here is HTML; the figures and the conversion take `view`.
+  html_view <- view
+  html_view[c("conc_unit", "time_unit")] <- list(esc(view$conc_unit), esc(view$time_unit))
   excluded <- character(0)
   # Concentrations the analyst excluded by hand, for the complex that was open
   if (identical(key, ctx$current_complex) && !is.null(ctx$modified_results)) {
@@ -720,7 +742,7 @@ conv_kinetics <- function(ctx, key) {
     results = convert_result_list_units(shown, view),
     excluded = excluded,
     units = view$units,
-    view = view,
+    view = html_view,
     colors = rename(key_colors(ctx$key, "Concentration", levels)),
     symbols = rename(key_symbols(ctx$key, levels))
   )
@@ -827,7 +849,7 @@ conv_kinetics_notes <- function(kin) {
       paste(
         sprintf(
           "%s %s (%s)",
-          conc_display(skipped$concentration),
+          esc(conc_display(skipped$concentration)),
           kin$view$conc_unit,
           kinetic_symbols_html(skipped$reason)
         ),
@@ -839,7 +861,7 @@ conv_kinetics_notes <- function(kin) {
     notes <- c(notes, paste0(
       "<b>Excluded by the analyst</b> ",
       paste(
-        conc_display(unname(convert_conc_keys(kin$excluded, kin$view))),
+        esc(conc_display(unname(convert_conc_keys(kin$excluded, kin$view)))),
         kin$view$conc_unit
       ) |>
         paste(collapse = ", "),
@@ -973,7 +995,7 @@ significant_decimals <- function(x) {
   if (!length(x)) 2 else min(max(2 - floor(log10(min(x))), 0), 10)
 }
 
-conv_diagnostics <- function(kin, elements, view) {
+conv_diagnostics <- function(kin, elements, view, part) {
   res <- kin$results$kinact_ki_result
   if (is.null(res)) {
     return(report_notes("Fit diagnostics not available: the global fit failed.", type = "warn"))
@@ -1007,7 +1029,7 @@ conv_diagnostics <- function(kin, elements, view) {
         function() make_kinetics_saturation_plot(res, kin$colors, kin$units, "light", kin$symbols)
       )
     )
-    report_figure(spec[[3]](), spec[[1]], spec[[2]], height = 360)
+    part(el, report_figure(spec[[3]](), spec[[1]], spec[[2]], height = 360))
   }
   figures <- vapply(elements, figure, character(1))
   paste0(
@@ -1016,16 +1038,17 @@ conv_diagnostics <- function(kin, elements, view) {
   )
 }
 
-conv_proteoforms <- function(kin, elements, view) {
+conv_proteoforms <- function(kin, elements, view, part) {
   binding <- kin$species
   if (!has_proteoforms(binding)) {
+    for (el in elements) part(el, "")
     return("")
   }
   colors <- proteoform_colors(binding$species)
   parts <- character(0)
   if ("proteoform_paired" %in% elements) {
     show_limits <- view$paired_limits && proteoform_paired_has_limits(binding)
-    parts <- c(parts, report_figure(
+    parts <- c(parts, part("proteoform_paired", report_figure(
       proteoform_paired_plot(binding, colors = colors, show_limits = show_limits),
       "Paired binding per proteoform",
       paste0(
@@ -1033,11 +1056,11 @@ conv_proteoforms <- function(kin, elements, view) {
         if (show_limits) " Open symbols: value at a detection limit."
       ),
       height = 400
-    ))
+    )))
   }
   if ("proteoform_kobs" %in% elements) {
     pooled <- kin$results
-    parts <- c(parts, report_figure(
+    parts <- c(parts, part("proteoform_kobs", report_figure(
       proteoform_kobs_plot(
         c(
           list(Pooled = list(
@@ -1052,7 +1075,7 @@ conv_proteoforms <- function(kin, elements, view) {
       "k<sub>obs</sub> per proteoform",
       "Separate fit of each species, compared with the pooled fit.",
       height = 400
-    ))
+    )))
   }
   if ("proteoform_table" %in% elements) {
     tbl <- proteoform_comparison_table(
@@ -1061,7 +1084,7 @@ conv_proteoforms <- function(kin, elements, view) {
       binding = binding,
       view = kin$view
     )
-    parts <- c(parts, report_table(
+    parts <- c(parts, part("proteoform_table", report_table(
       tbl,
       "Proteoform kinetics",
       paste(
@@ -1073,7 +1096,7 @@ conv_proteoforms <- function(kin, elements, view) {
       ),
       html = names(tbl),
       labels = gsub(" ?<sub>(&thinsp;| )?", "<sub>", names(tbl))
-    ))
+    )))
   }
   limits <- unique(stats::na.omit(proteoform_limit_note(binding$limit)))
   paste0(
@@ -1228,7 +1251,7 @@ conv_overview_spectra <- function(ctx, protein, compounds, single = FALSE) {
       n,
       esc(protein),
       if (view$cubic) "in a 3D view" else "on common axes",
-      sub("s$", "", tolower(color)),
+      esc(sub("s$", "", tolower(color))),
       if (single && n > 12) " (see the individual spectra)" else ""
     ),
     height = if (view$cubic) 680 else 480,
@@ -1279,15 +1302,16 @@ conv_sample_spectra <- function(ctx, samples) {
 
 # Data quality, plates, hits ----
 
-conv_quality <- function(ctx, elements) {
+conv_quality <- function(ctx, elements, part) {
   raw <- ctx$result_list$hits_summary
   view <- ctx$view$stats
   metric <- view$metric
   hit_rate <- metric != "Unmatched"
   rate <- if (hit_rate) "Hit rate" else "Unmatched signal"
-  # "protein", "concentration [µM]"
+  # "protein", "concentration [µM]": the unit is whatever the loaded table had
+  # in its column name
   group_name <- function(column) {
-    paste0(tolower(substr(column, 1, 1)), substring(column, 2))
+    esc(paste0(tolower(substr(column, 1, 1)), substring(column, 2)))
   }
   figure <- function(el) {
     spec <- switch(
@@ -1348,7 +1372,7 @@ conv_quality <- function(ctx, elements) {
         }
       )
     )
-    report_figure(spec[[3]](), spec[[1]], spec[[2]], height = 340)
+    part(el, report_figure(spec[[3]](), spec[[1]], spec[[2]], height = 340))
   }
   paste0(
     '<div class="grid2">',
@@ -1365,7 +1389,7 @@ conv_quality <- function(ctx, elements) {
   )
 }
 
-conv_plate_maps <- function(ctx, elements) {
+conv_plate_maps <- function(ctx, elements, part) {
   raw <- ctx$result_list$hits_summary
   view <- ctx$view$plates
   variables <- c(
@@ -1420,7 +1444,7 @@ conv_plate_maps <- function(ctx, elements) {
           t
         })
       }
-      report_figure(plot, labels[[el]], height = 330, built = TRUE)
+      part(el, report_figure(plot, labels[[el]], height = 330, built = TRUE))
     },
     character(1)
   )
@@ -1466,8 +1490,8 @@ conv_hits_table <- function(ctx) {
 
 # The elements of the Deconvolution report for the samples of this result, from
 # the result itself: the run's database may have moved or changed since.
-# `add(label, run)` adds a step of the report.
-conv_decon_steps <- function(ctx, elements, add) {
+# `add(label, run)` adds a step of the report, `part` is that of report_parts().
+conv_decon_steps <- function(ctx, elements, add, part) {
   has <- function(id) id %in% elements
   runs <- ctx$result_list$deconvolution
   samples <- intersect(ctx$key$samples, names(runs))
@@ -1500,18 +1524,18 @@ conv_decon_steps <- function(ctx, elements, add) {
           if (length(samples) == 1) "" else "s"
         ),
         if (has("decon_results")) {
-          paste0(
+          part("decon_results", paste0(
             decon_tiles(res$table),
             decon_results_table(res$table, title = "Sample results")
-          )
+          ))
         },
-        if (has("decon_peaks")) decon_peaks_table(res$peaks)
+        if (has("decon_peaks")) part("decon_peaks", decon_peaks_table(res$peaks))
       )
     })
   }
   if (has("decon_metrics")) {
     add("Average metrics", function() {
-      decon_metrics(mean_decon_metrics(statistics()), length(samples))
+      part("decon_metrics", decon_metrics(statistics(), length(samples)))
     })
   }
   kinds <- c("planar", "cubic")[c(has("decon_planar"), has("decon_cubic"))]
@@ -1522,9 +1546,9 @@ conv_decon_steps <- function(ctx, elements, add) {
   # A few at a time, so the progress moves and Cancel works
   for (chunk in chunks(samples, 24)) {
     local({
-      part <- chunk
+      ids <- chunk
       add("Reading the spectra", function() {
-        for (s in part) {
+        for (s in ids) {
           d <- scale_spectrum(runs[[s]]$mass, runs[[s]]$peaks)
           if (!is.null(d)) {
             spectra[[s]] <- thin_spectrum(d, 4000)
@@ -1539,12 +1563,12 @@ conv_decon_steps <- function(ctx, elements, add) {
       kind <- kind
       add(paste("All spectra,", kind), function() {
         data <- mget(samples, spectra, ifnotfound = list(NULL))
-        decon_overlay(
+        part(paste0("decon_", kind), decon_overlay(
           data,
           kind,
           # A sample has one colour in the whole report
           colors = sample_level_colors(ctx$key, "Samples", samples)
-        )
+        ))
       })
     })
   }
@@ -1626,6 +1650,9 @@ conv_masses <- function(ctx, choices) {
       )
     )
   })
+  if (!length(parts)) {
+    return("")
+  }
   paste0(
     "<h3 class=\"group\">Declared masses</h3>",
     "<p>Declared masses and the number of samples in which each was detected.</p>",

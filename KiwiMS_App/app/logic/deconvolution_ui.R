@@ -345,9 +345,6 @@ spectrum_settings <- function(ns) {
 # deconvolution_status_controls()
 #' @export
 deconvolution_results_ui <- function(ns, state = NULL) {
-  # Deliberate delay to show spinner
-  Sys.sleep(1)
-
   card(
     class = "main-card",
     card_body(

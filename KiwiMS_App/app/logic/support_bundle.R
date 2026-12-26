@@ -5,6 +5,11 @@
 # chosen, e.g. one that crashed), the launcher log, versions and settings.
 # No analysis data: no declaration tables, results or measurements.
 #
+# Users send it to people outside their organisation. The Windows account, the
+# computer and its domain are therefore masked in every file, and what is in
+# the package is listed for the user in three places that have to agree with
+# this file: the Help dialog (main.R), README.md and the README.txt below.
+#
 # A session is one start of KiwiMS; its logs are in a folder of its own (see
 # logging.R). Files still being written are taken as they are at that moment,
 # R's own console output flushed first. An earlier session has ended, so its
@@ -16,8 +21,21 @@ box::use(
   app / logic / helper_functions[get_kiwims_version],
   app /
     logic /
-    logging[get_log, get_log_dir, get_session_dir, session_dir_pattern],
-  app / logic / user_settings[read_user_settings],
+    logging[
+      get_log,
+      get_log_dir,
+      get_session_dir,
+      read_tail,
+      session_dir_pattern,
+    ],
+  app /
+    logic /
+    user_settings[
+      active_settings_profile,
+      list_settings_profiles,
+      read_user_settings,
+      unidec_conf_file,
+    ],
 )
 
 # Sessions offered to choose from, newest first
@@ -62,32 +80,18 @@ session_log_of <- function(path) {
 # version: ..." when offline, which KiwiMS handles.
 r_error_pattern <- "^(Error|Fehler)(:| in .* :)( |$)|^Warning: Error in "
 
-# Whether `file` has a line matching `pattern`. Read in chunks: a console log
-# grows to many MB over long deconvolutions, and the error that ended a
-# session is at its end. Read only what exists: a session never opened in a
-# browser has no session log, and readLines() warns about it - logr would log
-# each warning.
+# How much of the end of each log is searched for errors. Opening the Help
+# dialog searches the logs of every session it offers, and a console log grows
+# to about 100 MB over long deconvolutions. The error that ended a session is
+# at its end, and one KiwiMS survived is in the session log too, which seldom
+# reaches this size.
+error_search_bytes <- 1024^2
+
+# Whether the end of `file` has a line matching `pattern`; FALSE without the
+# file (a session never opened in a browser has no session log)
 file_has <- function(file, pattern) {
-  if (!file.exists(file) || dir.exists(file)) {
-    return(FALSE)
-  }
-  con <- tryCatch(file(file, open = "r", encoding = "UTF-8"), error = function(e) NULL)
-  if (is.null(con)) {
-    return(FALSE)
-  }
-  on.exit(close(con))
-  repeat {
-    lines <- tryCatch(
-      readLines(con, n = 20000, warn = FALSE),
-      error = function(e) character(0)
-    )
-    if (!length(lines)) {
-      return(FALSE)
-    }
-    if (any(grepl(pattern, lines, useBytes = TRUE))) {
-      return(TRUE)
-    }
-  }
+  tail <- read_tail(file, error_search_bytes)
+  any(grepl(pattern, tail$lines, useBytes = TRUE))
 }
 
 # Whether a session logged an error: an [ERROR] line in its session log, an
@@ -194,6 +198,65 @@ session_choices <- function(sessions = list_log_sessions()) {
   stats::setNames(sessions$path, labels)
 }
 
+# mask_identity(): `lines` without the account, computer and domain name ----
+# The names are replaced where they stand as a word of their own, in any case,
+# and so is whatever folder follows "Users" in a path: the profile folder can
+# be named unlike the account, or be shortened ("MARIAN~1"). Names of one or
+# two characters are masked in paths only, as they would match all over a log.
+# Bytes are compared, so a log in another encoding than UTF-8 cannot stop it.
+#' @export
+mask_identity <- function(
+  lines,
+  account = c(Sys.info()[c("user", "login", "effective_user")], Sys.getenv("USERNAME")),
+  computer = c(Sys.info()["nodename"], Sys.getenv("COMPUTERNAME")),
+  domain = c(Sys.info()["udomain"], Sys.getenv(c("USERDOMAIN", "USERDNSDOMAIN")))
+) {
+  lines <- gsub(
+    "([\\\\/]Users[\\\\/]+)[^\\\\/:*?\"<>|]+(?=[\\\\/])",
+    "\\1<account>",
+    lines,
+    ignore.case = TRUE,
+    perl = TRUE,
+    useBytes = TRUE
+  )
+  mask <- function(lines, names, label) {
+    names <- as.character(names)
+    names <- names[!is.na(names) & nchar(names) > 2 & names != "unknown"]
+    # Comparing bytes ignores the case of A to Z only
+    names <- c(names, toupper(names), tolower(names))
+    # The installer's log is partly in the Windows code page
+    names <- c(enc2utf8(names), iconv(names, to = "latin1"))
+    names <- names[!is.na(names)]
+    Encoding(names) <- "bytes"
+    names <- unique(names)
+    # The longest first, as one may be part of another
+    for (name in names[order(-nchar(names, "bytes"))]) {
+      word <- gsub("([^[:alnum:]])", "\\\\\\1", name, useBytes = TRUE)
+      lines <- gsub(
+        paste0("(?<![[:alnum:]])", word, "(?![[:alnum:]])"),
+        label,
+        lines,
+        ignore.case = TRUE,
+        perl = TRUE,
+        useBytes = TRUE
+      )
+    }
+    lines
+  }
+  lines <- mask(lines, account, "<account>")
+  lines <- mask(lines, computer, "<computer>")
+  lines <- mask(lines, domain, "<domain>")
+  Encoding(lines) <- "UTF-8"
+  lines
+}
+
+write_masked <- function(lines, path) {
+  con <- file(path, open = "wb")
+  on.exit(close(con))
+  writeLines(mask_identity(lines), con, useBytes = TRUE)
+}
+
+# Copies of the text `files` in `dir`, masked. Returns those made.
 copy_into <- function(files, dir) {
   files <- files[file.exists(files) & !dir.exists(files)]
   if (!length(files)) {
@@ -201,15 +264,41 @@ copy_into <- function(files, dir) {
   }
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   target <- file.path(dir, basename(files))
-  ok <- file.copy(files, target, overwrite = TRUE, copy.date = TRUE)
+  ok <- vapply(
+    seq_along(files),
+    function(i) {
+      tryCatch(
+        {
+          write_masked(readLines(files[i], warn = FALSE, skipNul = TRUE), target[i])
+          Sys.setFileTime(target[i], file.mtime(files[i]))
+          TRUE
+        },
+        error = function(e) FALSE
+      )
+    },
+    logical(1)
+  )
   target[ok]
 }
 
 write_text <- function(lines, path) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  con <- file(path, open = "w", encoding = "UTF-8")
-  on.exit(close(con))
-  writeLines(as.character(lines), con)
+  write_masked(enc2utf8(as.character(lines)), path)
+}
+
+# Every settings profile and which one is active. The author name for reports
+# is a person's, so only whether there is one is told.
+settings_profiles <- function() {
+  names <- list_settings_profiles()
+  profiles <- lapply(names, function(name) {
+    s <- read_user_settings(name)
+    if (length(s$report_author) && any(nzchar(s$report_author))) {
+      s$report_author <- "<removed>"
+    }
+    s
+  })
+  names(profiles) <- names
+  list(active = active_settings_profile(), profiles = profiles)
 }
 
 system_info <- function(session, client = NULL) {
@@ -320,11 +409,19 @@ write_support_bundle <- function(
   copy_into(setup_log(), file.path(staging, "installer"))
 
   write_text(system_info(session, client), file.path(staging, "system", "info.txt"))
-  settings <- tryCatch(read_user_settings(), error = function(e) NULL)
+  settings <- tryCatch(settings_profiles(), error = function(e) NULL)
   if (!is.null(settings)) {
     write_text(
       jsonlite::toJSON(settings, auto_unbox = TRUE, pretty = TRUE, null = "null"),
       file.path(staging, "system", "settings.json")
+    )
+  }
+  # The base UniDec configuration, when one is set
+  conf <- unidec_conf_file()
+  if (nzchar(conf)) {
+    write_text(
+      readLines(conf, warn = FALSE),
+      file.path(staging, "system", "unidec_base_conf.dat")
     )
   }
 
@@ -341,15 +438,25 @@ write_support_bundle <- function(
       "          launcher.log             the launcher's lines for this start",
       "          deconvolution_*.log      output of each deconvolution run",
       "                                   (*_workers.log: of its workers)",
-      "system    versions, operating system, browser, KiwiMS settings",
+      "system    info.txt       versions, installation folder, operating",
+      "                         system, time zone, browser, R packages",
+      "          settings.json  the KiwiMS settings, every profile",
+      "          unidec_base_conf.dat  the base UniDec configuration (when",
+      "                         one is set)",
       "installer kiwims_setup.log: the last installation and how long its",
       "          first-start warm-up took (when the log exists)",
       "",
-      "The logs name files, folders and samples. A deconvolution's logs also",
-      "note how long each sample took and how the computer ran it: on mains",
-      "or battery, its power settings, and whether the input and result",
-      "folders are local, on a network or synced by OneDrive - the kind of",
-      "folder only, not its path. No analysis or measurement data is included."
+      "The logs and settings name your files, folders (with their full path)",
+      "and samples, and can name proteins and compounds. A deconvolution's",
+      "logs also note how long each sample took and how the computer ran it:",
+      "on mains or battery, its power settings, and whether the input and",
+      "result folders are local, on a network or synced by OneDrive.",
+      "",
+      "Your Windows account name, computer name and domain are replaced by",
+      "<account>, <computer> and <domain>, and the author name for reports is",
+      "left out. A name that is part of another word (Smith in 'SmithLab') is",
+      "not recognised. Everything here is text: read it before sending it.",
+      "No analysis or measurement data is included."
     ),
     file.path(staging, "README.txt")
   )
