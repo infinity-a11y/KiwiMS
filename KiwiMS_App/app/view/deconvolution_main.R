@@ -815,12 +815,10 @@ server <- function(
             style = "color:#5cb85c; flex-shrink:0;",
             shiny$icon("folder-open")
           ),
-          shiny$HTML(paste(
-            "<code style='cursor:pointer;'>",
-            "Saved in:",
-            display_path,
-            "</code>"
-          ))
+          shiny$tags$code(
+            style = "cursor:pointer;",
+            paste("Saved in:", display_path)
+          )
         ),
         "Click to open in File Explorer",
         placement = "bottom"
@@ -2496,7 +2494,8 @@ server <- function(
           "<div style='margin-top:6px; max-height:150px; overflow-y:auto;",
           " border:1px solid #ddd; border-radius:4px; padding:6px; background:#f8f8f8;'>",
           "<div style='font-family:monospace; font-size:0.9em;'>",
-          paste(items, collapse = "<br>"),
+          # Names read from a config file or folder, not markup
+          paste(htmltools::htmlEscape(items), collapse = "<br>"),
           "</div></div></details>"
         )
       }
@@ -2581,7 +2580,7 @@ server <- function(
             message <- shiny$p(shiny$HTML(paste0(
               "<b>Single target file selected</b><br><br>",
               "<span style='white-space:nowrap;'>",
-              basename(dir_path_msg),
+              htmltools::htmlEscape(basename(dir_path_msg)),
               "</span>",
               " is queried for deconvolution."
             )))
