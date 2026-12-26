@@ -2,10 +2,16 @@
 
 box::use(
   app/logic/support_bundle[
+    mask_identity,
     session_choices,
     session_has_errors,
     session_start,
     write_support_bundle,
+  ],
+  app/logic/user_settings[
+    get_default_user_settings,
+    save_unidec_conf,
+    save_user_settings,
   ],
 )
 
@@ -64,6 +70,84 @@ test_that("the support package holds the logs of the session chosen, and no anal
   expect_true("Session: KiwiMS_2026-10-21_id1234" %in% info)
   kiwims <- info[seq(which(info == "== KiwiMS ==") + 1, which(info == "== System ==") - 1)]
   expect_true(any(grepl("^version: [0-9]", kiwims)))
+})
+
+test_that("account, computer and domain are masked in every form", {
+  mask <- function(x) {
+    mask_identity(x, account = "M\u00fcller", computer = "LAB-PC1", domain = "CORP")
+  }
+  expect_identical(mask("C:\\Users\\M\u00fcller\\x"), "C:\\Users\\<account>\\x")
+  # The profile folder is named unlike the account, or shortened
+  expect_identical(mask("d: C:/Users/Max Muster/data"), "d: C:/Users/<account>/data")
+  expect_identical(mask("C:\\USERS\\MLLER~1\\Temp"), "C:\\USERS\\<account>\\Temp")
+  # Escaped, as in settings.json
+  expect_identical(mask("\"C:\\\\Users\\\\bob\\\\x\""), "\"C:\\\\Users\\\\<account>\\\\x\"")
+  expect_identical(mask("Machine: lab-pc1 corp\\M\u00dcLLER"), "Machine: <computer> <domain>\\<account>")
+  # Not within another word
+  expect_identical(mask("LAB-PC12, corporate"), "LAB-PC12, corporate")
+  # The Windows code page
+  latin1 <- iconv("by M\u00fcller", "UTF-8", "latin1")
+  Encoding(latin1) <- "unknown"
+  expect_identical(mask(latin1), "by <account>")
+})
+
+test_that("the package holds every profile and the base configuration, without names", {
+  withr::local_envvar(
+    LOCALAPPDATA = withr::local_tempdir(),
+    USERNAME = "j.doe",
+    COMPUTERNAME = "LAB-PC1",
+    USERDOMAIN = "CORPNET"
+  )
+  withr::local_dir(kiwims_app_root())
+  s <- get_default_user_settings()
+  s$report_author <- "Jane Doe"
+  s$deconv_input_dir <- "C:/Users/j.doe/data"
+  save_user_settings(utils::modifyList(s, list(peak_tolerance = 9)), "Intact")
+  save_user_settings(s, "Denatured")
+  save_unidec_conf(withr::local_tempfile(lines = "mzsig 0.85"), ".mine.dat")
+  dir <- fake_session_dir(withr::local_tempdir(), "1234")
+  cat(
+    "User Name: j.doe on LAB-PC1.CORPNET\nInput: C:\\Users\\j.doe\\data\n",
+    file = file.path(dir, "console.log"),
+    append = TRUE
+  )
+
+  zipfile <- file.path(withr::local_tempdir(), "support.zip")
+  write_support_bundle(zipfile, session = dir)
+  out <- withr::local_tempdir()
+  zip::unzip(zipfile, exdir = out)
+
+  settings <- jsonlite::fromJSON(file.path(out, "system", "settings.json"))
+  expect_identical(settings$active, "Denatured")
+  expect_setequal(names(settings$profiles), c("Default", "Intact", "Denatured"))
+  expect_equal(settings$profiles$Intact$peak_tolerance, 9)
+  expect_identical(settings$profiles$Intact$deconv_input_dir, "C:/Users/<account>/data")
+  expect_identical(
+    readLines(file.path(out, "system", "unidec_base_conf.dat")),
+    "mzsig 0.85"
+  )
+  console <- readLines(file.path(out, "session", "console.log"))
+  expect_true("User Name: <account> on <computer>.<domain>" %in% console)
+
+  # No file of the package names them, nor the account the test runs under
+  names <- c("j.doe", "Jane Doe", "LAB-PC1", "CORPNET", Sys.info()[["nodename"]])
+  for (file in list.files(out, recursive = TRUE, full.names = TRUE)) {
+    text <- paste(readLines(file, warn = FALSE), collapse = "\n")
+    for (name in names) {
+      expect_false(
+        grepl(tolower(name), tolower(text), fixed = TRUE),
+        info = paste(name, "in", basename(file))
+      )
+    }
+  }
+})
+
+test_that("only the end of a long log is read for errors", {
+  dir <- fake_session_dir(withr::local_tempdir(), "3690")
+  console <- file.path(dir, "console.log")
+  # Beyond what is read: 100 MB logs froze the app when Help was opened
+  writeLines(c("Error: long ago", rep("Checking progress", 150000)), console)
+  expect_false(session_has_errors(dir))
 })
 
 test_that("a session of the earlier layout comes with the shared launch log", {
