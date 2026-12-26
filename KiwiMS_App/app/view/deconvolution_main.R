@@ -85,8 +85,21 @@ box::use(
       active_settings_profile_changed,
       update_user_setting,
       read_user_settings,
-      unidec_conf_file,
-      conf_run_copy
+      read_unidec_conf,
+      store_unidec_conf,
+      stored_unidec_conf,
+      unidec_conf_changed
+    ],
+  app /
+    logic /
+    unidec_params[
+      changed_values,
+      conf_values,
+      run_conf,
+      unidec_defaults,
+      unidec_params,
+      unidec_problem,
+      unidec_values
     ],
   app / logic / conversion_functions[multiple_spectra],
   app / logic / palette[sample_colors],
@@ -96,7 +109,8 @@ box::use(
       deconvolution_results_ui,
       deconvolution_init_ui,
       deconv_param_defaults,
-      deconv_param_settings
+      deconv_param_settings,
+      unidec_params_dialog
     ],
   app /
     logic /
@@ -109,7 +123,9 @@ box::use(
       ms_duplicate_samples,
       describe_duplicate_samples
     ],
-  app / logic / ui_components[key, shortcut, status_line, with_spinner]
+  app /
+    logic /
+    ui_components[key, save_button, shortcut, status_line, with_spinner]
 )
 
 #' @export
@@ -537,11 +553,13 @@ server <- function(
       })
     })
 
-    # Update the text input when the output path or input path changes
+    # Update the text input when the output path or input path changes, and
+    # after a reset, when the database of the last run has taken the name
     shiny$observeEvent(
       list(
         deconvolution_sidebar_vars$targetpath(),
-        deconvolution_sidebar_vars$dir()
+        deconvolution_sidebar_vars$dir(),
+        reset_button()
       ),
       {
         suggested <- smart_analysis_name()
@@ -597,6 +615,7 @@ server <- function(
         }
       }
       session_params(NULL)
+      use_stored_conf()
       shinyWidgets::show_toast(
         "Parameters reset to their defaults",
         text = NULL,
@@ -606,6 +625,158 @@ server <- function(
       )
     })
 
+    ### UniDec configuration and further parameters ----
+    # The base configuration of the next run, list(name, lines) or NULL: the
+    # stored one, unless another was loaded for this session
+    unidec_conf <- shiny$reactiveVal(shiny$isolate(stored_unidec_conf()))
+
+    # The parameters of unidec_params.R. Kept here and not read from the
+    # inputs, as those of the dialog exist only while it is open.
+    unidec <- shiny$reactiveVal(unidec_values(
+      conf_values(shiny$isolate(unidec_conf())$lines),
+      read_user_settings()$deconv_unidec
+    ))
+
+    set_unidec <- function(values) {
+      unidec(values)
+      for (p in unidec_params) {
+        id <- paste0("ud_", p$key)
+        if (is.null(p$choices)) {
+          shiny$updateNumericInput(session, id, value = values[[p$key]])
+        } else {
+          shiny$updateSelectInput(session, id, selected = values[[p$key]])
+        }
+      }
+    }
+
+    use_stored_conf <- function() {
+      conf <- stored_unidec_conf()
+      unidec_conf(conf)
+      set_unidec(unidec_values(
+        conf_values(conf$lines),
+        read_user_settings()$deconv_unidec
+      ))
+    }
+    shiny$observeEvent(
+      list(unidec_conf_changed(), active_settings_profile_changed()),
+      use_stored_conf(),
+      ignoreInit = TRUE
+    )
+
+    lapply(names(unidec_params), function(key) {
+      id <- paste0("ud_", key)
+      shiny$observeEvent(
+        input[[id]],
+        {
+          value <- suppressWarnings(as.numeric(input[[id]]))
+          # A blank field is UniDec's default
+          if (is.na(value)) {
+            value <- unidec_defaults[[key]]
+          }
+          values <- unidec()
+          values[[key]] <- value
+          unidec(values)
+        },
+        ignoreInit = TRUE
+      )
+      shiny$observeEvent(input[[paste0("save_", id, "_btn")]], {
+        saved <- read_user_settings()$deconv_unidec
+        saved[[key]] <- unidec()[[key]]
+        update_user_setting("deconv_unidec", saved)
+        shinyWidgets::show_toast(
+          paste("Default saved:", unidec_params[[key]]$label),
+          text = NULL,
+          type = "success",
+          timer = 3000,
+          timerProgressBar = TRUE
+        )
+      })
+    })
+
+    shiny$observeEvent(
+      input$more_params,
+      shiny$showModal(unidec_params_dialog(ns, unidec()))
+    )
+
+    # A refused file leaves the configuration as it was, but its name in the
+    # file input
+    conf_refused <- shiny$reactiveVal(0L)
+
+    output$conf_ui <- shiny$renderUI({
+      conf_refused()
+      unidec_conf_changed()
+      conf <- unidec_conf()
+      save <- save_button(ns, "save_conf_btn")
+      clear <- shiny$actionButton(
+        ns("clear_conf_btn"),
+        NULL,
+        icon = shiny$icon("xmark"),
+        class = "icon-button",
+        `aria-label` = "Remove UniDec configuration"
+      )
+      shiny$tagList(
+        tooltip(
+          shiny$fileInput(
+            ns("conf_file"),
+            NULL,
+            accept = c(".dat", ".txt"),
+            buttonLabel = "UniDec config",
+            placeholder = conf$name %||% "None"
+          ),
+          paste(
+            "Optional _conf.dat of UniDec, for its parameters under Edit",
+            "advanced settings. The ranges, the peak parameters and the sample",
+            "rate stay as set here."
+          ),
+          placement = "bottom"
+        ),
+        if (!is.null(conf)) {
+          shiny$tagList(
+            if (identical(conf, stored_unidec_conf())) disabled(save) else save,
+            tooltip(clear, "Remove", placement = "top")
+          )
+        }
+      )
+    })
+
+    shiny$observeEvent(input$conf_file, {
+      lines <- read_unidec_conf(input$conf_file$datapath)
+      if (!length(lines)) {
+        shinyWidgets::show_toast(
+          "No UniDec parameters found in that file; it was not applied.",
+          text = NULL,
+          type = "error",
+          timer = 4000,
+          timerProgressBar = TRUE
+        )
+        conf_refused(conf_refused() + 1L)
+        return()
+      }
+      unidec_conf(list(name = input$conf_file$name, lines = lines))
+      set_unidec(unidec_values(
+        read_user_settings()$deconv_unidec,
+        conf_values(lines)
+      ))
+    })
+
+    shiny$observeEvent(input$save_conf_btn, {
+      conf <- unidec_conf()
+      store_unidec_conf(conf$lines, conf$name)
+      shinyWidgets::show_toast(
+        "UniDec configuration saved as default",
+        text = NULL,
+        type = "success",
+        timer = 3000,
+        timerProgressBar = TRUE
+      )
+    })
+
+    # For this session; the stored one is cleared in the Settings
+    shiny$observeEvent(input$clear_conf_btn, {
+      unidec_conf(NULL)
+      set_unidec(unidec_values(read_user_settings()$deconv_unidec))
+    })
+
     ### Deconvolution interface (init or running, one output) ----
     output$deconvolution_ui <- shiny$renderUI({
       # The form is built from the stored settings, so rebuild it when the
@@ -613,8 +784,8 @@ server <- function(
       active_settings_profile_changed()
       deconvolution_init_ui(
         ns,
-        analysis_name_default = shiny$isolate(smart_analysis_name()),
-        values = shiny$isolate(session_params())
+        values = shiny$isolate(session_params()),
+        unidec = shiny$isolate(unidec())
       )
     })
 
@@ -625,12 +796,12 @@ server <- function(
         !is.null(deconvolution_sidebar_vars$dir()) &&
         length(deconvolution_sidebar_vars$dir()) > 0
       if (!files_ok) {
-        return("Select target file(s) from the sidebar to start ...")
+        return("Select an input to start ...")
       }
 
       target <- deconvolution_sidebar_vars$targetpath()
       if (is.null(target) || length(target) == 0 || !nzchar(target)) {
-        return("Select an output path from the sidebar to start ...")
+        return("Select an output path to start ...")
       }
 
       if (!is.null(input$startz) && !is.null(input$endz)) {
@@ -720,16 +891,17 @@ server <- function(
         }
       }
 
-      name_problem <- analysis_name_problem(analysis_name())
-      if (!is.null(name_problem)) {
-        return(name_problem)
+      problem <- unidec_problem(unidec()) %||%
+        analysis_name_problem(analysis_name())
+      if (!is.null(problem)) {
+        return(problem)
       }
 
       sel <- deconvolution_sidebar_vars$selected()
       if (!is.null(sel) && sel == "folder") {
         dir_path <- deconvolution_sidebar_vars$dir()
         if (length(dir_path) == 0 || !nzchar(dir_path)) {
-          return("Select target file(s) from the sidebar to start ...")
+          return("Select an input to start ...")
         }
         is_raw_itself <- is_ms_input(dir_path)
         if (!is_raw_itself && length(list_ms_inputs(dir_path)) == 0) {
@@ -1112,7 +1284,7 @@ server <- function(
         ns("deconvolute_start"),
         "Start",
         icon = shiny$icon("circle-play"),
-        class = "btn-primary"
+        class = "btn-primary btn-lg w-100"
       )
       if (!is.null(deconv_validation_msg())) disabled(btn) else btn
     })
@@ -1994,7 +2166,10 @@ server <- function(
               list(rows = metrics_fn(), caption = metrics_caption)
             },
             if (!isFALSE(input$spectrum_params)) {
-              list(rows = decon_param_rows(run_params), caption = "Parameters")
+              list(
+                rows = decon_param_rows(run_params, brief = TRUE),
+                caption = "Parameters"
+              )
             }
           )
         )
@@ -2853,12 +3028,15 @@ server <- function(
           # Blank bounds stay NA (open window); NULL would break data.frame().
           time_start = input$time_start %||% NA_real_,
           time_end = input$time_end %||% NA_real_,
-          # Base UniDec configuration this run imports, "" when none is set
-          # (Settings > Deconvolution Input Values). Copied next to config.rds
-          # first: the run reads it per sample in a detached process, while an
-          # upload or Clear in the still-open Settings modal deletes the
-          # original out from under it.
-          conf_file = conf_run_copy(unidec_conf_file(), temp)
+          # The configuration this run imports, "" for UniDec's defaults; its
+          # name and the further parameters changed are for the results
+          conf_file = run_conf(unidec_conf()$lines, unidec(), temp),
+          conf_name = unidec_conf()$name %||% "",
+          unidec = paste(
+            names(changed_values(unidec())),
+            changed_values(unidec()),
+            collapse = "\n"
+          )
         ),
         dirs = raw_dirs,
         selected = run_selected
@@ -3127,8 +3305,8 @@ server <- function(
           active_settings_profile_changed()
           deconvolution_init_ui(
             ns,
-            analysis_name_default = smart_analysis_name(),
-            values = shiny$isolate(session_params())
+            values = shiny$isolate(session_params()),
+            unidec = shiny$isolate(unidec())
           )
         })
 

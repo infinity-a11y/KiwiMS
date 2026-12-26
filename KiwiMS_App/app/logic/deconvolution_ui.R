@@ -14,6 +14,7 @@ box::use(
   app /
     logic /
     ui_components[card_grid, panel, result_card, save_button],
+  app / logic / unidec_params[unidec_params],
   app / logic / user_settings[read_user_settings],
 )
 
@@ -69,6 +70,78 @@ param_row <- function(ns, id, label, field, advanced = FALSE, hint = NULL) {
   )
 }
 
+# Further UniDec parameters (unidec_params.R): those of one group, each with
+# its value from `values`. In the cards they are shown with "Edit advanced
+# settings" only.
+unidec_rows <- function(ns, group, values, class = "param-extra") {
+  lapply(
+    Filter(function(p) p$group == group, unidec_params),
+    function(p) {
+      id <- paste0("ud_", p$key)
+      field <- if (is.null(p$choices)) {
+        shiny$numericInput(
+          ns(id),
+          NULL,
+          value = values[[p$key]],
+          min = p$min,
+          max = p$max,
+          step = p$step
+        )
+      } else {
+        shiny$selectInput(
+          ns(id),
+          NULL,
+          choices = p$choices,
+          selected = values[[p$key]]
+        )
+      }
+      htmltools::tagAppendAttributes(
+        param_row(
+          ns,
+          id,
+          p$label,
+          field,
+          hint = sprintf("%s (UniDec: %s)", p$hint, p$key)
+        ),
+        class = class
+      )
+    }
+  )
+}
+
+# The parameters that have no place in the cards
+#' @export
+unidec_params_dialog <- function(ns, values) {
+  groups <- c("Charge assignment", "Data preparation", "Mass spectrum")
+  shiny$modalDialog(
+    title = "More UniDec Parameters",
+    size = "xl",
+    easyClose = TRUE,
+    footer = shiny$modalButton("Close"),
+    shiny$div(
+      class = "param-sections",
+      lapply(groups, function(group) {
+        shiny$div(
+          shiny$h6(group),
+          unidec_rows(ns, group, values, class = NULL)
+        )
+      })
+    )
+  )
+}
+
+# Name of the analysis, where it will be saved, and Start: the last section of
+# the sidebar. Its outputs and inputs belong to the main module.
+#' @export
+deconvolution_start_ui <- function(ns) {
+  shiny$div(
+    class = "sidebar-section start-section",
+    shiny$textInput(ns("analysis_name"), "Analysis"),
+    shiny$uiOutput(ns("analysis_name_feedback")),
+    shiny$uiOutput(ns("deconvolute_start_ui"))
+  )
+}
+
 # A card of parameters; `hint` explains its title on hover
 param_card <- function(ns, title, hint, help, ...) {
   result_card(
@@ -84,12 +157,9 @@ param_card <- function(ns, title, hint, help, ...) {
 # Deconvolution initiation interface
 # `values`: the parameters as last entered in this session, so that a
 # re-render (reset, end of a run) does not throw the user's input away.
+# `unidec`: the values of the further parameters.
 #' @export
-deconvolution_init_ui <- function(
-  ns,
-  analysis_name_default = "",
-  values = NULL
-) {
+deconvolution_init_ui <- function(ns, values = NULL, unidec) {
   defaults <- deconv_param_defaults(values)
   number <- function(id, label, min, max, step, advanced = FALSE) {
     param_row(
@@ -116,18 +186,18 @@ deconvolution_init_ui <- function(
       gap = 0,
       shiny$div(
         class = "toolbar",
-        shiny$tags$ol(
-          class = "instructions",
-          shiny$tags$li(
-            "Use the sidebar to select the sample(s) for processing \u2014",
-            "Thermo .raw files, Waters .raw folders, mzML or mzXML."
-          ),
-          shiny$tags$li(
-            "Check and configure parameters in the main panel and start",
-            "deconvolution."
-          )
-        ),
+        shiny$uiOutput(ns("conf_ui"), class = "conf-picker"),
         shiny$checkboxInput(ns("show_advanced"), "Edit advanced settings"),
+        tooltip(
+          shiny$actionButton(
+            ns("more_params"),
+            "More parameters",
+            icon = shiny$icon("sliders"),
+            class = "param-extra"
+          ),
+          "UniDec parameters rarely changed for intact proteins",
+          placement = "top"
+        ),
         tooltip(
           shiny$actionButton(
             ns("reset_params"),
@@ -146,7 +216,8 @@ deconvolution_init_ui <- function(
           "The charge states UniDec may assign to the peaks of the m/z spectrum.",
           "charge_range_tooltip_bttn",
           number("startz", "Low", 1, 200, 1),
-          number("endz", "High", 1, 200, 1)
+          number("endz", "High", 1, 200, 1),
+          unidec_rows(ns, "charge", unidec)
         ),
         param_card(
           ns,
@@ -154,7 +225,8 @@ deconvolution_init_ui <- function(
           "The masses the deconvoluted spectrum may contain.",
           "mass_range_tooltip_bttn",
           number("masslb", "Low", 1, 2000000, 1),
-          number("massub", "High", 1, 2000000, 1)
+          number("massub", "High", 1, 2000000, 1),
+          unidec_rows(ns, "mass", unidec)
         ),
         param_card(
           ns,
@@ -191,38 +263,30 @@ deconvolution_init_ui <- function(
           "The m/z window of the measured spectrum that is deconvoluted.",
           "mz_range_tooltip_bttn",
           number("minmz", "Low", 1, 100000, 0.1),
-          number("maxmz", "High", 1, 100000, 0.1)
+          number("maxmz", "High", 1, 100000, 0.1),
+          unidec_rows(ns, "mz", unidec)
         ),
         param_card(
           ns,
-          "Retention time [min]",
+          "Retention time and data preparation",
           paste(
             "Scans within this window are summed for deconvolution. Leave a",
             "field blank to read from the first or to the last scan; both blank",
             "uses the whole acquisition."
           ),
           "retention_time_tooltip_bttn",
-          number("time_start", "Start", 0, 100, 0.05),
-          number("time_end", "End", 0, 100, 0.05)
+          number("time_start", "Start [min]", 0, 100, 0.05),
+          number("time_end", "End [min]", 0, 100, 0.05),
+          unidec_rows(ns, "scans", unidec)
         ),
         param_card(
           ns,
-          "Sample Rate (Resolution)",
-          "Spacing of the mass axis of the deconvoluted spectrum.",
+          "Resolution and peak shape",
+          "The mass axis of the deconvoluted spectrum, and the peaks expected in the m/z spectrum.",
           "sample_rate_tooltip_bttn",
-          number("massbins", "Size [Da]", 0.1, 10, 0.1, TRUE)
+          number("massbins", "Sample rate [Da]", 0.1, 10, 0.1, TRUE),
+          unidec_rows(ns, "resolution", unidec)
         )
-      ),
-      shiny$div(
-        class = "toolbar toolbar-bottom",
-        shiny$textInput(
-          ns("analysis_name"),
-          "Analysis Name",
-          placeholder = analysis_name_default,
-          value = analysis_name_default
-        ),
-        shiny$uiOutput(ns("analysis_name_feedback")),
-        shiny$uiOutput(ns("deconvolute_start_ui"))
       )
     )
   )

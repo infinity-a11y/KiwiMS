@@ -31,6 +31,7 @@ box::use(
   app / logic / conversion_constants[run_limits],
   app / logic / ms_formats[ms_sample_base],
   app / logic / palette[ramp_colorscale, status_colors],
+  app / logic / unidec_params[conf_values, unidec_labels],
 )
 
 # db_with_retry(): BEGIN IMMEDIATE + body + COMMIT with R-level retry ----
@@ -3700,9 +3701,10 @@ mean_decon_metrics <- function(rows) {
 # `params` is the one-row data.frame of the start form's values the run was
 # launched with (config$params in deconvolution_main.R), so it holds for
 # every spectrum of the run. Labelled and grouped as the start form shows
-# them. Returns data.frame(Parameter, Value).
+# them. Returns data.frame(Parameter, Value). `brief` counts the further UniDec
+# parameters changed instead of listing them, for the room beside a spectrum.
 #' @export
-decon_param_rows <- function(params) {
+decon_param_rows <- function(params, brief = FALSE) {
   if (is.null(params) || !is.data.frame(params) || nrow(params) == 0) {
     return(data.frame(Parameter = character(0), Value = character(0)))
   }
@@ -3761,13 +3763,30 @@ decon_param_rows <- function(params) {
   # The rest of UniDec's parameters came from a base configuration, if the run
   # had one; name it so the table says where the values not listed above are
   # from (user_settings.R).
-  conf <- as.character(params[["conf_file"]][1])
+  conf <- as.character((params[["conf_name"]] %||% params[["conf_file"]])[1])
   if (length(conf) == 1L && !is.na(conf) && nzchar(conf)) {
     rows <- rbind(
       rows,
       data.frame(
         Parameter = "Base Configuration",
         Value = basename(conf),
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+  # Further UniDec parameters that differ from its defaults
+  extra <- unidec_labels(conf_values(
+    strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
+  ))
+  if (brief && length(extra)) {
+    extra <- c("Further Parameters" = paste(length(extra), "changed"))
+  }
+  if (length(extra)) {
+    rows <- rbind(
+      rows,
+      data.frame(
+        Parameter = names(extra),
+        Value = unname(extra),
         stringsAsFactors = FALSE
       )
     )

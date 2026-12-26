@@ -13,7 +13,7 @@ box::use(
   app /
     logic /
     main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
-  app / logic / deconvolution_ui[deconv_param_settings],
+  app / logic / deconvolution_ui[deconv_param_settings, deconvolution_start_ui],
   app / logic / ui_components[status_line, with_spinner, workspace],
   app / logic / update_check[fetch_remote_version, update_state],
   app / view / conversion_main,
@@ -41,6 +41,7 @@ box::use(
       unidec_conf_file,
       save_unidec_conf,
       clear_unidec_conf,
+      unidec_conf_changed,
       ADD_SETTINGS_PROFILE,
       DEFAULT_SETTINGS_PROFILE,
       active_settings_profile,
@@ -1813,7 +1814,10 @@ ui <- function(id) {
       gap = 0,
       workspace(
         "Deconvolution",
-        deconvolution_sidebar$ui(ns("deconvolution_pars")),
+        deconvolution_sidebar$ui(
+          ns("deconvolution_pars"),
+          start = deconvolution_start_ui(shiny$NS(ns("deconvolution_main")))
+        ),
         deconvolution_main$ui(ns("deconvolution_main"))
       ),
       workspace(
@@ -2647,9 +2651,10 @@ server <- function(id) {
       }
       # The base configuration lives in this section too, so resetting it has
       # to drop the uploaded file as well -- otherwise it keeps applying to
-      # every run after the operator has reset back to UniDec's defaults.
+      # every run after the operator has reset back to UniDec's defaults. The
+      # same goes for the further parameters saved in the main view.
+      update_user_setting("deconv_unidec", list())
       clear_unidec_conf()
-      conf_changed(conf_changed() + 1L)
     }
 
     do_reset_conv <- function() {
@@ -2902,11 +2907,9 @@ server <- function(id) {
 
     # Base UniDec configuration. Upload and clear take effect at once rather
     # than on Save, because the file lives beside the settings list, not in it
-    # (user_settings.R); conf_changed() is what redraws this cell.
-    conf_changed <- shiny$reactiveVal(0L)
-
+    # (user_settings.R); unidec_conf_changed() is what redraws this cell.
     output$settings_conf_file_display <- shiny$renderUI({
-      conf_changed()
+      unidec_conf_changed()
       active <- unidec_conf_file()
       if (!nzchar(active)) {
         return(status_line("info", "UniDec defaults"))
@@ -2925,7 +2928,6 @@ server <- function(id) {
     shiny$observeEvent(input$settings_conf_file, {
       upload <- input$settings_conf_file
       stored <- save_unidec_conf(upload$datapath, upload$name)
-      conf_changed(conf_changed() + 1L)
       if (!nzchar(stored)) {
         show_toast(
           title = "No UniDec parameters found in that file; it was not applied.",
@@ -2949,10 +2951,7 @@ server <- function(id) {
       }
     })
 
-    shiny$observeEvent(input$clear_conf_file, {
-      clear_unidec_conf()
-      conf_changed(conf_changed() + 1L)
-    })
+    shiny$observeEvent(input$clear_conf_file, clear_unidec_conf())
 
     # Live feedback for the other fields. `problem` returns what is wrong with
     # a value, NULL if nothing is; an `optional` field may be blank.

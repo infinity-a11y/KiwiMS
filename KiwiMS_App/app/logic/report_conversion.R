@@ -73,6 +73,7 @@ box::use(
       spectrum_plot
     ],
   app / logic / conversion_constants[hit_preference_rules],
+  app / logic / unidec_params[unidec_defaults],
   app /
     logic /
     report[
@@ -1719,6 +1720,8 @@ conv_decon_params <- function(result_list) {
   if (is.null(config) || !is.data.frame(config) || !nrow(config)) {
     return(NULL)
   }
+  keys <- intersect(names(unidec_defaults), names(config))
+  config$unidec <- paste(keys, unlist(config[1, keys]), collapse = "\n")
   rows <- decon_param_rows(config)
   rows[rows$Parameter != "Retention Time [min]", , drop = FALSE]
 }

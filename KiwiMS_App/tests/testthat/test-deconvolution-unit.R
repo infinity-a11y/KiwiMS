@@ -634,6 +634,11 @@ test_that("decon_param_rows labels the run's settings like the start form", {
     named$Value[named$Parameter == "Base Configuration"],
     "native_conf.dat"
   )
+
+  # Further UniDec parameters: listed, or counted where room is short
+  params$unidec <- "psfun 1\nmzsig 1.2"
+  expect_equal(tail(decon_param_rows(params)$Value, 2), c("Lorentzian", "1.2"))
+  expect_equal(tail(decon_param_rows(params, brief = TRUE)$Value, 1), "2 changed")
 })
 
 test_that("spectrum_plot draws at display resolution: 1 Da, or 0.1 m/z raw", {

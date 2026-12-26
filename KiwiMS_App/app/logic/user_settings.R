@@ -4,6 +4,7 @@
 
 box::use(
   app / logic / conversion_constants[kinetics_settings],
+  app / logic / unidec_params[conf_values],
   shiny[isolate, reactiveVal],
 )
 
@@ -56,6 +57,9 @@ get_default_user_settings <- function() {
     # about the rate noise predicts.
     deconv_peakthresh = 0.05,
     deconv_massbins = 0.5,
+    # Values of further UniDec parameters saved as default, by their key in a
+    # conf.dat (unidec_params.R)
+    deconv_unidec = list(),
     deconv_keep_raw_output = FALSE,
     deconv_input_dir = "",
     # Kinetics fitting thresholds (conversion_constants.R documents what each
@@ -525,6 +529,20 @@ sanitize_unidec_conf <- function(lines) {
   vapply(parts[keep], paste, character(1L), collapse = " ")
 }
 
+# read_unidec_conf(): The usable lines of an uploaded conf.dat ----
+# None when it is not one, or unreadable. A conf.dat is a few kB of text; anything far larger is refused
+# before it is read into memory.
+#' @export
+read_unidec_conf <- function(src) {
+  if (!file.exists(src) || file.size(src) > 1e6) {
+    return(character(0))
+  }
+  tryCatch(
+    sanitize_unidec_conf(readLines(src, warn = FALSE)),
+    error = function(e) character(0)
+  )
+}
+
 # unidec_conf_file(): Path of the active base configuration, "" if none ----
 #' @export
 unidec_conf_file <- function() {
@@ -540,22 +558,44 @@ unidec_conf_file <- function() {
   if (length(f)) f[1] else ""
 }
 
+# stored_unidec_conf(): The active base configuration, NULL if none ----
+#' @export
+stored_unidec_conf <- function() {
+  file <- unidec_conf_file()
+  if (nzchar(file)) {
+    list(name = basename(file), lines = readLines(file, warn = FALSE))
+  }
+}
+
+# Counts the changes of the stored base configuration, for the settings and
+# the deconvolution interface to follow each other
+unidec_conf_revision <- reactiveVal(0L)
+
+#' @export
+unidec_conf_changed <- function() {
+  unidec_conf_revision()
+}
+
 # save_unidec_conf(): Store an uploaded conf.dat as the base configuration ----
 # Returns the stored path, or "" when the file holds nothing usable (not a
 # conf.dat, or unreadable) so the caller can report it.
 #' @export
 save_unidec_conf <- function(src, name = basename(src)) {
-  # A conf.dat is a few kB of text; anything far larger is not one, and is
-  # refused before it is read into memory.
-  if (!file.exists(src) || file.size(src) > 1e6) {
-    return("")
-  }
-  kept <- tryCatch(
-    sanitize_unidec_conf(readLines(src, warn = FALSE)),
-    error = function(e) character(0)
-  )
+  store_unidec_conf(read_unidec_conf(src), name)
+}
+
+#' @export
+store_unidec_conf <- function(kept, name) {
   if (!length(kept)) {
     return("")
+  }
+  # What is saved last applies: single parameters saved before give way
+  saved <- read_user_settings()$deconv_unidec
+  if (any(names(saved) %in% names(conf_values(kept)))) {
+    update_user_setting(
+      "deconv_unidec",
+      saved[!names(saved) %in% names(conf_values(kept))]
+    )
   }
   unlink(unidec_conf_dir(), recursive = TRUE)
   dir.create(unidec_conf_dir(), recursive = TRUE, showWarnings = FALSE)
@@ -564,26 +604,12 @@ save_unidec_conf <- function(src, name = basename(src)) {
     gsub("[^A-Za-z0-9._-]", "_", basename(name))
   )
   writeLines(kept, dest)
+  unidec_conf_revision(isolate(unidec_conf_revision()) + 1L)
   dest
-}
-
-# conf_run_copy(): Snapshot of the base configuration for one run ----
-# A run reads the file per sample, in a detached process, while the Settings
-# modal stays open -- and an upload or Clear there deletes the stored file.
-# Copying it into the run's own folder keeps the run on the configuration it
-# started with. `run_dir` has to be the caller's own: tempdir() is shared by
-# every browser tab of the R process, so runs started from two tabs would
-# overwrite each other's copy there. Returns "" when there is none.
-#' @export
-conf_run_copy <- function(src, run_dir = tempdir()) {
-  if (!length(src) || !nzchar(src) || !file.exists(src)) {
-    return("")
-  }
-  dest <- file.path(run_dir, "unidec_base_conf.dat")
-  if (file.copy(src, dest, overwrite = TRUE)) dest else src
 }
 
 #' @export
 clear_unidec_conf <- function() {
   unlink(unidec_conf_dir(), recursive = TRUE)
+  unidec_conf_revision(isolate(unidec_conf_revision()) + 1L)
 }

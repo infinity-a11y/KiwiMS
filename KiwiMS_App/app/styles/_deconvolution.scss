@@ -1,13 +1,5 @@
 // Parameters ----
 
-.instructions {
-  flex: 1 1 24rem;
-  margin: 0;
-  padding-left: 1.2rem;
-  align-self: center;
-  font-size: 0.9rem;
-}
-
 // Label, field and save button of each parameter in line with the others
 .param-card > .card-body {
   justify-content: center;
@@ -21,16 +13,70 @@
   width: min(100%, 32rem);
   margin-inline: auto;
   padding: 0.35rem 1rem;
+
+  .shiny-input-container {
+    margin: 0;
+  }
 }
 
-// Where the analysis will be saved: scrolls rather than pushing Start away
-.toolbar #app-deconvolution_main-analysis_name_feedback {
-  display: block;
-  flex: 3 1 16rem;
-  min-width: 0;
+.deconvolution-init:not(:has([id$="-show_advanced"]:checked)) .param-extra {
+  display: none;
+}
+
+// The configuration file with its save and remove buttons
+.conf-picker {
+  display: flex;
+  flex: 1 1 18rem;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 34rem;
+  margin-right: auto;
+}
+
+// Sections of the dialog, side by side where there is room
+.param-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
+  gap: 0.75rem 1.5rem;
+
+  .param-row {
+    width: 100%;
+    padding-inline: 0;
+  }
+}
+
+// Name and Start stay in view at the end of the sidebar
+.start-section {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  border-top: 1px solid rgb(53 53 122 / 45%);
+  border-bottom: 0;
+  padding-top: 0.75rem;
+  background: var(--kiwi-sage);
+
+  // Label and name in one line
+  .shiny-input-container {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .control-label {
+    margin: 0;
+    font-weight: 600;
+    color: inherit;
+  }
+
+  .btn {
+    min-height: 2.8rem;
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
 
   pre {
-    min-height: 2.2rem;
+    padding: 0.3rem 0.5rem;
+    font-size: 0.75rem;
   }
 }
 

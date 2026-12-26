@@ -584,20 +584,22 @@ decon_spectrum_page <- function() {
     help_section(
       "Base Configuration",
       shiny::p(
-        "The deconvolution form and the Settings cover the UniDec parameters ",
-        "a binding analysis usually needs. Every other one — the last four ",
-        "metrics above among them — keeps its UniDec default unless a base ",
-        "configuration is set under Settings → Deconvolution Input Values → ",
-        "Base configuration."
+        "The deconvolution form shows the parameters a binding analysis usually ",
+        "needs. Edit advanced settings adds further UniDec parameters, the ",
+        "last four metrics above among them, and More parameters the rarely ",
+        "changed ones. Each starts from its UniDec default."
       ),
       shiny::p(
-        "It takes a UniDec _conf.dat, the file UniDec writes beside its ",
-        "results, and imports it as the starting configuration of every ",
-        "sample of a run. The parameters the app shows are then set on top of ",
-        "it, so they win wherever both name the same parameter; a field left ",
-        "blank keeps the imported value. Only one file is kept, it applies as ",
-        "soon as it is uploaded, and Clear — or resetting the section — ",
-        "returns every run to the UniDec defaults."
+        "They can also come from a UniDec _conf.dat, the file UniDec writes ",
+        "beside its results: load it with UniDec config above the form, and ",
+        "save it there to apply it in later sessions as well. It fills the ",
+        "advanced parameters. The ranges, the peak parameters and the sample ",
+        "rate stay as set in the form."
+      ),
+      shiny::p(
+        "The saved file is also listed under Settings → Deconvolution Input ",
+        "Values → Base configuration. Only one is kept, and Clear, or ",
+        "resetting the section, returns to the UniDec defaults."
       ),
       shiny::p(
         "Lines whose parameter UniDec does not know, and lines naming a file ",

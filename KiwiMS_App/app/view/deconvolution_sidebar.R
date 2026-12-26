@@ -62,8 +62,9 @@ path_field <- function(ns, check, button, save, path, hint) {
   )
 }
 
+# `start`: the last section, deconvolution_start_ui()
 #' @export
-ui <- function(id) {
+ui <- function(id, start) {
   ns <- NS(id)
 
   workspace_sidebar(
@@ -91,7 +92,8 @@ ui <- function(id) {
         "Select the output path for deconvolution results"
       )
     ),
-    uiOutput(ns("config_status_ui"))
+    uiOutput(ns("config_status_ui")),
+    start
   )
 }
 

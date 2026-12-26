@@ -147,6 +147,7 @@ code {
   line-height: 1.5;
   color: var(--kiwi-ink);
   text-overflow: ellipsis;
+  color-scheme: light; // the arrows of a number field, black otherwise
 }
 
 .form-control:focus,

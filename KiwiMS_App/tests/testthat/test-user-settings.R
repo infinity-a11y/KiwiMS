@@ -16,7 +16,8 @@ box::use(
     save_unidec_conf,
     unidec_conf_file,
     update_user_setting,
-    conf_run_copy,
+    clear_unidec_conf,
+    stored_unidec_conf,
     resolve_kinetics_settings,
     save_user_settings,
     set_active_settings_profile,
@@ -182,16 +183,14 @@ test_that("a file with nothing usable sanitises to nothing", {
   expect_length(sanitize_unidec_conf(c("", "hello world", "<html>")), 0)
 })
 
-test_that("a run copies the base configuration out of the settings folder", {
-  src <- withr::local_tempfile(lines = "mzsig 0.85")
-  run_dir <- withr::local_tempdir()
-  copied <- conf_run_copy(src, run_dir)
-  expect_identical(copied, file.path(run_dir, "unidec_base_conf.dat"))
-  # The run keeps its copy when the stored file is replaced or cleared
-  unlink(src)
-  expect_true(file.exists(copied))
-  expect_identical(conf_run_copy("", run_dir), "")
-  expect_identical(conf_run_copy(src, run_dir), "")
+test_that("saving a base configuration replaces single parameters saved before", {
+  update_user_setting("deconv_unidec", list(mzsig = 2, numit = 50))
+  src <- withr::local_tempfile(lines = c("mzsig 0.5", "zzsig 1"))
+  save_unidec_conf(src, "a_conf.dat")
+  expect_identical(read_user_settings()$deconv_unidec, list(numit = 50))
+  expect_identical(stored_unidec_conf()$lines, c("mzsig 0.5", "zzsig 1"))
+  clear_unidec_conf()
+  expect_null(stored_unidec_conf())
 })
 
 test_that("a stored version is replaced by the current one", {
