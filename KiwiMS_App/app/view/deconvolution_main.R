@@ -3416,7 +3416,11 @@ server <- function(
         )
       )
 
-      delay(2000, runjs("App.smartScroll('deconvolution_main-logtext')"))
+      # Once the dialog is on the page
+      delay(
+        500,
+        runjs(sprintf("App.smartScroll('%s')", ns("logtext")))
+      )
     })
 
     #### Save log ----
