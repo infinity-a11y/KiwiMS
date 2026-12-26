@@ -632,99 +632,142 @@ server <- function(
           # Accumulate messages for protocol log snapshot
           log_lines <- character(0)
 
+          # Anything the run throws would otherwise escape the observer and
+          # tear the session down, leaving the spinner turning on a dead page.
+          # Shiny's own silent errors (req(), validate()) must still pass.
+          run_error <- NULL
+
           # Add hits
-          withCallingHandlers(
-            expr = {
-              # Ambiguities the run resolves by rule, stated up front
-              log_mass_ambiguities(ambiguities, input$peak_tolerance)
+          tryCatch(
+            withCallingHandlers(
+              expr = {
+                # Ambiguities the run resolves by rule, stated up front
+                log_mass_ambiguities(ambiguities, input$peak_tolerance)
 
-              result_with_hits <- add_hits(
-                conversion_main_vars$input_list()$result,
-                sample_table = conversion_main_vars$input_list()$Samples_Table,
-                protein_table = conversion_main_vars$input_list()$Protein_Table,
-                compound_table = conversion_main_vars$input_list()$Compound_Table,
-                peak_tolerance = input$peak_tolerance,
-                max_multiples = input$max_multiples,
-                session = session,
-                ns = ns,
-                kinact_ki = isTRUE(input$run_kinact_ki),
-                config = config_file(),
-                preference = preference
-              )
-              # The Sample View has a column for every stoichiometry searched
-              result_with_hits$max_multiples <- input$max_multiples
-
-              # What the run was started with. The inputs can be changed
-              # afterwards (a settings profile re-renders them), so the report
-              # and every later reader take the settings from here.
-              result_with_hits$settings <- list(
-                peak_tolerance = input$peak_tolerance,
-                max_multiples = input$max_multiples,
-                hit_preference = preference,
-                kinact_ki = isTRUE(input$run_kinact_ki),
-                config_filename = config_filename(),
-                run_time = Sys.time()
-              )
-
-              result_with_hits$hits_summary <- summarize_hits(
-                result_with_hits,
-                sample_table = conversion_main_vars$input_list()$Samples_Table
-              )
-
-              if (sum(!is.na(result_with_hits$hits_summary$Compound)) == 0) {
-                no_hits_found <- TRUE
-                message(
-                  "No hits detected — result interface will not be loaded.\n"
-                )
-              }
-
-              # If kinact/KI analysis is set to be performed
-              if (!no_hits_found && input$run_kinact_ki) {
-                message(paste("COMPUTING BINDING KINETICS\n  │"))
-
-                # Get concentration and time units
-                conc_time <- names(
-                  result_with_hits$hits_summary
-                )[unlist(sapply(
-                  c("Concentration", "Time"),
-                  grep,
-                  names(result_with_hits$hits_summary)
-                ))]
-                units <- gsub("Concentration |Time |\\[|\\]", "", conc_time)
-                names(units) <- c("Concentration", "Time")
-
-                # k_obs and kinact/KI per protein-compound complex, each
-                # logged with the concentrations and time points of its own
-                # samples; the complex picker of the Results Menu chooses the
-                # one shown
-                result_with_hits$kinetics <- complex_kinetics(
-                  result_with_hits$hits_summary,
+                result_with_hits <- add_hits(
+                  conversion_main_vars$input_list()$result,
                   sample_table = conversion_main_vars$input_list()$Samples_Table,
-                  conc_time = conc_time,
-                  units = units
+                  protein_table = conversion_main_vars$input_list()$Protein_Table,
+                  compound_table = conversion_main_vars$input_list()$Compound_Table,
+                  peak_tolerance = input$peak_tolerance,
+                  max_multiples = input$max_multiples,
+                  session = session,
+                  ns = ns,
+                  kinact_ki = isTRUE(input$run_kinact_ki),
+                  config = config_file(),
+                  preference = preference
+                )
+                # The Sample View has a column for every stoichiometry searched
+                result_with_hits$max_multiples <- input$max_multiples
+
+                # What the run was started with. The inputs can be changed
+                # afterwards (a settings profile re-renders them), so the report
+                # and every later reader take the settings from here.
+                result_with_hits$settings <- list(
+                  peak_tolerance = input$peak_tolerance,
+                  max_multiples = input$max_multiples,
+                  hit_preference = preference,
+                  kinact_ki = isTRUE(input$run_kinact_ki),
+                  config_filename = config_filename(),
+                  run_time = Sys.time()
                 )
 
-                # Every concentration of a complex skipped or failed to
-                # converge leaves it without k_obs; the reason was logged above
-                kinact_ki_check <- any(vapply(
-                  result_with_hits$kinetics,
-                  function(k) !is.null(k$binding_kobs_result),
-                  logical(1)
-                ))
-                kinact_ki_available(kinact_ki_check)
-                result_with_hits <- add_proteoform_fit(
-                  select_complex_kinetics(result_with_hits),
-                  conc_time = conc_time,
-                  units = units
+                result_with_hits$hits_summary <- summarize_hits(
+                  result_with_hits,
+                  sample_table = conversion_main_vars$input_list()$Samples_Table
                 )
+
+                if (sum(!is.na(result_with_hits$hits_summary$Compound)) == 0) {
+                  no_hits_found <- TRUE
+                  message(
+                    "No hits detected — result interface will not be loaded.\n"
+                  )
+                }
+
+                # If kinact/KI analysis is set to be performed
+                if (!no_hits_found && input$run_kinact_ki) {
+                  message(paste("COMPUTING BINDING KINETICS\n  │"))
+
+                  # Get concentration and time units
+                  conc_time <- names(
+                    result_with_hits$hits_summary
+                  )[unlist(sapply(
+                    c("Concentration", "Time"),
+                    grep,
+                    names(result_with_hits$hits_summary)
+                  ))]
+                  units <- gsub("Concentration |Time |\\[|\\]", "", conc_time)
+                  names(units) <- c("Concentration", "Time")
+
+                  # k_obs and kinact/KI per protein-compound complex, each
+                  # logged with the concentrations and time points of its own
+                  # samples; the complex picker of the Results Menu chooses the
+                  # one shown
+                  result_with_hits$kinetics <- complex_kinetics(
+                    result_with_hits$hits_summary,
+                    sample_table = conversion_main_vars$input_list()$Samples_Table,
+                    conc_time = conc_time,
+                    units = units
+                  )
+
+                  # Every concentration of a complex skipped or failed to
+                  # converge leaves it without k_obs; the reason was logged above
+                  kinact_ki_check <- any(vapply(
+                    result_with_hits$kinetics,
+                    function(k) !is.null(k$binding_kobs_result),
+                    logical(1)
+                  ))
+                  kinact_ki_available(kinact_ki_check)
+                  result_with_hits <- add_proteoform_fit(
+                    select_complex_kinetics(result_with_hits),
+                    conc_time = conc_time,
+                    units = units
+                  )
+                }
+              },
+              message = function(m) {
+                clean_msg <- gsub("\n", "<br>", m$message)
+                log_lines <<- c(log_lines, clean_msg)
+                invokeRestart("muffleMessage")
               }
-            },
-            message = function(m) {
-              clean_msg <- gsub("\n", "<br>", m$message)
-              log_lines <<- c(log_lines, clean_msg)
-              invokeRestart("muffleMessage")
-            }
+            ),
+            shiny.silent.error = function(e) stop(e),
+            error = function(e) run_error <<- conditionMessage(e)
           )
+
+          if (!is.null(run_error)) {
+            # Failed run: back to where Start was pressed, with the protocol
+            # log of what did run kept for download
+            write_log(paste("Conversion failed -", run_error), level = "ERROR")
+            console_log_snapshot(paste(log_lines, collapse = ""))
+            # A half-computed kinetics is no result to offer
+            kinact_ki_available(FALSE)
+
+            shinyjs::enable("run_kinact_ki")
+            shinyjs::removeClass(
+              selector = ".checkbox",
+              class = "checkbox-disable"
+            )
+            shinyjs::enable("peak_tolerance")
+            shinyjs::enable("max_multiples")
+            toggle_hit_preference(TRUE)
+            shiny::updateActionButton(
+              session = session,
+              "run_binding_analysis",
+              label = "Start",
+              icon = shiny::icon("play"),
+              disabled = FALSE
+            )
+            analysis_running(FALSE)
+            shinyWidgets::show_toast(
+              title = "Conversion failed",
+              text = run_error,
+              type = "error",
+              timer = 8000,
+              timerProgressBar = TRUE
+            )
+            return(invisible(NULL))
+          }
 
           if (no_hits_found) {
             # No hits — log, re-enable inputs, stay in declaration

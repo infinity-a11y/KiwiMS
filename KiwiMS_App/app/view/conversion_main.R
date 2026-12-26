@@ -1112,8 +1112,12 @@ server <- function(
         # Moved out of the upload folder, which Shiny deletes when the session
         # ends: a page reloaded after a dropped connection keeps the results
         # (session_restore.R), and the conversion reads them from here
-        kept_dir <- file.path(tempdir(), "kiwims_uploads")
-        dir.create(kept_dir, showWarnings = FALSE)
+        # One folder per session, as tempdir() is per R process and shared by
+        # every tab. Not the session folder the run files use: that one is
+        # removed when the session ends, and these results have to outlive it
+        # for the reload above.
+        kept_dir <- file.path(tempdir(), "kiwims_uploads", session$token)
+        dir.create(kept_dir, showWarnings = FALSE, recursive = TRUE)
         kept_path <- file.path(
           kept_dir,
           paste0(basename(tempfile("result_")), ".", file_ext)
@@ -2434,17 +2438,11 @@ server <- function(
       if (is.null(conversion_vars$modified_results)) {
         result_list <- kinetics_result_list()
       } else {
-        # Block UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "block";'
-        ))
-
-        Sys.sleep(1)
-
+        # No overlay here: putting it up and sleeping a second to let it
+        # appear blocked the same process, so it could never be sent. The
+        # release stays, for an overlay a button's onclick put up.
         result_list <- conversion_vars$modified_results
 
-        # Unblock UI
         unblock_ui()
       }
 
