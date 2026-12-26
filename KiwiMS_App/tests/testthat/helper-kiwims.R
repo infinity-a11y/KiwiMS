@@ -19,6 +19,55 @@ kiwims_app_root <- local({
 
 options(box.path = kiwims_app_root())
 
+# The tests need the packages of the app itself, all in renv.lock. One that is
+# missing has to stop the run: testthat reports a test file whose imports fail
+# for that reason as skipped, so the whole suite passed without its report and
+# support package tests on a machine that lacked logr.
+local({
+  lock <- jsonlite::fromJSON(
+    file.path(kiwims_app_root(), "renv.lock"),
+    simplifyVector = FALSE
+  )
+  packages <- names(lock$Packages)
+  installed <- vapply(
+    packages,
+    function(p) nzchar(system.file(package = p)),
+    logical(1)
+  )
+  missing <- packages[!installed]
+  if (length(missing)) {
+    stop(
+      "Packages of renv.lock not installed: ",
+      paste(missing, collapse = ", "),
+      ". Run renv::restore() in KiwiMS_App first.",
+      call. = FALSE
+    )
+  }
+})
+
+# The fixtures hold characters such as the micro sign, which a C locale (many
+# CI runners, LC_ALL=C) cannot represent: the tests then fail with
+# "unable to translate ... to a wide string". The environment variable is for
+# the subprocesses some tests start.
+local({
+  utf8 <- function() isTRUE(l10n_info()[["UTF-8"]])
+  for (name in c("C.UTF-8", "en_US.UTF-8")) {
+    if (utf8()) {
+      return()
+    }
+    if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", name)))) {
+      Sys.setenv(LC_ALL = name)
+    }
+  }
+  if (!utf8()) {
+    stop(
+      "The tests need a UTF-8 locale, and none could be set. ",
+      "Start R with LC_ALL set to one, e.g. LC_ALL=C.UTF-8.",
+      call. = FALSE
+    )
+  }
+})
+
 # The test data live outside the repository: see tests/reference_data and
 # helper-reference-data.R.
 

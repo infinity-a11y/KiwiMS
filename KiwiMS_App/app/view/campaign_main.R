@@ -13,8 +13,7 @@
 # it rather than erroring or showing a blank card.
 
 box::use(
-  bslib[card, card_body, card_header, layout_column_wrap, nav_item,
-        nav_panel, navset_card_tab, tooltip, value_box],
+  bslib[as_fill_item, card, card_body, layout_column_wrap, nav_panel],
   DT[DTOutput, datatable, renderDT],
   NGLVieweR,
   plotly[plotlyOutput, renderPlotly],
@@ -26,7 +25,6 @@ box::use(
     downloadButton,
     downloadHandler,
     fileInput,
-    h4,
     h5,
     icon,
     isolate,
@@ -47,12 +45,11 @@ box::use(
     removeModal,
     span,
     tagList,
-    tags,
     textInput,
     textAreaInput,
     uiOutput,
   ],
-  shinyWidgets[show_toast],
+  shinyWidgets[pickerInput, pickerOptions, show_toast],
   stats[setNames],
 )
 
@@ -127,6 +124,15 @@ box::use(
   app / logic / help_pages[campaign_help],
   app / logic / logging[write_log],
   app / logic / palette[dark_background],
+  app / logic / ui_components[
+    card_grid,
+    help_button,
+    panel,
+    result_card,
+    status_line,
+    sym,
+    tabset,
+  ],
   app / logic / user_settings[read_user_settings, user_settings_changed],
 )
 
@@ -138,10 +144,9 @@ box::use(
 ui <- function(id) {
   ns <- NS(id)
 
-  div(
-    class = "campaign-main",
+  tagList(
     uiOutput(ns("no_campaign")),
-    uiOutput(ns("panels"))
+    uiOutput(ns("panels"), fill = TRUE)
   )
 }
 
@@ -174,16 +179,11 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       if (has_campaign()) {
         return(NULL)
       }
-      div(
-        class = "campaign-placeholder",
-        h4("No campaign open"),
-        p(paste(
-          "A screening campaign collects the plates run against one target,",
-          "so their compounds can be ranked against each other."
-        )),
-        p(tags$em(
-          "Create a new campaign or open an existing one from the sidebar."
-        ))
+      empty_note(
+        "No campaign open",
+        "A screening campaign collects the plates run against one target,",
+        "so their compounds can be ranked against each other.",
+        "Create a new campaign or open an existing one from the sidebar."
       )
     })
 
@@ -223,23 +223,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       if (is.null(id)) {
         return(NULL)
       }
-      tooltip(
-        div(
-          class = "tooltip-bttn campaign-help",
-          tags$button(
-            type = "button",
-            class = "btn",
-            `aria-label` = "Help",
-            onclick = sprintf(
-              "Shiny.setInputValue('%s', Math.random(), {priority: 'event'});",
-              ns(id)
-            ),
-            icon("circle-question")
-          )
-        ),
-        "Help",
-        placement = "bottom"
-      )
+      help_button(ns, id)
     })
 
     bind_help(input, campaign_help)
@@ -251,23 +235,26 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       counts <- campaign_counts(path())
       progress <- campaign_progress(path())
 
-      # No showcase icon on any of them. bslib scales a showcase to fill a
-      # third of the box, which made five boxes as tall as the plot below
-      # them to say five numbers. These also absorb the sidebar's old
-      # Contents list, so each count is in one place rather than two.
-      layout_column_wrap(
-        width = "165px",
-        fill = FALSE,
-        class = "campaign-counts",
-        value_box(title = "Targets", value = counts$targets),
-        value_box(title = "Library", value = counts$compounds),
-        value_box(title = "Plates planned", value = counts$plates),
-        value_box(title = "Experiments", value = counts$experiments),
-        value_box(
-          title = "Compounds measured",
-          value = counts$compounds_measured
-        ),
-        value_box(title = "kinact/KI fits", value = progress$fits)
+      stat <- function(title, value) {
+        result_card(
+          ns,
+          title,
+          div(class = "stat stat-value", value),
+          class = "stat-card",
+          full_screen = FALSE
+        )
+      }
+      card_grid(
+        col_widths = rep(4, 6),
+        stat("Targets", counts$targets),
+        stat("Compounds in Library", counts$compounds),
+        stat("Compounds Measured", counts$compounds_measured),
+        stat("Plates Planned", counts$plates),
+        stat("Experiments", counts$experiments),
+        stat(
+          span(sym("k", "inact"), "/", sym("K", "I"), "Fits"),
+          progress$fits
+        )
       )
     })
 
@@ -282,9 +269,9 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       tick()
       pr <- campaign_progress(path())
       if (!pr$library_compounds) {
-        return(p(tags$em(
+        return(p(
           "Import a compound library to see how far the campaign has got."
-        )))
+        ))
       }
       p(sprintf(
         "%d of %d compounds measured (%.1f %%); %d remaining.",
@@ -346,26 +333,25 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         size = "l",
         easyClose = FALSE,
         div(
-          textInput(ns("ed_name"), "Name", value = row$name,
-                    width = "100%"),
+          textInput(ns("ed_name"), "Name", value = row$name),
           layout_column_wrap(
             width = "200px",
             selectInput(
               ns("ed_role"), "Role",
               choices = c("Primary target" = "primary",
                           "Counter-screen" = "counterscreen"),
-              selected = row$role, width = "100%"
+              selected = row$role
             ),
             textInput(ns("ed_uniprot"), "UniProt",
-                      value = na_blank(row$uniprot), width = "100%"),
+                      value = na_blank(row$uniprot)),
             textInput(ns("ed_gene"), "Gene",
-                      value = na_blank(row$gene), width = "100%"),
+                      value = na_blank(row$gene)),
             textInput(ns("ed_mass"), "Measured mass(es)",
-                      value = na_blank(row$declared_masses), width = "100%")
+                      value = na_blank(row$declared_masses))
           ),
-          textAreaInput(ns("ed_notes"), "Notes", width = "100%",
+          textAreaInput(ns("ed_notes"), "Notes",
                         height = "70px", value = na_blank(row$notes)),
-          p(class = "campaign-note", paste(
+          p(class = "small text-muted mb-0", paste(
             "The sequence and the structure are not editable. Either one",
             "changes which residues are candidate sites, so replacing the",
             "target is clearer than editing it in place."
@@ -426,7 +412,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           p(sprintf(
             "\"%s\" and its candidate sites will be removed.", row$name
           )),
-          p(class = "campaign-note", paste(
+          p(class = "small text-muted mb-0", paste(
             "Plates and experiments that named this target keep their rows",
             "and their results; only the link to the target is cleared."
           ))
@@ -466,45 +452,40 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       tick()
       tg <- campaign_query(path(), "SELECT * FROM target ORDER BY target_id")
       if (!nrow(tg)) {
-        return(div(
-          class = "campaign-empty",
-          p("No target yet."),
-          p(tags$em(paste(
-            "A campaign is defined by what it screens against.",
-            "Add the protein, with its sequence if you have it."
-          )))
+        return(empty_note(
+          "No target yet",
+          "A campaign is defined by what it screens against.",
+          "Add the protein, with its sequence if you have it."
         ))
       }
 
-      cards <- lapply(seq_len(nrow(tg)), function(i) {
+      lapply(seq_len(nrow(tg)), function(i) {
         row <- tg[i, ]
         seq_txt <- row$sequence
         n_cys <- if (isTruthy(seq_txt)) count_residues(seq_txt, "C") else NA
         mass <- if (isTruthy(seq_txt)) sequence_mass(seq_txt) else NA_real_
 
-        card(
-          card_header(row$name),
-          card_body(
-            div(
-              class = "target-facts",
-              fact("Role", row$role),
-              fact("UniProt", row$uniprot),
-              fact("Residues", row$sequence_length),
-              fact("Cysteines", n_cys),
-              fact(
-                "Sequence mass",
-                if (is.na(mass)) NA else sprintf("%.1f Da", mass)
-              ),
-              fact("Declared mass", row$declared_masses)
+        div(
+          class = "campaign-target",
+          h5(row$name),
+          div(
+            class = "info-rows",
+            fact("Role", row$role),
+            fact("UniProt", row$uniprot),
+            fact("Residues", row$sequence_length),
+            fact("Cysteines", n_cys),
+            fact(
+              "Sequence mass",
+              if (is.na(mass)) NA else sprintf("%.1f Da", mass)
             ),
-            if (isTruthy(seq_txt) && !is.na(mass) &&
-                  isTruthy(row$declared_masses)) {
-              mass_note(mass, row$declared_masses)
-            }
-          )
+            fact("Declared mass", row$declared_masses)
+          ),
+          if (isTruthy(seq_txt) && !is.na(mass) &&
+                isTruthy(row$declared_masses)) {
+            mass_note(mass, row$declared_masses)
+          }
         )
       })
-      do.call(tagList, cards)
     })
 
     output$residue_table <- renderDT({
@@ -520,7 +501,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
            FROM target_residue r JOIN target t USING (target_id)
           ORDER BY t.name, r.position"
       )
-      plain_table(res, page_length = 15)
+      plain_table(res)
     })
 
     # ---- Ligandability ----------------------------------------------------
@@ -533,20 +514,17 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     output$ligandability_controls <- renderUI({
       req(has_campaign())
       if (!has_structures()) {
-        return(div(
-          class = "campaign-empty",
-          p("No structure to score yet."),
-          p(tags$em(paste(
-            "Attach a PDB or mmCIF file to a target, and its cysteines can",
-            "be ranked by how reachable the structure makes them look."
-          )))
+        return(empty_note(
+          "No structure to score yet",
+          "Attach a PDB or mmCIF file to a target, and its cysteines can",
+          "be ranked by how reachable the structure makes them look."
         ))
       }
       found <- structure_list()
       div(
-        class = "campaign-toolbar",
+        class = "toolbar",
         selectInput(
-          ns("ligandability_target"), NULL, width = "210px",
+          ns("ligandability_target"), "Target",
           choices = setNames(found$target_id, found$name)
         ),
         actionButton(ns("score_cysteines"), "Score cysteines",
@@ -599,7 +577,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         ))
         return()
       }
-      tick(tick() + 1L)
+      bump()
       toast_ok(sprintf("%d site%s scored.", written,
                        if (written == 1L) "" else "s"))
     })
@@ -610,8 +588,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         return(NULL)
       }
       if (!nrow(found)) {
-        return(p(class = "campaign-note",
-                 "That structure contains no cysteine."))
+        return(status_line("info", "That structure contains no cysteine."))
       }
 
       # The agreement figure is the one number that says whether any of the
@@ -619,25 +596,25 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       # explains, and a low one means the file is a different protein.
       agreement <- suppressWarnings(min(found$agreement, na.rm = TRUE))
       matched <- if (!is.finite(agreement)) {
-        paste(
+        status_line("warn", paste(
           "This target has no sequence, so the structure's own residue",
           "numbers are all there is and nothing can be saved to Sites."
-        )
+        ))
       } else if (agreement < 0.9) {
-        sprintf(paste(
+        status_line("warn", sprintf(paste(
           "Only %.0f%% of the structure matches this target's sequence.",
           "Check the file is the right protein before reading the ranking."
-        ), 100 * agreement)
+        ), 100 * agreement))
       } else {
-        sprintf(
+        status_line("ok", sprintf(
           "The structure matches the sequence for %.0f%% of its residues.",
           100 * agreement
-        )
+        ))
       }
 
       tagList(
-        p(class = "campaign-note", matched),
-        p(class = "campaign-note", paste(
+        matched,
+        status_line("info", paste(
           "A rank, not a verdict.", score_method(), "scores a cysteine from",
           "how exposed its thiol is and what surrounds it, both measured",
           "from one conformation of one crystal. Cysteines already in a",
@@ -663,9 +640,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           Score = ifelse(found$disulfide, NA_real_, found$score),
           check.names = FALSE,
           stringsAsFactors = FALSE
-        ),
-        page_length = 15
-      )
+        ))
     })
 
     # ---- Structure --------------------------------------------------------
@@ -697,21 +672,21 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
       found <- structure_list()
       div(
-        class = "campaign-toolbar",
+        class = "toolbar",
         selectInput(
-          ns("structure_target"), NULL, width = "210px",
+          ns("structure_target"), "Target",
           choices = setNames(found$target_id, found$name)
         ),
         selectInput(
-          ns("structure_style"), NULL, width = "165px",
+          ns("structure_style"), "Draw as",
           choices = representation_choices()
         ),
         selectInput(
-          ns("structure_color"), NULL, width = "195px",
+          ns("structure_color"), "Color by",
           choices = color_choices()
         ),
         checkboxGroupInput(
-          ns("structure_sites"), NULL, inline = TRUE,
+          ns("structure_sites"), "Show residues", inline = TRUE,
           choices = residue_choices(), selected = "C"
         )
       )
@@ -720,19 +695,13 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     output$structure_view_ui <- renderUI({
       req(has_campaign())
       if (!has_structures()) {
-        return(div(
-          class = "campaign-empty",
-          p("No structure in this campaign yet."),
-          p(tags$em(paste(
-            "Attach a PDB or mmCIF file when you add a target. It is kept",
-            "inside the campaign file, so it travels with it."
-          )))
+        return(empty_note(
+          "No structure in this campaign yet",
+          "Attach a PDB or mmCIF file when you add a target. It is kept",
+          "inside the campaign file, so it travels with it."
         ))
       }
-      div(
-        class = "campaign-structure",
-        NGLVieweR::NGLVieweROutput(ns("structure_view"), height = "430px")
-      )
+      as_fill_item(NGLVieweR::NGLVieweROutput(ns("structure_view"), height = "100%"))
     })
 
     output$structure_view <- NGLVieweR::renderNGLVieweR({
@@ -807,34 +776,31 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         size = "l",
         easyClose = FALSE,
         div(
-          textInput(ns("tgt_name"), "Name", width = "100%",
+          textInput(ns("tgt_name"), "Name",
                     placeholder = "RACA"),
           layout_column_wrap(
             width = "200px",
             selectInput(
               ns("tgt_role"), "Role",
               choices = c("Primary target" = "primary",
-                          "Counter-screen" = "counterscreen"),
-              width = "100%"
+                          "Counter-screen" = "counterscreen")
             ),
-            textInput(ns("tgt_uniprot"), "UniProt (optional)", width = "100%"),
-            textInput(ns("tgt_gene"), "Gene (optional)", width = "100%"),
+            textInput(ns("tgt_uniprot"), "UniProt (optional)"),
+            textInput(ns("tgt_gene"), "Gene (optional)"),
             textInput(
               ns("tgt_mass"), "Measured mass(es)",
-              placeholder = "50122 or 50000/50122", width = "100%"
+              placeholder = "50122 or 50000/50122"
             )
           ),
           textAreaInput(
-            ns("tgt_sequence"), "Sequence (FASTA or plain, optional)",
-            width = "100%", height = "120px",
+            ns("tgt_sequence"), "Sequence (FASTA or plain, optional)", height = "120px",
             placeholder = ">sp|P00000|RACA_HUMAN\nMKTCCAYK..."
           ),
           fileInput(
             ns("tgt_structure"),
-            "Structure (PDB or mmCIF, optional)",
-            width = "100%", accept = structure_accept()
+            "Structure (PDB or mmCIF, optional)", accept = structure_accept()
           ),
-          p(class = "campaign-note", paste(
+          p(class = "small text-muted mb-0", paste(
             "A sequence lists every cysteine, lysine, serine, tyrosine,",
             "threonine and histidine as a candidate site. A structure file",
             "is stored in the campaign and drawn under Structure."
@@ -932,25 +898,32 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
       n <- nrow(res$compounds)
       tagList(
-        h5(sprintf("%d compound(s) ready to import", n)),
+        div(
+          class = "toolbar",
+          status_line(
+            if (n) "ok" else "warn",
+            sprintf("%d compound(s) ready to import", n)
+          ),
+          if (n) {
+            tagList(
+              textInput(
+                ns("library_name"), "Library name",
+                value = tools::file_path_sans_ext(
+                  input$library_file$name %||% ""
+                )
+              ),
+              textInput(ns("library_vendor"), "Vendor (optional)"),
+              actionButton(
+                ns("do_import"), "Import into campaign",
+                icon = icon("file-import"), class = "btn-primary"
+              )
+            )
+          }
+        ),
         if (length(res$issues)) {
           div(
-            class = "campaign-issues",
-            lapply(res$issues, function(msg) div(class = "issue", msg))
-          )
-        },
-        if (n) {
-          div(
-            textInput(
-              ns("library_name"), "Library name", width = "100%",
-              value = tools::file_path_sans_ext(input$library_file$name %||% "")
-            ),
-            textInput(ns("library_vendor"), "Vendor (optional)",
-                      width = "100%"),
-            actionButton(
-              ns("do_import"), "Import into campaign",
-              icon = icon("file-import"), class = "btn-primary"
-            )
+            class = "campaign-notes",
+            lapply(res$issues, function(msg) status_line("warn", msg))
           )
         }
       )
@@ -965,7 +938,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         names(res$compounds)
       ), drop = FALSE]
       names(show) <- pretty_names(names(show))
-      plain_table(show, page_length = 10)
+      plain_table(show)
     })
 
     observeEvent(input$do_import, {
@@ -1015,7 +988,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
            FROM compound c LEFT JOIN compound_library l USING (library_id)
           ORDER BY l.name, c.name"
       )
-      plain_table(cmp, page_length = 15)
+      plain_table(cmp)
     })
 
     # ---- The compound a library drew for itself ---------------------------
@@ -1044,13 +1017,13 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         return(NULL)
       }
       div(
-        class = "campaign-structure-controls",
+        class = "toolbar",
         selectInput(
-          ns("compound_pick"), "Compound", width = "100%",
+          ns("compound_pick"), "Compound",
           choices = setNames(cmp$compound_id, cmp$name)
         ),
         selectInput(
-          ns("compound_style"), "Draw as", width = "100%",
+          ns("compound_style"), "Draw as",
           choices = c("Ball and stick" = "ball+stick",
                       "Licorice" = "licorice",
                       "Spacefill" = "spacefill"),
@@ -1062,20 +1035,14 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     output$compound_view_ui <- renderUI({
       cmp <- drawable_compounds()
       if (!nrow(cmp)) {
-        return(div(
-          class = "campaign-empty",
-          p("No compound in this campaign carries a structure."),
-          p(tags$em(paste(
-            "Import a library from an SDF and its drawing comes with it.",
-            "A compound added by name or by SMILES has no coordinates,",
-            "and KiwiMS does not invent them."
-          )))
+        return(empty_note(
+          "No compound in this campaign carries a structure",
+          "Import a library from an SDF and its drawing comes with it.",
+          "A compound added by name or by SMILES has no coordinates,",
+          "and KiwiMS does not invent them."
         ))
       }
-      div(
-        class = "campaign-structure",
-        NGLVieweR::NGLVieweROutput(ns("compound_view"), height = "430px")
-      )
+      as_fill_item(NGLVieweR::NGLVieweROutput(ns("compound_view"), height = "100%"))
     })
 
     output$compound_view <- NGLVieweR::renderNGLVieweR({
@@ -1162,15 +1129,15 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         easyClose = FALSE,
         div(
           selectInput(
-            ns("edit_warhead"), "Warhead", width = "100%",
+            ns("edit_warhead"), "Warhead",
             choices = warhead_choices(),
             selected = current$warhead[[1]] %||% "other"
           ),
           numericInput(
             ns("edit_delta"), "Mass shift [Da], if you know it",
-            value = current$delta_mass_monoiso[[1]], width = "100%"
+            value = current$delta_mass_monoiso[[1]]
           ),
-          p(class = "campaign-note", paste(
+          p(class = "small text-muted mb-0", paste(
             "Changing the warhead recomputes the mass shift from the",
             "formula. A number typed here overrides that: a measured adduct",
             "outranks a predicted one."
@@ -1259,7 +1226,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
             "\"%s\" holds %d compound(s). Removing it removes all of them.",
             row$library_name %||% "(unnamed)", n
           )),
-          p(class = "campaign-note", paste(
+          p(class = "small text-muted mb-0", paste(
             "Experiments already registered keep their results: a",
             "measurement stores the compound's name beside the link, so it",
             "survives the compound being removed."
@@ -1340,49 +1307,47 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         path(), "SELECT name FROM compound ORDER BY name"
       )
       if (!nrow(cmp)) {
-        return(div(
-          class = "campaign-empty",
-          p("No compounds to plan with."),
-          p(tags$em("Import a library first, on the Library tab."))
+        return(empty_note(
+          "No compounds to plan with",
+          "Import a library first, in the Library area."
         ))
       }
 
       tagList(
-        selectInput(
-          ns("plan_compounds"), "Compounds",
-          choices = cmp$name, multiple = TRUE,
-          selected = utils::head(cmp$name, 8), width = "100%"
+        many_picker(
+          ns("plan_compounds"), "Compounds", cmp$name,
+          utils::head(cmp$name, 8)
         ),
         layout_column_wrap(
           width = "200px",
+          fill = FALSE,
           textInput(
             ns("plan_concs"), "Concentrations",
-            value = "100, 250, 500, 1000, 2000", width = "100%"
+            value = "100, 250, 500, 1000, 2000"
           ),
           textInput(
-            ns("plan_times"), "Time points", value = "10, 30, 60",
-            width = "100%"
+            ns("plan_times"), "Time points", value = "10, 30, 60"
           ),
           selectInput(
             ns("plan_conc_unit"), "Concentration unit",
-            choices = c("M", "mM", "\u03bcM", "nM", "pM"), selected = "nM",
-            width = "100%"
+            choices = c("M", "mM", "\u03bcM", "nM", "pM"), selected = "nM"
           ),
           selectInput(
             ns("plan_time_unit"), "Time unit",
-            choices = c("min", "s"), selected = "min", width = "100%"
+            choices = c("min", "s"), selected = "min"
           ),
           numericInput(ns("plan_reps"), "Replicates", value = 2, min = 1,
-                       max = 8, step = 1, width = "100%"),
+                       max = 8, step = 1),
           selectInput(
             ns("plan_format"), "Plate format",
-            choices = plate_format_choices(), selected = "96", width = "100%"
+            choices = plate_format_choices(), selected = "96"
           )
         ),
-        p(class = "campaign-note",
+        p(class = "small text-muted mb-0",
           "Concentrations and times are read as comma-separated lists."),
         actionButton(ns("save_plan"), "Save plates to campaign",
-                     icon = icon("floppy-disk"), class = "btn-primary")
+                     icon = icon("floppy-disk"),
+                     class = "btn-primary align-self-start")
       )
     })
 
@@ -1410,13 +1375,13 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     output$plan_summary <- renderUI({
       plan <- plan_layout()
       if (is.null(plan)) {
-        return(p(tags$em(
+        return(status_line(
+          "info",
           "Choose compounds, concentrations and time points to see the plan."
-        )))
+        ))
       }
       s <- plan$summary
-      div(
-        class = "plan-summary",
+      tagList(
         p(sprintf(
           paste(
             "%d compounds x %d concentrations x %d time points x %d",
@@ -1445,7 +1410,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
                               "concentration", "incubation", "replicate")]
       names(show) <- c("Plate", "Well", "Role", "Compound", "Concentration",
                        "Incubation", "Replicate")
-      plain_table(show, page_length = 12)
+      plain_table(show)
     })
 
     observeEvent(input$save_plan, {
@@ -1506,17 +1471,16 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     output$sheet_controls <- renderUI({
       pl <- planned_plate_rows()
       if (!nrow(pl)) {
-        return(p(class = "campaign-note", paste(
-          "Save a plan above to get a plate sheet you can print and take",
-          "to the bench."
-        )))
+        return(div(class = "toolbar", status_line("info", paste(
+          "Save a plan on the Design tab to get a plate sheet you can print",
+          "and take to the bench."
+        ))))
       }
       div(
-        class = "campaign-toolbar",
-        selectInput(
-          ns("sheet_plates"), NULL,
-          choices = setNames(pl$plate_id, pl$label),
-          selected = pl$plate_id, multiple = TRUE, width = "320px"
+        class = "toolbar",
+        many_picker(
+          ns("sheet_plates"), "Plates", setNames(pl$plate_id, pl$label),
+          pl$plate_id
         ),
         downloadButton(
           ns("download_sheet"), "Plate sheet (print to PDF)",
@@ -1584,7 +1548,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         check.names = FALSE,
         stringsAsFactors = FALSE
       )
-      plain_table(show, page_length = 15)
+      plain_table(show)
     })
 
     output$rank_plot <- renderPlotly(rank_plot(ranking()))
@@ -1626,36 +1590,30 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
       run <- current_run()
       if (is.null(run) || !length(run$kinetics %||% list())) {
-        return(div(
-          class = "campaign-empty",
-          p(tags$em(paste(
-            "Run a conversion with binding kinetics on the Conversion tab,",
-            "then come back here to add it to the campaign."
-          )))
-        ))
+        return(status_line("info", paste(
+          "Run a conversion with binding kinetics on the Conversion tab,",
+          "then come back here to add it to the campaign."
+        )))
       }
       drift <- settings_drift()
       tagList(
-        div(
-          class = "campaign-toolbar",
-          span(sprintf(
-            "%d protein-compound complex(es) ready to register.",
-            length(run$kinetics)
-          )),
-          actionButton(
-            ns("register_run"), "Add this analysis to the campaign",
-            icon = icon("circle-plus"), class = "btn-primary"
-          )
+        status_line("ok", sprintf(
+          "%d protein-compound complex(es) ready to register.",
+          length(run$kinetics)
+        )),
+        actionButton(
+          ns("register_run"), "Add this analysis to the campaign",
+          icon = icon("circle-plus"), class = "btn-primary"
         ),
         if (length(drift)) {
-          p(tags$em(sprintf(
+          status_line("warn", sprintf(
             paste(
               "This analysis was run under a different %s than the campaign",
               "records. Registering it is allowed, but the ranking then",
               "mixes parameters."
             ),
             paste(drift, collapse = " and a different ")
-          )))
+          ))
         }
       )
     })
@@ -1693,34 +1651,33 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         easyClose = FALSE,
         div(
           textInput(
-            ns("exp_name"), "Experiment name", width = "100%",
+            ns("exp_name"), "Experiment name",
             value = default_experiment_name(path())
           ),
           layout_column_wrap(
             width = "200px",
             textInput(ns("exp_date"), "Run date",
-                      value = format(Sys.Date(), "%Y-%m-%d"), width = "100%"),
+                      value = format(Sys.Date(), "%Y-%m-%d")),
             textInput(ns("exp_operator"), "Operator",
-                      value = Sys.getenv("USERNAME"), width = "100%"),
+                      value = Sys.getenv("USERNAME")),
             selectInput(
               ns("exp_purpose"), "Purpose",
               choices = c("Primary screen" = "primary",
                           "Hit confirmation" = "confirmation",
                           "Dose-response / kinetics" = "doseresponse",
-                          "Counter-screen" = "counterscreen"),
-              width = "100%"
+                          "Counter-screen" = "counterscreen")
             ),
-            textInput(ns("exp_instrument"), "Instrument", width = "100%",
+            textInput(ns("exp_instrument"), "Instrument",
                       placeholder = "Synapt XS")
           ),
           layout_column_wrap(
             width = "200px",
-            textInput(ns("exp_method"), "Method / column", width = "100%"),
-            textInput(ns("exp_buffer"), "Buffer", width = "100%")
+            textInput(ns("exp_method"), "Method / column"),
+            textInput(ns("exp_buffer"), "Buffer")
           ),
-          textAreaInput(ns("exp_notes"), "Notes", width = "100%",
+          textAreaInput(ns("exp_notes"), "Notes",
                         height = "70px"),
-          p(class = "campaign-note", paste(
+          p(class = "small text-muted mb-0", paste(
             "The deconvolution parameters, the units and a checksum of the",
             "result database are recorded with it, so this experiment stays",
             "traceable to the data it came from."
@@ -1877,7 +1834,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
 
       tagList(
         div(
-          class = "campaign-toolbar",
+          class = "toolbar",
           actionButton(
             ns("apply_settings"), "Apply to session",
             icon = icon("arrow-right"), class = "btn-primary"
@@ -1888,10 +1845,10 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ),
           checkboxInput(
             ns("settings_auto"), "Apply when opened",
-            value = campaign_auto_apply(path()), width = "180px"
-          )
-        ),
-        p(tags$em(note))
+            value = campaign_auto_apply(path())
+          ),
+          status_line(if (is.null(diffs) || nrow(diffs)) "warn" else "ok", note)
+        )
       )
     })
 
@@ -1963,29 +1920,40 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
 
 # ---- UI builders ---------------------------------------------------------
 
-# section_card(): the tabset one area of a campaign is shown in ----
-#
-# Plain tab titles -- an icon on each said nothing the word did not, and
-# widened the strip -- and a help button pushed to the right of it. Every
-# area shares one tab input id, so the server can tell which section is
-# open without caring which area it belongs to.
+# The tabset one area of a campaign is shown in. Every area shares one tab
+# input id, so the server can tell which section is open without caring which
+# area it belongs to.
 section_card <- function(ns, ...) {
-  navset_card_tab(
-    id = ns("section"),
-    # An explicit height, because bslib sizes a card's contents by filling
-    # it: panes, bodies and plots are all flex items measured against the
-    # card. Nothing above this card carries a height, so without one here
-    # the whole chain resolves to zero -- the plot is built, reports 370px,
-    # and still draws into nothing. Given a height it fills the window
-    # instead, and each section scrolls inside it rather than off the page.
-    height = "calc(100vh - 170px)",
-    # And a body that is not itself a flex container, so a section taller
-    # than the card scrolls instead of its last element being laid over the
-    # one above it. Every plot in here carries its own height, so there is
-    # nothing left for the fill layout to do.
-    wrapper = function(...) card_body(..., fillable = FALSE),
-    ...,
-    nav_item(class = "campaign-tab-help", uiOutput(ns("section_help")))
+  tabset(..., id = ns("section"), tools = uiOutput(ns("section_help")))
+}
+
+# A table taking the height its tab leaves
+table_fill <- function(ns, id) {
+  card(
+    class = "result-card",
+    `data-bs-theme` = "light",
+    card_body(padding = 0, DTOutput(ns(id)))
+  )
+}
+
+plot_fill <- function(ns, title, id) {
+  result_card(ns, title, plotlyOutput(ns(id), height = "100%"))
+}
+
+# In place of what is not there yet: an empty campaign is the normal first
+# state, so it says what is missing and how to add it
+empty_note <- function(title, ...) {
+  div(class = "campaign-empty", h5(title), p(paste(...)))
+}
+
+# Several of a long list
+many_picker <- function(id, label, choices, selected) {
+  pickerInput(
+    id, label,
+    choices = choices, selected = selected, multiple = TRUE,
+    options = pickerOptions(
+      actionsBox = TRUE, liveSearch = TRUE, selectedTextFormat = "count > 3"
+    )
   )
 }
 
@@ -1994,11 +1962,20 @@ overview_ui <- function(ns) {
     ns,
     nav_panel(
       "Summary",
-      uiOutput(ns("overview_boxes")),
-      uiOutput(ns("overview_progress_text")),
-      plotlyOutput(ns("overview_progress"), height = "90px")
+      card_grid(
+        col_widths = 12,
+        row_heights = c("1fr", "11.5rem"),
+        uiOutput(ns("overview_boxes"), fill = TRUE),
+        result_card(
+          ns,
+          "Library Progress",
+          uiOutput(ns("overview_progress_text"), class = "campaign-notes"),
+          plotlyOutput(ns("overview_progress"), height = "90px"),
+          full_screen = FALSE
+        )
+      )
     ),
-    nav_panel("History", DTOutput(ns("event_log")))
+    nav_panel("History", table_fill(ns, "event_log"))
   )
 }
 
@@ -2008,28 +1985,31 @@ target_ui <- function(ns) {
     nav_panel(
       "Targets",
       div(
-        class = "campaign-toolbar",
+        class = "toolbar",
         actionButton(ns("add_target"), "Add target", icon = icon("plus"),
                      class = "btn-primary"),
         actionButton(ns("edit_target"), "Edit selected", icon = icon("pen")),
         actionButton(ns("remove_target"), "Remove selected",
                      icon = icon("trash"))
       ),
-      uiOutput(ns("target_detail")),
-      DTOutput(ns("target_table"))
+      card_grid(
+        col_widths = c(8, 4),
+        table_fill(ns, "target_table"),
+        panel(class = "overflow-auto", uiOutput(ns("target_detail")))
+      )
     ),
     nav_panel(
       "Structure",
       uiOutput(ns("structure_controls")),
-      uiOutput(ns("structure_view_ui"))
+      uiOutput(ns("structure_view_ui"), fill = TRUE)
     ),
     nav_panel(
       "Ligandability",
       uiOutput(ns("ligandability_controls")),
-      uiOutput(ns("ligandability_note")),
-      DTOutput(ns("ligandability_table"))
+      uiOutput(ns("ligandability_note"), class = "campaign-notes"),
+      table_fill(ns, "ligandability_table")
     ),
-    nav_panel("Sites", DTOutput(ns("residue_table")))
+    nav_panel("Sites", table_fill(ns, "residue_table"))
   )
 }
 
@@ -2038,11 +2018,8 @@ library_ui <- function(ns) {
     ns,
     nav_panel(
       "Compounds",
-      # Above the table for the same reason as the Experiments toolbar: a
-      # full page of compounds fills the card, and a button under the table
-      # is one an operator has to scroll to find.
       div(
-        class = "campaign-toolbar",
+        class = "toolbar",
         actionButton(ns("edit_compound"), "Edit selected",
                      icon = icon("pen")),
         actionButton(ns("remove_compound"), "Remove selected",
@@ -2050,42 +2027,45 @@ library_ui <- function(ns) {
         actionButton(ns("remove_library"), "Remove library",
                      icon = icon("trash-can"))
       ),
-      DTOutput(ns("library_table"))
+      table_fill(ns, "library_table")
     ),
     nav_panel(
       "Structure",
       uiOutput(ns("compound_controls")),
-      uiOutput(ns("compound_view_ui"))
+      uiOutput(ns("compound_view_ui"), fill = TRUE)
     ),
     nav_panel(
       "Add",
-      textAreaInput(
-        ns("manual_compounds"), NULL, width = "100%", height = "170px",
-        placeholder = paste(
-          "One compound per line.",
-          "Add a formula after a comma to get its mass shift:",
-          "\n\nBI-8925\nMLN-4760, C12H15Cl2NO3"
-        )
-      ),
       div(
-        class = "campaign-toolbar",
-        textInput(
-          ns("manual_library"), NULL, value = "Added by hand",
-          width = "220px"
-        ),
+        class = "toolbar",
+        textInput(ns("manual_library"), "Library name",
+                  value = "Added by hand"),
         actionButton(ns("save_compounds"), "Add to campaign",
                      icon = icon("plus"), class = "btn-primary")
-      )
+      ),
+      as_fill_item(panel(
+        textAreaInput(
+          ns("manual_compounds"), "Compounds", rows = 12,
+          placeholder = paste(
+            "One compound per line.",
+            "Add a formula after a comma to get its mass shift:",
+            "\n\nBI-8925\nMLN-4760, C12H15Cl2NO3"
+          )
+        )
+      ))
     ),
     nav_panel(
       "Import",
-      fileInput(
-        ns("library_file"), NULL, width = "100%",
-        accept = c(".sdf", ".smi", ".smiles", ".csv", ".tsv", ".txt",
-                   ".xlsx", ".xls")
+      div(
+        class = "toolbar",
+        fileInput(
+          ns("library_file"), "Library file",
+          accept = c(".sdf", ".smi", ".smiles", ".csv", ".tsv", ".txt",
+                     ".xlsx", ".xls")
+        )
       ),
       uiOutput(ns("library_preview")),
-      DTOutput(ns("library_preview_table"))
+      table_fill(ns, "library_preview_table")
     )
   )
 }
@@ -2095,14 +2075,20 @@ plan_ui <- function(ns) {
     ns,
     nav_panel(
       "Design",
-      uiOutput(ns("plan_controls")),
-      uiOutput(ns("plan_summary"))
+      card_grid(
+        col_widths = c(8, 4),
+        panel(uiOutput(
+          ns("plan_controls"),
+          class = "d-flex flex-column gap-3"
+        )),
+        panel(uiOutput(ns("plan_summary")))
+      )
     ),
-    nav_panel("Layout", DTOutput(ns("plan_table"))),
+    nav_panel("Layout", table_fill(ns, "plan_table")),
     nav_panel(
       "Plates",
-      DTOutput(ns("planned_plates")),
-      uiOutput(ns("sheet_controls"))
+      uiOutput(ns("sheet_controls")),
+      table_fill(ns, "planned_plates")
     )
   )
 }
@@ -2113,43 +2099,41 @@ settings_ui <- function(ns) {
     nav_panel(
       "Analysis",
       uiOutput(ns("settings_controls")),
-      DTOutput(ns("settings_table"))
+      table_fill(ns, "settings_table")
     )
   )
 }
 
 results_ui <- function(ns) {
+  ratio <- span(sym("k", "inact"), "/", sym("K", "I"))
   section_card(
     ns,
-    nav_panel("Ranking", DTOutput(ns("ranking_table"))),
+    nav_panel("Ranking", table_fill(ns, "ranking_table")),
     nav_panel(
       "Potency",
-      layout_column_wrap(
-        width = "430px",
-        plotlyOutput(ns("rank_plot"), height = "370px"),
-        plotlyOutput(ns("kinact_ki_plot"), height = "370px")
+      card_grid(
+        col_widths = c(6, 6),
+        plot_fill(ns, span("Compounds by", ratio), "rank_plot"),
+        plot_fill(ns, "Reactivity vs. Affinity", "kinact_ki_plot")
       )
     ),
     nav_panel(
       "Coverage",
-      layout_column_wrap(
-        width = "430px",
-        plotlyOutput(ns("coverage_plot"), height = "370px"),
-        plotlyOutput(ns("replicate_plot"), height = "370px")
+      card_grid(
+        col_widths = c(6, 6),
+        plot_fill(ns, "Compounds Tested", "coverage_plot"),
+        plot_fill(ns, "Repeated Measurements", "replicate_plot")
       )
     ),
     nav_panel(
       "Experiments",
-      uiOutput(ns("register_ui")),
-      # Above the table rather than below it: a full page of experiments
-      # fills the card, and a button under the table is one an operator has
-      # to scroll to find.
       div(
-        class = "campaign-toolbar",
+        class = "toolbar",
+        uiOutput(ns("register_ui")),
         actionButton(ns("remove_experiment"), "Remove selected",
                      icon = icon("trash"))
       ),
-      DTOutput(ns("experiment_table"))
+      table_fill(ns, "experiment_table")
     )
   )
 }
@@ -2174,17 +2158,10 @@ help_id <- function(area, section) {
 }
 
 fact <- function(label, value) {
-  div(
-    class = "session-info-row",
-    span(class = "session-info-label", label),
-    span(
-      class = "session-info-value",
-      if (is.null(value) || is.na(value) || !nzchar(as.character(value))) {
-        "\u2014"
-      } else {
-        as.character(value)
-      }
-    )
+  empty <- is.null(value) || is.na(value) || !nzchar(as.character(value))
+  tagList(
+    span(class = "text-muted", label),
+    span(if (empty) "\u2014" else as.character(value))
   )
 }
 
@@ -2203,17 +2180,14 @@ mass_note <- function(seq_mass, declared) {
   if (gap <= 2000) {
     return(NULL)
   }
-  div(
-    class = "campaign-issues",
-    div(class = "issue", sprintf(
-      paste(
-        "The declared mass differs from the bare sequence by %.0f Da.",
-        "Modifications, tags or a cleaved signal peptide explain some of",
-        "that; a gap this size is worth checking."
-      ),
-      gap
-    ))
-  )
+  status_line("warn", sprintf(
+    paste(
+      "The declared mass differs from the bare sequence by %.0f Da.",
+      "Modifications, tags or a cleaved signal peptide explain some of",
+      "that; a gap this size is worth checking."
+    ),
+    gap
+  ))
 }
 
 # run_units(): which units this run's hits were declared in ----
@@ -2278,14 +2252,17 @@ resolve_instrument <- function(path, name) {
   )
 }
 
-plain_table <- function(df, page_length = 10) {
+# Fills its card: the rows scroll between the head and the page numbers
+plain_table <- function(df) {
   datatable(
     df,
     rownames = FALSE,
     selection = "single",
     options = list(
-      pageLength = page_length,
+      pageLength = 50,
       scrollX = TRUE,
+      scrollY = TRUE,
+      scrollCollapse = TRUE,
       dom = "tip"
     )
   )

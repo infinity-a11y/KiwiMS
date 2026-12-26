@@ -9,7 +9,8 @@ box::use(
       parse_wells,
       plate_format,
       slim_spectrum,
-      spectrum_plot,
+      spectrum_focus_range,
+      spectrum_x_meta,
       process_plot_data,
       unmatched_marker,
       unmatched_trace_tag,
@@ -28,11 +29,11 @@ box::use(
       shift_multiple_limits
     ],
   app / logic / ms_formats[ms_sample_base],
+  app / logic / ui_components[status_line],
   app / logic / user_settings[resolve_kinetics_settings],
   app /
     logic /
     palette[
-      categorical_colors,
       categorical_palette,
       color_alpha,
       concentration_symbols,
@@ -42,7 +43,6 @@ box::use(
       ramp_colorscale,
       sample_colors,
       status_colors,
-      tier_pattern,
       tier_symbol,
       tint,
     ],
@@ -56,6 +56,11 @@ box::use(
 #' @export
 get_conversion_factor <- function(from, to) {
   scales <- c("M" = 0, "mM" = -3, "μM" = -6, "nM" = -9, "pM" = -12)
+
+  # Windows and Excel write micromolar with the micro sign (U+00B5), while the
+  # table is keyed on Greek mu — the same normalisation canonical_unit() does
+  from <- gsub("\u00b5", "\u03bc", from)
+  to <- gsub("\u00b5", "\u03bc", to)
 
   if (!all(from %in% names(scales)) || !all(to %in% names(scales))) {
     stop(
@@ -82,10 +87,16 @@ get_time_factor <- function(from, to) {
   unname(scales[from] / scales[to])
 }
 
-# Extract the bare unit out of a column label such as "Conc. [M]"
+# Extract the bare unit out of a column label such as "Conc. [M]". A label
+# without a bracketed unit yields NA rather than the label itself, which would
+# travel on into a unit lookup and fail there, two steps from its cause.
 #' @export
 unit_symbol <- function(label) {
-  gsub(".*\\[(.+)\\].*", "\\1", label)
+  ifelse(
+    grepl("\\[.+\\]", label),
+    gsub(".*\\[(.+)\\].*", "\\1", label),
+    NA_character_
+  )
 }
 
 # Replace the unit inside a column label, keeping the label prefix
@@ -101,6 +112,18 @@ swap_unit_symbol <- function(label, unit) {
 make_unit_view <- function(units, conc_unit = NULL, time_unit = NULL) {
   source_conc <- unit_symbol(units[["Concentration"]])
   source_time <- unit_symbol(units[["Time"]])
+
+  # Say which label carries no unit, instead of letting NA reach the unit
+  # lookup below and come back as "Invalid unit"
+  missing_unit <- units[c("Concentration", "Time")][
+    is.na(c(source_conc, source_time))
+  ]
+  if (length(missing_unit)) {
+    stop(
+      "No unit in brackets in column label: ",
+      paste(missing_unit, collapse = ", ")
+    )
+  }
 
   if (is.null(conc_unit) || !nzchar(conc_unit)) {
     conc_unit <- source_conc
@@ -430,6 +453,66 @@ empty_prot_comp_tbl <- function(type) {
   }
 }
 
+# Mass cells of an uploaded table as numbers. A cell may carry its unit
+# ("23.5 kDa"), which is applied, not stripped — stripping it accepted a mass
+# off by a factor of a thousand. A file read with header = FALSE arrives as
+# character, so an empty cell is "" rather than NA; both mean "no mass here",
+# the ordinary case for a name declared with fewer masses than its neighbours.
+# Returns the values alongside the cells that are no mass at all and the units
+# that cannot be applied, so the caller can say which of the two it is.
+# `default` is the factor of each cell without a unit of its own.
+mass_unit_factors <- c("da" = 1, "kda" = 1000)
+
+parse_mass_cells <- function(x, default = rep(1, length(x))) {
+  cells <- trimws(as.character(x))
+  cells[is.na(cells) | cells == ""] <- NA_character_
+
+  pattern <- "^([-+]?[0-9]*\\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\\s*([A-Za-z]*)$"
+  parsed <- regmatches(cells, regexec(pattern, cells))
+  values <- rep(NA_real_, length(cells))
+  bad_units <- character(0)
+  non_numeric <- character(0)
+
+  for (i in which(!is.na(cells))) {
+    m <- parsed[[i]]
+    if (length(m) != 3) {
+      non_numeric <- c(non_numeric, cells[i])
+      next
+    }
+    factor <- if (nzchar(m[3])) {
+      unname(mass_unit_factors[tolower(m[3])])
+    } else {
+      default[i]
+    }
+    if (is.na(factor)) {
+      bad_units <- c(bad_units, m[3])
+      next
+    }
+    values[i] <- as.numeric(m[2]) * factor
+  }
+
+  list(values = values, bad_units = bad_units, non_numeric = non_numeric)
+}
+
+# The mass unit each header cell names ("Mass [kDa]", "MW (Da)", "mass kDa"),
+# "" for a header without one
+header_mass_units <- function(header) {
+  header[is.na(header)] <- ""
+  found <- regmatches(
+    header,
+    regexec("(?:^|[^A-Za-z])([A-Za-z]?da)(?:[^A-Za-z]|$)", header, ignore.case = TRUE)
+  )
+  vapply(found, function(m) if (length(m)) m[2] else "", character(1))
+}
+
+unknown_mass_unit <- function(units) {
+  paste0(
+    "Unknown mass unit: ",
+    paste(unique(units), collapse = ", "),
+    ". Use Da or kDa, or leave the unit out."
+  )
+}
+
 # Helper function to process uploaded table
 #' @export
 process_uploaded_table <- function(df, type) {
@@ -438,12 +521,29 @@ process_uploaded_table <- function(df, type) {
     return("First column (name) must contain values.")
   }
 
-  # Skip header row if first row is non-numeric
-  if (all(is.na(suppressWarnings(as.numeric(as.character(df[1, ])))))) {
+  # Skip header row if its mass cells hold no mass. "23.5 kDa" is one, so the
+  # row of a protein whose masses all carry their unit is not mistaken for a
+  # header and dropped. Nor is one with a mass that cannot be read, which has
+  # to be refused.
+  first_cells <- as.character(unlist(df[1, -1], use.names = FALSE))
+  first_row <- parse_mass_cells(first_cells)
+  # A unit in the header holds for the cells below it that name none
+  col_factors <- rep(1, 9)
+  if (
+    all(is.na(first_row$values)) &&
+      !length(first_row$bad_units) &&
+      !any(grepl("^[-+]?[.,]?[0-9]", first_row$non_numeric))
+  ) {
     message(
       "Table appears to contain header text. Skipping first row conversion."
     )
     df <- df[-1, , drop = FALSE]
+    units <- utils::head(header_mass_units(first_cells), 9)
+    named <- which(nzchar(units))
+    col_factors[named] <- mass_unit_factors[tolower(units[named])]
+    if (anyNA(col_factors)) {
+      return(unknown_mass_unit(units[is.na(col_factors[seq_along(units)])]))
+    }
   }
 
   # Check if table has at least two columns (name and mass)
@@ -471,19 +571,25 @@ process_uploaded_table <- function(df, type) {
     }
   }
 
-  # Convert mass columns to numeric (strip trailing unit suffixes like " Da", " kDa")
-  converted_df <- suppressWarnings(dplyr::mutate_all(df[, -1], function(x) {
-    x_stripped <- gsub("\\s+[A-Za-z].*$", "", trimws(as.character(x)))
-    as.numeric(x_stripped)
-  }))
+  # Convert the mass columns
+  masses <- parse_mass_cells(
+    unlist(df[, -1], use.names = FALSE),
+    default = rep(col_factors, each = nrow(df))
+  )
 
-  # Check if conversion resulted in NAs only where original had NAs
-  if (identical(which(is.na(df[, -1])), which(is.na(converted_df)))) {
-    df[, -1] <- converted_df
-  } else {
-    # If there are NAs in converted_df that were not NAs in original df, return error
-    return("Mass fields require numeric values.")
+  if (length(masses$bad_units)) {
+    return(unknown_mass_unit(masses$bad_units))
   }
+  if (length(masses$non_numeric)) {
+    return(paste0(
+      "Mass fields require numeric values.",
+      if (any(grepl("[0-9],[0-9]", masses$non_numeric))) {
+        " Write them with a decimal point and without thousands separators."
+      }
+    ))
+  }
+
+  df[, -1] <- as.data.frame(matrix(masses$values, nrow = nrow(df)))
 
   return(df)
 }
@@ -708,30 +814,37 @@ read_uploaded_file <- function(file_path, ext) {
     })
   }
 
+  # Whether a comma in a mass can be a decimal comma, as Excel writes it with
+  # e.g. German regional settings
+  decimal_comma <- "no"
+
   if (ext %in% c("csv")) {
+    # Where the comma is the decimal separator, a CSV is separated by
+    # semicolons: "A;23,5" read at the comma is protein "A;23" of mass 5.
+    # A semicolon within a quoted name does not count.
+    first_line <- readLines(file_path, n = 1, warn = FALSE)
+    first_line <- gsub('"[^"]*"', "", first_line, useBytes = TRUE)
+    semicolon <- any(grepl(";", first_line, fixed = TRUE, useBytes = TRUE))
+    if (semicolon) {
+      decimal_comma <- "yes"
+    }
     df <- muffle_final_line(utils::read.csv(
       file_path,
       stringsAsFactors = FALSE,
-      sep = ",",
+      sep = if (semicolon) ";" else ",",
       header = FALSE
     ))
-
-    # If only one column read, try semicolon separator
-    if (ncol(df) == 1) {
-      df <- muffle_final_line(utils::read.csv(
-        file_path,
-        stringsAsFactors = FALSE,
-        sep = ";",
-        header = FALSE
-      ))
-    }
   } else if (ext == "tsv") {
     df <- suppressMessages(readr::read_tsv(
       file_path,
-      show_col_types = FALSE,
+      # As text: readr would take the comma of "23123,5" for a thousands
+      # separator and read 231235
+      col_types = readr::cols(.default = "c"),
       col_names = FALSE
     ))
+    decimal_comma <- "unsure"
   } else if (ext == "txt") {
+    decimal_comma <- "unsure"
     df <- muffle_final_line(utils::read.delim(
       file_path,
       stringsAsFactors = FALSE,
@@ -741,6 +854,22 @@ read_uploaded_file <- function(file_path, ext) {
     df <- suppressMessages(readxl::read_excel(file_path, col_names = FALSE))
   } else {
     stop("Unsupported file format")
+  }
+
+  # Decimal commas of the masses to points. In a tab-separated file "23,123"
+  # may as well be 23 thousand; it stays as it is and is refused later.
+  if (decimal_comma != "no") {
+    for (i in seq_along(df)[-1]) {
+      if (is.character(df[[i]])) {
+        unsure <- decimal_comma == "unsure" &
+          grepl("^\\s*[-+]?[0-9]{1,3},[0-9]{3}(\\s*[A-Za-z]+)?\\s*$", df[[i]])
+        df[[i]][!unsure] <- sub(
+          "^(\\s*[-+]?[0-9]+),([0-9]+(\\s*[A-Za-z]+)?\\s*)$",
+          "\\1.\\2",
+          df[[i]][!unsure]
+        )
+      }
+    }
   }
 
   # Ensure column names are trimmed of whitespace
@@ -758,6 +887,36 @@ set_selected_tab <- function(tab_name, session, id = "tabs") {
     session = session
   )
 }
+
+# The declaration tables have no height of their own: they fill their container,
+# which has a definite height and overflow: hidden. Handsontable measures it
+# when it draws, so a table shown or resized since is drawn again. Attached once
+# per table instance, which outlives re-renders of the widget.
+fill_height_js <- "function(el, x) {
+    var hot = this.hot;
+    if (hot._fillHeightAttached) return;
+    hot._fillHeightAttached = true;
+    new ResizeObserver(function() {
+      if (el.clientHeight) hot.render();
+    }).observe(el);
+    // Handsontable opens a cell's list upwards only at the end of the table,
+    // not at the end of the part in view
+    var editor = Handsontable.editors.AutocompleteEditor.prototype;
+    if (editor._flipsInView) return;
+    editor._flipsInView = true;
+    var flip = editor.flipDropdownIfNeeded;
+    editor.flipDropdownIfNeeded = function() {
+      if (flip.call(this)) return true;
+      var height = this.getDropdownHeight();
+      var view = this.instance.rootElement.getBoundingClientRect();
+      var cell = this.TEXTAREA.getBoundingClientRect();
+      if (cell.bottom + height <= view.bottom || cell.top - view.top <= height) {
+        return false;
+      }
+      this.flipDropdown(height);
+      return true;
+    };
+  }"
 
 # Render function for protein/compound declaration tables
 #' @export
@@ -781,10 +940,7 @@ prot_comp_handsontable <- function(
   renderer_js <- sprintf(
     "function(instance, td, row, col, prop, value, cellProperties) {
       Handsontable.renderers.TextRenderer.apply(this, arguments);
-      
-      td.style.background = ''; // Clear existing background
-      td.style.color = '';      // Clear existing text color
-      
+
       var GLOBAL_TOLERANCE = %s; 
       // A peak matches a mass within the tolerance, so two masses can claim
       // the same peak once they are no more than twice the tolerance apart -
@@ -844,15 +1000,14 @@ prot_comp_handsontable <- function(
         }
       }
       
+      // The classes of the legend below the table; Handsontable clears them
+      // before every rendering
       if (isSameRowProximate) {
-        td.style.background = 'repeating-linear-gradient(-45deg, #fbfbe7, #fbfbe7 5px, #ffa50000 5px, #ffa50073 10px)';
-      } 
-      else if (isDiffRowProximate) {
-        td.style.background = 'rgb(251 251 231)';
-      } 
-      else if (isNameDuplicated) {
-        td.style.background = 'orange';
-        td.style.color = 'white';
+        td.classList.add('duplicated-mass');
+      } else if (isDiffRowProximate) {
+        td.classList.add('duplicated-mass-between');
+      } else if (isNameDuplicated) {
+        td.classList.add('duplicated-names');
       }
     }",
     js_tolerance_value
@@ -862,8 +1017,7 @@ prot_comp_handsontable <- function(
   table <- rhandsontable::rhandsontable(
     tab,
     rowHeaders = NULL,
-    height = 28 + 23 * ifelse(nrow(tab > 14), 14, nrow(tab)),
-    stretchH = ifelse(disabled, "none", "all")
+    stretchH = "all"
   ) |>
     rhandsontable::hot_cols(fixedColumnsLeft = 1, renderer = renderer_js) |>
     rhandsontable::hot_cols(
@@ -885,9 +1039,10 @@ prot_comp_handsontable <- function(
       allowRemoveColumn = FALSE,
       highlightCol = TRUE,
       highlightRow = TRUE,
-      stretchH = ifelse(disabled, "none", "all")
+      stretchH = "all"
     ) |>
-    htmlwidgets::onRender(paste_hook_js)
+    htmlwidgets::onRender(paste_hook_js) |>
+    htmlwidgets::onRender(fill_height_js)
 
   if (disabled) {
     table <- rhandsontable::hot_cols(table, readOnly = TRUE)
@@ -951,8 +1106,6 @@ sample_handsontable <- function(
       "function(instance, td, row, col, prop, value, cellProperties) {
     Handsontable.renderers.TextRenderer.apply(this, arguments);
 
-    td.style.background = ''; // Clear existing background for new rendering
-
     // Samples left out of the conversion are not checked
     var includeCol = %d;
     if (includeCol >= 0 && instance.getDataAtCell(row, includeCol) === false) {
@@ -1011,11 +1164,11 @@ sample_handsontable <- function(
       }
     }
 
-    // --- 4. Apply Styles based on Priority ---
+    // --- 4. Mark by Priority, with the classes of the table's legend ---
     if (!isValid) {
-      td.style.background = 'red';
+      td.classList.add('numeric-mass');
     } else if (isDuplicated) {
-      td.style.background = 'orange';
+      td.classList.add('duplicated-names');
     }
   }",
       include_col_js,
@@ -1042,7 +1195,6 @@ sample_handsontable <- function(
     display_tab,
     rowHeaders = NULL,
     allowed_per_col = allowed_per_col,
-    height = 28 + 23 * ifelse(nrow(tab > 15), 15, nrow(tab)),
     stretchH = "all"
   ) |>
     rhandsontable::hot_cols(
@@ -1054,7 +1206,7 @@ sample_handsontable <- function(
     rhandsontable::hot_col(
       col = "Protein",
       type = "autocomplete",
-      source = proteins,
+      source = as.list(proteins),
       strict = FALSE
     ) |>
     rhandsontable::hot_col(
@@ -1065,13 +1217,14 @@ sample_handsontable <- function(
     rhandsontable::hot_col(
       col = min(cmp_cols):max(cmp_cols),
       type = "autocomplete",
-      source = compounds,
+      source = as.list(compounds),
       strict = FALSE
     ) |>
     rhandsontable::hot_table(
       contextMenu = FALSE,
       stretchH = "all"
-    )
+    ) |>
+    htmlwidgets::onRender(fill_height_js)
 
   if (has_replicate) {
     handsontable <- rhandsontable::hot_col(
@@ -1340,7 +1493,7 @@ clean_prot_comp_table <- function(tab, table, full = FALSE) {
 
   # Rebuild data frame with consecutive values
   df <- data.frame()
-  for (i in 1:nrow(table)) {
+  for (i in seq_len(nrow(table))) {
     # Extract vector from input table
     row_noNA <- unlist(table[i, ])[!is.na(unlist(table[i, ]))]
 
@@ -2155,7 +2308,7 @@ get_peaks <- function(peak_file = NULL, result_sample, results) {
     # Read peaks.dat file
     tryCatch(
       {
-        peaks <- read.delim(peak_file, header = F, sep = " ")
+        peaks <- read.delim(peak_file, header = FALSE, sep = " ")
       },
       error = function(e) {
         warning("Error reading peaks file: ", e$message)
@@ -2348,14 +2501,18 @@ predict_peaks <- function(prot_masses, compound_mw, max_multiples) {
   prot_masses <- suppressWarnings(as.numeric(prot_masses))
   prot_masses <- unique(prot_masses[!is.na(prot_masses)])
 
+  # Every column is built to the length of prot_masses, so a protein row
+  # without a usable mass gives an empty frame of the right shape rather than
+  # "arguments imply differing number of rows: 0, 1"
+  n <- length(prot_masses)
   unbound <- data.frame(
     mass = prot_masses,
     species = prot_masses,
-    type = rep("unbound", length(prot_masses)),
-    compound = NA_character_,
-    shift = NA_integer_,
-    cmp_mass = NA_real_,
-    multiple = 0L
+    type = rep("unbound", n),
+    compound = rep(NA_character_, n),
+    shift = rep(NA_integer_, n),
+    cmp_mass = rep(NA_real_, n),
+    multiple = rep(0L, n)
   )
 
   max_multiples <- suppressWarnings(as.integer(max_multiples))
@@ -3211,18 +3368,15 @@ strip_html <- function(x) {
 
 ellipsis_html <- function(hidden, sep) {
   sprintf(
-    "<span data-bs-toggle=\"tooltip\" title=\"%s\" style=\"cursor: help;\">…</span>",
+    "<span data-bs-toggle=\"tooltip\" class=\"has-hint\" title=\"%s\">…</span>",
     htmltools::htmlEscape(paste(strip_html(hidden), collapse = sep), TRUE)
   )
 }
 
-# The separator is an element so the card CSS can tell a pill right after it
-# from one at the start of the line. It is bound to the value before it, so a
-# line too long for its card breaks after a bar, never before one.
+# The separator is bound to the value before it, so a line too long for its
+# card breaks after a bar, never before one.
 #' @export
-collapse_species <- function(values,
-                             max_shown = 2,
-                             sep = "&nbsp;<span class=\"species-sep\">|</span> ") {
+collapse_species <- function(values, max_shown = 2, sep = "&nbsp;| ") {
   if (length(values) <= max_shown) {
     return(paste(values, collapse = sep))
   }
@@ -3241,73 +3395,13 @@ collapse_species <- function(values,
 #' @export
 sample_info_rows <- function(labels, values) {
   htmltools::div(
-    class = "conversion-sample-protein-box",
+    class = "stat-text info-rows",
     lapply(seq_along(labels), function(i) {
       htmltools::tagList(
-        htmltools::div(class = "conversion-sample-protein-names", labels[i]),
-        htmltools::div(
-          class = "conversion-sample-protein",
-          htmltools::HTML(values[i])
-        )
+        htmltools::div(class = "text-nowrap text-muted", labels[i]),
+        htmltools::div(htmltools::HTML(values[i]))
       )
     })
-  )
-}
-
-# One line per declared species: theoretical mass and, next to it, the range of
-# the unbound signals detected for it. Returns the lines as HTML and the matching
-# label column, since both columns of a card have to stay line-aligned.
-#' @export
-species_mw_lines <- function(theor, measured, max_shown = 2) {
-  theor <- suppressWarnings(as.numeric(as.character(theor)))
-  measured <- suppressWarnings(as.numeric(as.character(measured)))
-  species <- sort(unique(theor[!is.na(theor)]))
-
-  fmt <- function(x) {
-    format(round(x, 1), big.mark = ",", nsmall = 1, scientific = FALSE)
-  }
-
-  lines <- vapply(
-    species,
-    function(mw) {
-      signals <- measured[theor %in% mw & !is.na(measured)]
-      range <- if (!length(signals)) {
-        "no signal"
-      } else if (min(signals) == max(signals)) {
-        fmt(signals[1])
-      } else {
-        paste0(fmt(min(signals)), " &ndash; ", fmt(max(signals)))
-      }
-      title <- if (length(signals) > 1) {
-        " data-bs-toggle=\"tooltip\" title=\"Range of the detected signals\""
-      } else if (length(signals) == 1) {
-        " data-bs-toggle=\"tooltip\" title=\"Detected signal\""
-      } else {
-        ""
-      }
-      sprintf(
-        "%s Da <span class=\"conversion-sample-protein-names\"%s>(%s)</span>",
-        fmt(mw),
-        title,
-        range
-      )
-    },
-    character(1)
-  )
-
-  if (length(lines) > max_shown) {
-    lines <- c(
-      lines[seq_len(max_shown)],
-      ellipsis_html(lines[-seq_len(max_shown)], "\n")
-    )
-  }
-
-  list(
-    html = paste(lines, collapse = "<br>"),
-    labels = paste(
-      c("Mw", rep("&nbsp;", max(length(lines) - 1, 0))),
-      collapse = "<br>"
-    )
   )
 }
 
@@ -3556,18 +3650,11 @@ compound_mass_entries <- function(hits, compounds, compound_table = NULL) {
 
 # Mass Shifts card content from mass_entries(): the first `max_lines` entries,
 # then a "N more" hint listing the rest on hover, up to `max_tooltip_lines` of
-# them. Entries without a peak are greyed out and say so on hover. The hover
-# lists are styled inline like the Protocol tab's warning tooltip, as bslib
-# reparents them into a popup where stylesheet classes are unreliable.
+# them. Entries without a peak are greyed out and say so on hover.
 #' @export
-mass_shift_card <- function(
-  entries,
-  max_lines = 3,
-  max_tooltip_lines = 20,
-  accent = "#7777f9"
-) {
+mass_shift_card <- function(entries, max_lines = 3, max_tooltip_lines = 20) {
   if (!nrow(entries)) {
-    return(shiny::div("N/A", class = "na-placeholder"))
+    return(shiny::div(class = "stat-text", "N/A"))
   }
 
   absent_hint <- "Declared, but not assigned to any peak"
@@ -3579,12 +3666,13 @@ mass_shift_card <- function(
   }
 
   line <- function(i) {
+    label <- shiny::span(class = "text-truncate", shiny::HTML(entries$label[i]))
     if (entries$present[i]) {
       return(shiny::div(
-        class = "mass-shift-line",
-        shiny::span(class = "mass-shift-label", shiny::HTML(entries$label[i])),
+        class = "mw-100 d-flex align-items-baseline gap-2",
+        label,
         shiny::span(
-          class = "mass-shift-count",
+          class = "small opacity-75 has-hint",
           `data-bs-toggle` = "tooltip",
           title = count_hint(entries$count[i]),
           paste0("×", entries$count[i])
@@ -3592,10 +3680,7 @@ mass_shift_card <- function(
       ))
     }
     bslib::tooltip(
-      shiny::div(
-        class = "mass-shift-line mass-shift-absent",
-        shiny::span(class = "mass-shift-label", shiny::HTML(entries$label[i]))
-      ),
+      shiny::div(class = "mw-100 d-flex opacity-50 has-hint", label),
       absent_hint,
       placement = "auto"
     )
@@ -3607,60 +3692,21 @@ mass_shift_card <- function(
   unlisted <- length(hidden) - length(listed)
 
   tooltip_items <- lapply(listed, function(i) {
-    color <- if (entries$present[i]) accent else "#9a9a9a"
-    shiny::div(
-      style = paste(
-        "display:flex; justify-content:space-between; align-items:baseline;",
-        "gap:0.6rem; padding-left:0.4rem; border-left:2px solid",
-        paste0(color, ";"),
-        "color:",
-        paste0(color, ";"),
-        "font-weight:",
-        if (entries$present[i]) "700;" else "400;",
-        "white-space:nowrap;"
-      ),
-      shiny::span(
-        style = "min-width:0; overflow:hidden; text-overflow:ellipsis;",
-        shiny::HTML(entries$label[i])
-      ),
-      if (entries$present[i]) {
-        shiny::span(
-          style = paste(
-            "flex-shrink:0; font-weight:400; opacity:0.8;",
-            "font-variant-numeric:tabular-nums;"
-          ),
-          paste0("×", entries$count[i])
-        )
-      }
+    present <- entries$present[i]
+    tip_item(
+      if (present) "info" else "muted",
+      shiny::HTML(entries$label[i]),
+      count = if (present) entries$count[i]
     )
   })
 
-  tooltip_footer <- shiny::div(
-    style = paste(
-      "margin-top:0.25rem; color:#fff; opacity:0.85;",
-      "white-space:nowrap;"
-    ),
-    if (unlisted) {
-      shiny::tagList(
-        shiny::div("…"),
-        shiny::div(sprintf("%d more not listed", unlisted))
-      )
-    },
-    if (any(!entries$present[listed])) {
-      shiny::div(
-        style = "color:#9a9a9a;",
-        "Grey: declared, but not assigned to any peak"
-      )
-    }
-  )
-
   shiny::div(
-    class = "mass-shift-list",
+    class = "stat-text d-flex flex-column align-items-center",
     lapply(shown, line),
     if (length(hidden)) {
       bslib::tooltip(
         shiny::div(
-          class = "mass-shift-more",
+          class = "small opacity-75 has-hint",
           shiny::icon("circle-info"),
           sprintf("%d more", length(hidden)),
           if (any(!entries$present[hidden])) {
@@ -3668,17 +3714,38 @@ mass_shift_card <- function(
           }
         ),
         shiny::div(
-          style = paste(
-            "display:flex; flex-direction:column; gap:0.1rem;",
-            "max-width:22rem; width:max-content; text-align:left;",
-            "font-size:0.7rem; line-height:1.25;"
-          ),
+          class = "tip-list tip-list-dense",
           tooltip_items,
-          tooltip_footer
+          if (unlisted) {
+            shiny::div("…", shiny::br(), sprintf("%d more not listed", unlisted))
+          },
+          if (any(!entries$present[listed])) {
+            shiny::div("Grey: declared, but not assigned to any peak")
+          }
         ),
         placement = "auto"
       )
     }
+  )
+}
+
+# An entry of a hover list (.tip-list): its title in the colour of its state,
+# how often it occurred, and what there is to say below it
+#' @export
+tip_item <- function(
+  state = c("warn", "err", "info", "muted"),
+  title,
+  detail = NULL,
+  count = NULL
+) {
+  shiny::div(
+    class = paste0("tip-item tip-", match.arg(state)),
+    shiny::div(
+      class = "tip-title",
+      shiny::span(title),
+      if (!is.null(count)) shiny::span(class = "tip-count", paste0("×", count))
+    ),
+    if (!is.null(detail)) shiny::div(detail)
   )
 }
 
@@ -3968,7 +4035,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
         return(x)
       }
       sprintf(
-        "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">not meaningful</span>",
+        "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">not meaningful</span>",
         paste(
           "More than half of the values are at a detection limit; the fit",
           "reflects the limit, not the proteoform"
@@ -4037,7 +4104,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
       limit = paste0(
         if (unreliable) {
           sprintf(
-            "<span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d / %d</span>",
+            "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d / %d</span>",
             "More than half of the values are at a detection limit",
             k$n_limit,
             k$n_samples
@@ -4048,7 +4115,7 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
         # Samples left out of the fit as not resolvable
         if (isTRUE(k$n_shared > 0)) {
           sprintf(
-            " · <span class=\"protocol-stat-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d not resolvable</span>",
+            " · <span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%d not resolvable</span>",
             "Samples whose complex peak also fits another proteoform; excluded from this fit",
             k$n_shared
           )
@@ -4896,17 +4963,15 @@ log_mass_ambiguities <- function(amb, tolerance) {
 
 .col_warn <- function(x) {
   if (!is.null(shiny::getDefaultReactiveDomain())) {
-    # Colour by class (see .log-warn in main.scss): the Protocol tab and the
-    # sidebar console show the log on different backgrounds, and the Alerts
-    # and Warnings counts find the lines by this class
-    paste0('<span class="log-warn" style="font-weight: bold;">', x, "</span>")
+    # The Alerts and Warnings counts find the lines by this class
+    paste0('<span class="log-warn">', x, "</span>")
   } else {
     paste0("\033[33m", x, "\033[39m")
   }
 }
 .col_err <- function(x) {
   if (!is.null(shiny::getDefaultReactiveDomain())) {
-    paste0('<span class="log-err" style="font-weight: bold;">', x, "</span>")
+    paste0('<span class="log-err">', x, "</span>")
   } else {
     paste0("\033[31m", x, "\033[39m")
   }
@@ -5513,6 +5578,19 @@ summarize_hits <- function(result_list, sample_table) {
   if (length(conc_time) == 2) {
     sample_table_join <- sample_table[, c("Sample", conc_time)]
     sample_table_join$Sample <- ms_sample_base(sample_table_join$Sample)
+    # The Samples handsontable keeps these columns as text for display; sorted
+    # as text, 10 would come before 2 with the values themselves still right
+    sample_table_join[conc_time] <- lapply(
+      sample_table_join[conc_time],
+      function(x) {
+        if (!is.character(x)) {
+          return(x)
+        }
+        num <- suppressWarnings(as.numeric(x))
+        # A column that is not numbers after all stays as it is
+        if (any(is.na(num) & !is.na(x))) x else num
+      }
+    )
     hits_summarized$Sample <- ms_sample_base(hits_summarized$Sample)
 
     hits_summarized <- hits_summarized |>
@@ -5967,8 +6045,40 @@ select_complex_kinetics <- function(result_list, key = NULL) {
   result_list$binding_kobs_result <- k$binding_kobs_result
   result_list$kinact_ki_result <- k$kinact_ki_result
   result_list$kinetics_hits <- k$hits
+  result_list$proteoform_fit <- k$proteoform_fit
   result_list$kinetics_complex <- k[c("protein", "compound", "reason")]
   result_list$kinetics_complex$key <- key
+  result_list
+}
+
+# Fits the proteoforms of the selected complex as part of the run, so that its
+# Kinetics panel and the report need not. Only of that complex: every further
+# one would add seconds to the run, and is fitted once it is picked. Over all
+# fitted concentrations, the selection the panel opens with.
+#' @export
+add_proteoform_fit <- function(result_list, conc_time, units) {
+  kobs <- result_list$binding_kobs_result
+  if (is.null(kobs)) {
+    return(result_list)
+  }
+
+  # proteoform_kinetics() takes the column names of the displayed hits
+  conc_time <- sub("^Concentration", "Conc.", conc_time)
+  names(conc_time) <- names(units)
+  key <- result_list$kinetics_complex$key
+  # Without a fit here the panel runs its own
+  fit <- tryCatch(
+    proteoform_kinetics(
+      result_list$kinetics_hits,
+      units = units,
+      conc_time = conc_time,
+      concentrations_select = rownames(kobs$kobs_result_table),
+      settings = result_list$kinact_ki_result$Settings
+    ),
+    error = function(e) NULL
+  )
+  result_list$kinetics[[key]]$proteoform_fit <- fit
+  result_list$proteoform_fit <- fit
   result_list
 }
 
@@ -7609,7 +7719,7 @@ make_binding_surface_plot <- function(
         ),
         aspectmode = "manual",
         aspectratio = list(x = 1.15, y = 1, z = 0.7),
-        camera = list(eye = list(x = 1.95, y = -2.05, z = 1.05))
+        camera = list(eye = list(x = 2.24, y = -2.36, z = 1.21))
       )
 
   # TRIAL: how the axes are named (scene_axis_titles())
@@ -8634,6 +8744,11 @@ compute_kobs <- function(hits, units) {
   conc <- names(hits)[grep("Concentration", names(hits))]
   names(hits)[grep("Time", names(hits))] <- "time"
 
+  # The per-concentration fits are keyed by the concentration as text, and
+  # compute_kinact_ki() looks them up by as.character() of the numeric value.
+  # Keying on numbers keeps the two spellings of e.g. "2.50" and 2.5 together.
+  hits[[conc]] <- suppressWarnings(as.numeric(hits[[conc]]))
+
   max_time <- max(hits$time, na.rm = TRUE)
   time_grid <- seq(0, max_time, length.out = kinetics_settings$curve_points + 1)
 
@@ -9240,7 +9355,7 @@ classic_two_step <- function(kobs_result) {
 
 compute_kinact_ki <- function(
   kobs_result,
-  units = units,
+  units,
   settings = resolve_kinetics_settings()
 ) {
   conc_names <- setdiff(
@@ -9779,7 +9894,7 @@ format_scientific <- function(number, digits = 2) {
       htmltools::tagList(
         mantissa,
         " \u00D7 10",
-        htmltools::tags$sup(exponent_val)
+        htmltools::tags$sup(exponent_val, .noWS = "outside")
       )
     )
   } else {
@@ -10545,7 +10660,9 @@ multiple_spectra <- function(
   max_points = NULL,
   theme = "light",
   plot_data = NULL,
-  key = NULL
+  key = NULL,
+  # Show the mass range with signal only, see spectrum_focus_range()
+  fit_range = TRUE
 ) {
   # Omit NA in samples
   samples <- samples[!is.na(samples)]
@@ -10585,22 +10702,31 @@ multiple_spectra <- function(
     }
   }
 
-  for (i in seq_along(samples)) {
+  sample_spectra <- lapply(seq_along(samples), function(i) {
     # A spectrum without a declared time has no place on the time axis
     if (time && is.na(time_of[i])) {
-      next
+      return(NULL)
     }
 
     # `plot_data` hands over the spectra ready-made, one per sample and named
     # by it (the deconvolution page reads them from the run database), in
     # place of parsing them from results_list.
-    sample_data <- if (!is.null(plot_data)) {
+    if (!is.null(plot_data)) {
       plot_data[[samples[i]]]
     } else {
       process_plot_data(
         results_list$deconvolution[[samples[i]]],
         result_path = NULL
       )
+    }
+  })
+  focus <- spectrum_focus_range(sample_spectra)
+  fit_range <- !isFALSE(fit_range) && !is.null(focus)
+
+  for (i in seq_along(samples)) {
+    sample_data <- sample_spectra[[i]]
+    if (is.null(sample_data)) {
+      next
     }
 
     z_value <- if (time) time_of[i] else samples[i]
@@ -10617,7 +10743,12 @@ multiple_spectra <- function(
         sample_data$unmatched_peaks$mass
       )
       part <- bin_spectrum(
-        downsample_spectrum(mass_df, max_points = max_points, peaks = peaks),
+        downsample_spectrum(
+          mass_df,
+          max_points = max_points,
+          peaks = peaks,
+          focus = focus
+        ),
         peaks = peaks
       )
       part$z <- z_value
@@ -11259,6 +11390,7 @@ multiple_spectra <- function(
               y = ifelse(n_levels < 4, 0.075, -0.05),
               z = 0.05
             ),
+            # Far enough for the axis titles to fit into a small card
             eye = if (n_levels <= 3) {
               list(
                 x = 1 +
@@ -11272,7 +11404,7 @@ multiple_spectra <- function(
                   ifelse(labels_show, 0.2, 0)
               )
             } else {
-              list(x = 1.13, y = 0.74, z = 1.58)
+              list(x = 1.30, y = 0.85, z = 1.82)
             },
             up = list(x = -0.28, y = 0.9, z = -0.33)
           )
@@ -11292,14 +11424,8 @@ multiple_spectra <- function(
     }
 
     # Lines as WebGL rather than SVG: a spectrum runs to thousands of points
-    # per sample, which the SVG renderer draws one path node at a time. (The
-    # single-sample spectrum_plot() draws one SVG line, so its markers can sit
-    # in front of it.) Downloads go out via saveWidget(), so WebGL traces
-    # export fine.
-    # Markers as SVG. Note that plotly.js stacks the WebGL canvas above the SVG
-    # that holds scatter traces, so these markers sit behind the spectrum
-    # lines where they overlap. WebGL markers are no way out: they draw garbled
-    # on some GPUs (see unmatched_marker()).
+    # per sample, which the SVG renderer draws one path node at a time.
+    # Markers as SVG, in front of the lines (see unmatched_marker()).
     per_sample <- sample_traces(
       "scattergl",
       function(lvl, rows) {
@@ -11463,6 +11589,19 @@ multiple_spectra <- function(
   }
   fig$x$data <- c(per_sample, fig$x$data)
 
+  if (fit_range) {
+    if (cubic) {
+      fig$x$layout$scene$xaxis$range <- focus
+    } else {
+      fig$x$layout$xaxis$range <- focus
+    }
+  }
+  fig$x$layout$meta <- spectrum_x_meta(
+    focus,
+    fit_range,
+    axis = if (cubic) "scene.xaxis" else "xaxis"
+  )
+
   # TRIAL: how the axes are named (scene_axis_titles())
   if (cubic && nrow(spectrum_data) > 0) {
     z_levels <- levels(spectrum_data$z)
@@ -11473,7 +11612,7 @@ multiple_spectra <- function(
         xaxis = list(
           title = "Mass [Da]",
           unit = "Da",
-          lim = range(spectrum_data$mass, na.rm = TRUE),
+          lim = if (fit_range) focus else range(spectrum_data$mass, na.rm = TRUE),
           thousands = TRUE,
           at = c(0.5, 0, 1),
           shift = c(-74, -42)
@@ -11507,7 +11646,7 @@ multiple_spectra <- function(
     # aside for relayout_spectrum_labels(), which shows them on demand. (On a
     # time axis the grid follows the ticks, so they stay.)
     if (!time) {
-      fig$x$layout$meta <- list(sample_labels = I(z_levels))
+      fig$x$layout$meta$sample_labels <- I(z_levels)
       if (!labels_show) {
         fig$x$layout$scene$zaxis[c("tickvals", "ticktext")] <- NULL
       }
@@ -11869,7 +12008,9 @@ render_table_view <- function(table, colors, tab, inputs, units) {
 
   DT::datatable(
     data = table,
-    escape = FALSE,
+    # Names come from the user's files; only the mass shift is built as HTML.
+    # styleEqual() below escapes the colours' levels to match.
+    escape = setdiff(names(table), "Mass Shift"),
     extensions = "RowGroup",
     rownames = FALSE,
     class = "order-column",
@@ -12804,7 +12945,7 @@ render_hits_table <- function(
         "    if(hiddenCols.includes(i)){ visOffset++; continue; }",
         "    var vi = i - visOffset;",
         "    if(data[i] === null){",
-        "      $('td:eq('+vi+')', row).html('N/A').css({'color': 'inherit'});",
+        "      $('td:eq('+vi+')', row).html('N/A').addClass('text-reset');",
         "    }",
         "    if(targets.includes(i) && data[i] !== null){",
         "      var isValid = validConc === null || validConc.includes(parseFloat(data[i]));",
@@ -12828,7 +12969,7 @@ render_hits_table <- function(
       "  for(var i=0; i<data.length; i++){",
       "    if(hiddenCols.includes(i)){ visOffset++; continue; }",
       "    if(data[i] === null){",
-      "      $('td:eq('+(i-visOffset)+')', row).html('N/A').css({'color': 'inherit'});",
+      "      $('td:eq('+(i-visOffset)+')', row).html('N/A').addClass('text-reset');",
       "    }",
       "  }",
       "}"
@@ -12902,7 +13043,7 @@ render_hits_table <- function(
           targets = 0,
           className = 'dt-left',
           createdCell = htmlwidgets::JS(
-            "function(td) { td.style.textAlign = 'left'; }"
+            "function(td) { td.classList.add('text-start'); }"
           )
         ),
         if (length(bar_chart) > 0 & any(bar_chart %in% names(hits_table))) {
@@ -13234,38 +13375,7 @@ confirm_ui_changes <- function(
   # Disable clear button
   shinyjs::disable(paste0("clear_", tab_low))
 
-  # Disable unit selectors (Samples tab only)
-  if (tab_low == "samples") {
-    shinyjs::disable("conc_unit")
-    shinyjs::addClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-conc_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-    shinyjs::disable("time_unit")
-    shinyjs::addClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-time_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-  }
-
-  # Disable file upload
-  shinyjs::disable(paste0(tab_low, "_fileinput"))
-  shinyjs::addClass(
-    selector = paste0(
-      ".btn-file:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput)"
-    ),
-    class = "custom-disable"
-  )
-  shinyjs::addClass(
-    selector = paste0(
-      ".input-group:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput) > .form-control"
-    ),
-    class = "custom-disable"
-  )
+  lock_tab_inputs(tab_low, TRUE)
 
   # Show table message
   output[[paste0(tab_low, "_table_info")]] <- shiny::renderText("Table saved!")
@@ -13276,6 +13386,45 @@ confirm_ui_changes <- function(
     tab,
     '\']").classList.add("done");'
   ))
+}
+
+# Lock or unlock the file upload of a declaration tab. Its visible parts are not
+# the input itself, so they are greyed out as well.
+#' @export
+lock_file_input <- function(tab_low, locked) {
+  id <- paste0(tab_low, "_fileinput")
+  shinyjs::toggleState(id, !locked)
+  shinyjs::toggleClass(
+    selector = sprintf(
+      paste0(
+        ".btn-file:has(#app-conversion_main-%1$s), ",
+        ".input-group:has(#app-conversion_main-%1$s) > .form-control"
+      ),
+      id
+    ),
+    class = "custom-disable",
+    condition = locked
+  )
+}
+
+# The same with the unit selectors of the samples
+#' @export
+lock_tab_inputs <- function(tab_low, locked) {
+  lock_file_input(tab_low, locked)
+  if (tab_low != "samples") {
+    return(invisible(NULL))
+  }
+  for (id in c("conc_unit", "time_unit")) {
+    shinyjs::toggleState(id, !locked)
+    shinyjs::toggleClass(
+      selector = sprintf(
+        ".shiny-input-container:has(#app-conversion_main-%s) .bootstrap-select",
+        id
+      ),
+      class = "custom-disable",
+      condition = locked
+    )
+  }
 }
 
 # UI changes when conversion declaration tab is edited
@@ -13304,38 +13453,7 @@ edit_ui_changes <- function(
   # Enable clear button
   shinyjs::enable(paste0("clear_", tab_low))
 
-  # Enable unit selectors (Samples tab only)
-  if (tab_low == "samples") {
-    shinyjs::enable("conc_unit")
-    shinyjs::removeClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-conc_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-    shinyjs::enable("time_unit")
-    shinyjs::removeClass(
-      selector = ".shiny-input-container:has(#app-conversion_main-time_unit) .bootstrap-select",
-      class = "custom-disable"
-    )
-  }
-
-  # Enable file upload
-  shinyjs::enable(paste0(tab_low, "_fileinput"))
-  shinyjs::removeClass(
-    selector = paste0(
-      ".btn-file:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput)"
-    ),
-    class = "custom-disable"
-  )
-  shinyjs::removeClass(
-    selector = paste0(
-      ".input-group:has(#app-conversion_main-",
-      tab_low,
-      "_fileinput) > .form-control"
-    ),
-    class = "custom-disable"
-  )
+  lock_tab_inputs(tab_low, FALSE)
 
   # Mark tab as undone
   shinyjs::runjs(paste0(
@@ -13348,29 +13466,22 @@ edit_ui_changes <- function(
 # One-line hint above a declaration table. A long explanation (`details`, one
 # line each, then `note`) goes into the tooltip of an info icon, so the hint
 # itself stays within the table width.
-table_hint <- function(class, msg, details = NULL, note = NULL) {
-  has_details <- length(details) || length(note)
-  hint <- shiny::div(
-    class = paste(class, if (has_details) "table-hint-has-details"),
-    tabindex = if (has_details) "0",
-    shiny::icon("triangle-exclamation"),
-    shiny::span(class = "table-hint-text", as.character(msg)),
-    # Cue that the hint has details; the whole hint shows them on hover
-    if (has_details) {
-      shiny::span(class = "table-hint-details", shiny::icon("circle-info"))
-    }
-  )
-  if (!has_details) {
+table_hint <- function(state, msg, details = NULL, note = NULL) {
+  hint <- status_line(state, as.character(msg))
+  if (!length(details) && !length(note)) {
     return(hint)
   }
+  # The icon is the cue that the hint has details; the whole hint shows them
   bslib::tooltip(
-    hint,
+    hint |>
+      htmltools::tagAppendChild(shiny::icon("circle-info")) |>
+      htmltools::tagAppendAttributes(class = "has-hint", tabindex = "0"),
     shiny::tagList(
       lapply(details, shiny::div),
-      if (length(note)) shiny::div(class = "table-hint-note", note)
+      if (length(note)) shiny::div(class = "mt-2 fst-italic", note)
     ),
     placement = "bottom",
-    options = list(customClass = "table-hint-tooltip")
+    options = list(customClass = "tooltip-wide")
   )
 }
 
@@ -13458,7 +13569,7 @@ table_observe <- function(
         output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
           if (!is.null(attr(check, "warning"))) {
             table_hint(
-              "table-hint table-hint-orange",
+              "warn",
               attr(check, "warning"),
               details = attr(check, "details"),
               note = attr(check, "note")
@@ -13487,14 +13598,9 @@ table_observe <- function(
       )
       local({
         msg <- table_check
-        hint_class <- if (grepl("^Duplicated", msg)) {
-          "table-hint table-hint-orange"
-        } else {
-          "table-hint table-hint-red"
-        }
         output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
           table_hint(
-            hint_class,
+            if (grepl("^Duplicated", msg)) "warn" else "err",
             msg,
             details = attr(msg, "details"),
             note = attr(msg, "note")
@@ -14170,53 +14276,6 @@ key_symbols <- function(key, levels = NULL) {
   stats::setNames(out, as.character(levels))
 }
 
-# JS function for conversion process tracking
-#' @export
-conversion_tracking_js <- "
-    var el = document.getElementById('%s');
-    var btn = document.getElementById('%s');
-    
-    el.innerHTML = '';
-    btn.style.setProperty('display', 'none', 'important'); 
-    var isAutoScrolling = false;
-
-    el.doAutoScroll = function() {
-      // Check if user is near bottom
-      var isAtBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 150;
-      
-      if (isAtBottom) {
-        isAutoScrolling = true;
-        // Instant scroll is more reliable for high-frequency logs, 
-        // but if you want smooth, we use a 'double-tap' to ensure it hits bottom.
-        el.scrollTo({top: el.scrollHeight, behavior: 'auto'}); 
-        
-        // Brief timeout to prevent the onscroll event from flickering the button
-        setTimeout(function() { isAutoScrolling = false; }, 50);
-      }
-    };
-
-    el.onscroll = function() {
-      if (isAutoScrolling) return;
-
-      // Only scrollable if content is significantly larger than box (e.g. > 30px)
-      var isScrollable = el.scrollHeight > (el.clientHeight + 30);
-      var isAtBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 50;
-      
-      if (isScrollable && !isAtBottom) {
-        btn.style.display = 'block';
-      } else {
-        btn.style.display = 'none';
-      }
-    };
-
-    btn.onclick = function() {
-      isAutoScrolling = true;
-      el.scrollTo({top: el.scrollHeight, behavior: 'smooth'});
-      btn.style.display = 'none';
-      setTimeout(function() { isAutoScrolling = false; }, 500);
-    };
-  "
-
 # Unmatched [%] of the rows' samples as numbers (NA without the column): the
 # share of the spectrum no protein or complex peak explains, one value per
 # sample repeated on its rows
@@ -14551,156 +14610,98 @@ prot_compound_distribution <- function(
       )
     )
 
-    groups <- unique(tbl$Group)
-    n_groups <- length(groups)
-    group_map <- stats::setNames(0:(n_groups - 1), groups)
-
-    compound_local_n <- tbl |>
-      dplyr::group_by(`Cmp Name`) |>
-      dplyr::summarize(local_n = dplyr::n_distinct(Group), .groups = "drop")
-    compound_local_n_map <- stats::setNames(
-      compound_local_n$local_n,
-      compound_local_n$`Cmp Name`
-    )
-
-    max_local_n <- max(compound_local_n$local_n)
-    bar_width <- min(0.3, 0.85 / (max_local_n + max(0, max_local_n - 1) * 0.15))
-    group_gap <- bar_width * 0.15
-
+    # Bars of a compound side by side around its position, in sample order
     local_i_map <- tbl |>
       dplyr::distinct(`Cmp Name`, Group) |>
       dplyr::arrange(`Cmp Name`, Group) |>
       dplyr::group_by(`Cmp Name`) |>
-      dplyr::mutate(local_i = dplyr::row_number() - 1L) |>
+      dplyr::mutate(
+        local_i = dplyr::row_number() - 1L,
+        local_n = dplyr::n()
+      ) |>
       dplyr::ungroup()
 
-    if (n_groups > 1) {
-      for (i in 2:n_groups) {
-        axis_name <- paste0("yaxis", i)
-        layout_list[[axis_name]] <- list(
-          visible = FALSE,
-          matches = "y",
-          overlaying = "y",
-          anchor = "x",
-          range = range,
-          dtick = dtick,
-          tick0 = 0
-        )
-      }
-    }
+    max_local_n <- max(local_i_map$local_n)
+    bar_width <- min(0.3, 0.85 / (max_local_n + max(0, max_local_n - 1) * 0.15))
+    group_gap <- bar_width * 0.15
+
+    place <- local_i_map[
+      match(
+        paste(tbl$`Cmp Name`, tbl$Group),
+        paste(local_i_map$`Cmp Name`, local_i_map$Group)
+      ),
+    ]
+    cluster_width <- place$local_n * bar_width + (place$local_n - 1) * group_gap
+    tbl$.x <- match(as.character(tbl$`Cmp Name`), cmp_levels) - 1 -
+      cluster_width / 2 +
+      place$local_i * (bar_width + group_gap) +
+      bar_width / 2
+    tbl$.y <- as.numeric(as.character(tbl$`Binding [%]`))
 
     bar_chart <- plotly::plot_ly(showlegend = FALSE)
-    bar_chart <- do.call(
-      plotly::layout,
-      c(list(bar_chart), layout_list)
-    )
 
-    # One Unmatched [%] marker per sample of a compound, over its bar
-    markers <- list()
+    # Nothing measured: no bar, the marker says what there is to say.
+    # All bars are one trace: each sample of a compound has its own x, where
+    # its segments stack in row order.
+    bars <- tbl[!is.na(tbl$.y), , drop = FALSE]
+    if (nrow(bars)) {
+      bar_col <- unname(bars$bg_hex)
+      bar_col[is.na(bar_col)] <- status_colors(theme)$muted
 
-    for (i in 1:nrow(tbl)) {
-      row <- tbl[i, ]
-      g <- row$Group[[1]]
-      i_group <- group_map[[g]]
-      yax <- ifelse(i_group == 0, "y", paste0("y", i_group + 1))
-      local_n <- compound_local_n_map[[as.character(row$`Cmp Name`[[1]])]]
-      local_cluster_width <- local_n *
-        bar_width +
-        max(0, local_n - 1) * group_gap
-      local_i <- local_i_map$local_i[
-        local_i_map$`Cmp Name` == as.character(row$`Cmp Name`[[1]]) &
-          local_i_map$Group == g
-      ]
-      off <- -local_cluster_width / 2 + local_i * (bar_width + group_gap)
-      x_pos <- match(as.character(row$`Cmp Name`[[1]]), cmp_levels) - 1
-
-      marker_key <- paste(row$`Cmp Name`[[1]], g, sep = "\r")
-      if (is.null(markers[[marker_key]])) {
-        markers[[marker_key]] <- data.frame(
-          x = x_pos + off + bar_width / 2,
-          y = row$.unmatched[[1]],
-          sample = as.character(row$`Sample ID`[[1]]),
-          sample_id = row$.sid[[1]],
-          compound = as.character(row$`Cmp Name`[[1]])
-        )
-      }
-
-      y_val <- as.numeric(as.character(row$`Binding [%]`[[1]]))
-      # Nothing measured: no bar, the marker says what there is to say
-      if (is.na(y_val)) {
-        next
-      }
-
-      if (color_variable == "Compounds") {
-        var <- as.character(row$`Cmp Name`[[1]])
-      } else if (color_variable == "Samples") {
-        var <- as.character(row$`Sample ID`[[1]])
-      }
-
-      col <- unname(colors[var])
-      if (is.na(col)) {
-        col <- status_colors(theme)$muted
-      }
-
-      hover_text <- paste0(
-        "<span style='opacity: 0.8'>Mass Shift:</span> <b>",
-        if (nzchar(row$mass_stoich_raw[[1]])) {
-          row$mass_stoich_raw[[1]]
-        } else {
-          "No complex found"
-        },
-        "</b><br>",
-        "<span style='opacity: 0.8'>Binding [%]:</span> <b>",
-        distribution_binding_text(y_val),
-        "</b>",
-        "<extra><div style='text-align: left;'>",
-        "<span style='opacity: 0.8;;'>Cmp Name: </span><b>",
-        row$`Cmp Name`[[1]],
-        "</b><br>",
-        "<span style='opacity: 0.8;'>Sample ID: </span><b>",
-        row$`Sample ID`[[1]],
-        "</b>",
-        "</div></extra>"
-      )
-
-      bar_chart <- plotly::add_bars(
+      bar_chart <- plotly::add_trace(
         bar_chart,
-        x = x_pos,
-        y = y_val,
-        offsetgroup = local_i,
-        offset = off,
+        type = "bar",
+        x = bars$.x,
+        y = bars$.y,
         width = bar_width,
-        text = row$mass_stoich[[1]],
+        text = bars$mass_stoich,
         textposition = 'inside',
         insidetextanchor = 'middle',
         textfont = list(size = 12),
-        hovertemplate = hover_text,
+        hovertemplate = paste0(
+          "<span style='opacity: 0.8'>Mass Shift:</span> <b>",
+          ifelse(
+            nzchar(bars$mass_stoich_raw),
+            bars$mass_stoich_raw,
+            "No complex found"
+          ),
+          "</b><br>",
+          "<span style='opacity: 0.8'>Binding [%]:</span> <b>",
+          distribution_binding_text(bars$.y),
+          "</b>",
+          "<extra><div style='text-align: left;'>",
+          "<span style='opacity: 0.8;;'>Cmp Name: </span><b>",
+          bars$`Cmp Name`,
+          "</b><br>",
+          "<span style='opacity: 0.8;'>Sample ID: </span><b>",
+          bars$`Sample ID`,
+          "</b>",
+          "</div></extra>"
+        ),
         hoverlabel = list(align = "left", valign = "middle"),
         marker = list(
-          color = col,
+          color = bar_col,
           line = list(color = axis_color, width = 1)
         ),
-        customdata = I(row$.sid[[1]]),
-        yaxis = yax,
+        customdata = I(bars$.sid),
         showlegend = FALSE
       )
     }
 
-    bar_chart <- bar_chart |>
+    bar_chart <- do.call(plotly::layout, c(list(bar_chart), layout_list)) |>
       plotly::layout(xaxis = list(title = list(text = NULL)))
 
-    if (show_unmatched && length(markers)) {
-      markers <- do.call(rbind, markers)
+    # One Unmatched [%] marker per sample of a compound, over its bar
+    if (show_unmatched) {
+      first <- !duplicated(tbl$.x)
       bar_chart <- add_unmatched_markers(
         bar_chart,
-        x = markers$x,
-        y = markers$y,
-        sample = markers$sample,
-        compound = markers$compound,
+        x = tbl$.x[first],
+        y = tbl$.unmatched[first],
+        sample = as.character(tbl$`Sample ID`[first]),
+        compound = as.character(tbl$`Cmp Name`[first]),
         theme = theme,
-        sample_id = markers$sample_id,
-        # After the bars' axes, one per group
-        yaxis = paste0("y", n_groups + 1)
+        sample_id = tbl$.sid[first]
       )
     }
   } else {
@@ -14883,18 +14884,16 @@ cmp_compound_distribution <- function(
       )
     )
 
-  if (color_variable == "Compounds") {
-    color <- ~`Cmp Name`
-  } else if (color_variable == "Samples") {
-    color <- ~`Sample ID`
-  }
-
   axis_color <- if (theme == "light") "black" else "#ffffff"
   grid_color <- if (theme == "light") "rgba(0,0,0,0.2)" else "#7f7f7fff"
 
   # A sample without a measured binding has no bar; it keeps its place on the
   # axis through the levels of Sample ID
   bars <- tbl[!is.na(tbl$`Binding [%]`), , drop = FALSE]
+  # All bars are one trace with a colour each: the segments of a sample stack
+  # in row order. Mapped through `color` and `name`, every sample and label
+  # became a trace of its own, some 240 for a plate, slow to build and draw.
+  bars <- bars[order(bars$mass_stoich), , drop = FALSE]
   bar_chart <- if (!nrow(bars)) {
     plotly::plot_ly()
   } else {
@@ -14902,10 +14901,7 @@ cmp_compound_distribution <- function(
       plotly::add_trace(
         x = ~`Sample ID`,
         y = ~`Binding [%]`,
-        color = color,
-        colors = colors,
         type = 'bar',
-        name = ~mass_stoich,
         hovertemplate = ~ paste0(
           "<span style='opacity: 0.8'>Mass Shift:</span> <b>",
           ifelse(nzchar(mass_stoich_raw), mass_stoich_raw, "No complex found"),
@@ -14926,7 +14922,10 @@ cmp_compound_distribution <- function(
         text = ~mass_stoich,
         textposition = 'inside',
         textfont = list(size = 12),
-        marker = list(line = list(color = axis_color, width = 1)),
+        marker = list(
+          color = ~ unname(bg_hex),
+          line = list(color = axis_color, width = 1)
+        ),
         customdata = ~.sid,
         showlegend = FALSE
       )
@@ -15680,12 +15679,19 @@ stats_boxplot <- function(
       if (length(nm) == 4 && diff(range(metric_vals_bp)) < 0.005) {
         sprintf("All values: %s%%", txt)
       } else {
-        sprintf("%s: %s%%", paste(nm, collapse = " = "), txt)
+        # A shared label takes two lines: the card can be narrow
+        sprintf(
+          "%s:%s%s%%",
+          paste(nm, collapse = " = "),
+          if (length(nm) > 1) "<br>" else " ",
+          txt
+        )
       }
     },
     character(1)
   )
-  min_gap_bp <- 0.075 * diff(y_range_bp)
+  min_gap_bp <- (if (any(lengths(label_groups) > 1)) 0.12 else 0.075) *
+    diff(y_range_bp)
   label_ys <- spread_label_positions(
     label_vals,
     min_gap = min_gap_bp,
@@ -15728,6 +15734,7 @@ stats_boxplot <- function(
         xshift = label_shift_px,
         text = txt,
         showarrow = FALSE,
+        align = "left",
         xanchor = "left",
         yanchor = "middle",
         font = sa_font

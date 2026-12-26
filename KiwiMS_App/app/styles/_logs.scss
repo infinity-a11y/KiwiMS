@@ -1,0 +1,33 @@
+.log-view {
+  padding: 0.5rem 1rem 2rem;
+  font: 0.85rem monospace;
+  overflow-wrap: anywhere;
+
+  hr {
+    border-color: rgb(255 255 255 / 60%);
+  }
+
+  .text-success {
+    color: var(--kiwi-ok) !important; // Bootstrap's utility
+  }
+}
+
+.log-text {
+  white-space: pre-wrap;
+}
+
+.log-info {
+  font-weight: 600;
+  white-space: pre-line;
+  color: #8fc1ff;
+}
+
+.log-warn {
+  font-weight: 600;
+  color: var(--kiwi-warn);
+}
+
+.log-err {
+  font-weight: 600;
+  color: var(--kiwi-err);
+}

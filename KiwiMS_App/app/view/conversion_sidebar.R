@@ -1,8 +1,8 @@
-# app/view/upload_spectra.R
+# app/view/conversion_sidebar.R
 
 box::use(
-  bslib[card, card_body, card_header, sidebar, tooltip],
-  shiny[actionButton, fileInput, NS, textInput, moduleServer, reactive],
+  bslib[tooltip],
+  shiny[moduleServer, NS],
 )
 
 box::use(
@@ -13,6 +13,7 @@ box::use(
       summarize_hits,
       complex_kinetics,
       select_complex_kinetics,
+      add_proteoform_fit,
       run_complexes,
       declaration_ambiguities,
       log_mass_ambiguities,
@@ -24,17 +25,17 @@ box::use(
   app / logic / conversion_constants[hit_preference_rules],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[conversion_sidebar_help],
+  app / logic / helper_functions[config_badge, config_icon],
+  app / logic / logging[write_log],
+  app / logic / session_restore[when_bound],
   app /
     logic /
-    helper_functions[
-      config_badge,
-      config_icon,
-    ],
-  app /
-    logic /
-    logging[
-      write_log,
-      get_session_id,
+    ui_components[
+      help_button,
+      label_with_tools,
+      save_button,
+      sidebar_section,
+      workspace_sidebar,
     ],
   app /
     logic /
@@ -43,18 +44,15 @@ box::use(
       read_user_settings,
       update_user_setting
     ],
-  app / logic / session_restore[when_bound],
 )
 
 #' @export
 ui <- function(id) {
   ns <- NS(id)
 
-  bslib::sidebar(
-    class = "conversion-sidebar",
-    width = "18%",
-    shinyjs::useShinyjs(),
-    shiny::uiOutput(ns("conversion_sidebar_ui"))
+  workspace_sidebar(
+    shiny::uiOutput(ns("conversion_analysis_controls_ui")),
+    shiny::uiOutput(ns("conversion_result_controls_ui"))
   )
 }
 
@@ -90,14 +88,16 @@ server <- function(
       console_log_snapshot(input$console_log_snapshot)
     })
 
-    # Render sidebar UI ----
-    output$conversion_sidebar_ui <- shiny::renderUI({
-      shiny::div(
-        class = "conversion-sidebar-ui",
-        shiny::uiOutput(ns("conversion_analysis_controls_ui")),
-        shiny::uiOutput(ns("conversion_result_controls_ui"))
+    # Sidebar UI ----
+
+    # Label of a setting with the buttons storing and explaining it
+    setting_label <- function(label, save_id, help_id) {
+      label_with_tools(
+        label,
+        save_button(ns, save_id),
+        help_button(ns, help_id)
       )
-    })
+    }
 
     ## Analysis controls UI ----
     opened_revision <- shiny::isolate(active_settings_profile_changed())
@@ -116,133 +116,43 @@ server <- function(
         restore$hit_preference %||% saved$hit_preference
       )
 
-      shiny::div(
-        class = "sidebar-section",
-        shiny::div(
-          class = "sidebar-title custom-sidebar-title",
-          "Binding Analysis"
-        ),
+      sidebar_section(
+        "Binding Analysis",
         shiny::numericInput(
           ns("peak_tolerance"),
-          shiny::div(
-            class = "label-tooltip",
-            shiny::tags$label("Peak Tolerance [Da]"),
-            shiny::div(
-              class = "label-save-button",
-              tooltip(
-                shiny::div(
-                  class = "save-button",
-                  shiny::actionButton(
-                    ns("save_peak_tol_btn"),
-                    label = NULL,
-                    icon = shiny::icon("floppy-disk"),
-                    class = "btn-default"
-                  )
-                ),
-                "Save Setting",
-                placement = "top"
-              ),
-              tooltip(
-                shiny::div(
-                  class = "tooltip-bttn",
-                  shiny::actionButton(
-                    ns("peak_tol_tooltip_bttn"),
-                    label = NULL,
-                    icon = shiny::icon("circle-question")
-                  )
-                ),
-                "Help",
-                placement = "top"
-              )
-            )
+          setting_label(
+            "Peak Tolerance [Da]",
+            "save_peak_tol_btn",
+            "peak_tol_tooltip_bttn"
           ),
           value = pt_default,
           min = 0,
           max = 20,
-          step = 0.1,
-          width = "100%"
+          step = 0.1
         ),
         shiny::numericInput(
           ns("max_multiples"),
-          shiny::div(
-            class = "label-tooltip",
-            shiny::tags$label("Max. Stoichiometry"),
-
-            shiny::div(
-              class = "label-save-button",
-              tooltip(
-                shiny::div(
-                  class = "save-button",
-                  shiny::actionButton(
-                    ns("save_max_mult_btn"),
-                    label = NULL,
-                    icon = shiny::icon("floppy-disk"),
-                    class = "btn-default"
-                  )
-                ),
-                "Save Setting",
-                placement = "top"
-              ),
-              tooltip(
-                shiny::div(
-                  class = "tooltip-bttn",
-                  shiny::actionButton(
-                    ns("max_mult_tooltip_bttn"),
-                    label = NULL,
-                    icon = shiny::icon("circle-question")
-                  )
-                ),
-                "Help",
-                placement = "top"
-              )
-            )
+          setting_label(
+            "Max. Stoichiometry",
+            "save_max_mult_btn",
+            "max_mult_tooltip_bttn"
           ),
           value = mm_default,
           min = 1,
           max = 20,
-          step = 1,
-          width = "100%"
+          step = 1
         ),
         # Same bootstrap-select picker as the unit selectors of the Samples
         # table (conc_unit_input_ui())
         shinyWidgets::pickerInput(
-          inputId = ns("hit_preference"),
-          label = shiny::div(
-            class = "label-tooltip",
-            shiny::tags$label("Preferred Assignment"),
-
-            shiny::div(
-              class = "label-save-button",
-              tooltip(
-                shiny::div(
-                  class = "save-button",
-                  shiny::actionButton(
-                    ns("save_hit_pref_btn"),
-                    label = NULL,
-                    icon = shiny::icon("floppy-disk"),
-                    class = "btn-default"
-                  )
-                ),
-                "Save Setting",
-                placement = "top"
-              ),
-              tooltip(
-                shiny::div(
-                  class = "tooltip-bttn",
-                  shiny::actionButton(
-                    ns("hit_pref_tooltip_bttn"),
-                    label = NULL,
-                    icon = shiny::icon("circle-question")
-                  )
-                ),
-                "Help",
-                placement = "top"
-              )
-            )
+          ns("hit_preference"),
+          setting_label(
+            "Preferred Assignment",
+            "save_hit_pref_btn",
+            "hit_pref_tooltip_bttn"
           ),
           choices = hit_preference_choices(),
           selected = hp_default,
-          width = "100%",
           options = shinyWidgets::pickerOptions(size = 10)
         ),
         shiny::checkboxInput(
@@ -271,48 +181,34 @@ server <- function(
     # Results Menu (analysis done) based on analysis_status().
     output$conversion_result_controls_ui <- shiny::renderUI({
       if (analysis_status() == "pending") {
-        shiny::div(
-          class = "sidebar-section",
-          shiny::div(
-            class = "sidebar-title custom-sidebar-title",
-            "Experiment Configuration"
-          ),
-          shiny::uiOutput(ns("conversion_config_status_ui"))
-        )
+        shiny::uiOutput(ns("conversion_config_status_ui"))
       } else {
-        shiny::div(
-          class = "sidebar-section",
-          shiny::div(
-            class = "sidebar-title custom-sidebar-title",
-            "Results Menu"
+        sidebar_section(
+          "Results Menu",
+          shiny::uiOutput(
+            ns("analysis_select_ui"),
+            class = "interface-select"
           ),
+          # The complex picker hangs on the last interface, Kinetic Analysis,
+          # by a connecting line
           shiny::div(
-            class = "result-interface-selector-ui",
-            shiny::uiOutput(ns("analysis_select_ui")),
+            class = "d-flex",
+            shiny::div(id = "complex-picker-connector"),
             shiny::div(
-              class = "complex-picker-ui",
-              shiny::div(id = "complex-picker-connector"),
-              shiny::div(
-                # class = "complex-picker custom-disable",
-                class = "complex-picker",
-                shinyWidgets::pickerInput(
-                  ns("complex"),
-                  NULL,
-                  choices = complexes(),
-                  selected = complex_default()
-                )
+              class = "complex-picker",
+              shinyWidgets::pickerInput(
+                ns("complex"),
+                NULL,
+                choices = complexes(),
+                selected = complex_default()
               )
             )
           ),
           bslib::tooltip(
-            shiny::div(
-              class = "report-sidebar-btn",
-              shiny::actionButton(
-                ns("report_conversion_results"),
-                "Report",
-                icon = shiny::icon("square-poll-vertical"),
-                width = "100%"
-              )
+            shiny::actionButton(
+              ns("report_conversion_results"),
+              "Report",
+              icon = shiny::icon("square-poll-vertical")
             ),
             "Create a report of these results",
             placement = "top"
@@ -323,31 +219,29 @@ server <- function(
 
     ## Experiment Configuration status panel ----
     output$conversion_config_status_ui <- shiny::renderUI({
-      active <- !is.null(config_file())
-      badge <- if (active) {
-        config_badge("ok", "Active", config_filename())
-      } else {
-        config_badge("err", "Not loaded")
-      }
-      shiny::div(
-        class = "sidebar-config-status sidebar-config-status--conversion",
-        shiny::tags$p(
-          class = "sidebar-config-description",
+      sidebar_section(
+        "Experiment Configuration",
+        shiny::p(
+          class = "small text-muted mb-0",
           "Maps samples to experimental metadata to auto-fill the samples table."
         ),
-        badge,
+        if (is.null(config_file())) {
+          config_badge("err", "Not loaded")
+        } else {
+          config_badge("ok", "Active", config_filename())
+        },
         shiny::actionButton(
           ns("open_config_btn"),
           "Configuration",
           icon = config_icon(),
-          class = "btn btn-sm btn-default"
+          class = "w-100"
         ),
-        bslib::tooltip(
+        tooltip(
           shiny::actionButton(
             ns("magic_fill_btn"),
             "Magic Fill",
             icon = shiny::icon("wand-magic-sparkles"),
-            class = "btn btn-sm btn-default"
+            class = "w-100"
           ),
           paste(
             "Fills what is still empty: the protein and compound tables from",
@@ -396,17 +290,6 @@ server <- function(
       label = "Checkbox Idle"
     )
 
-    ## Checkbox Toggle ----
-    # shiny::observeEvent(
-    #   conversion_main_vars$samples_confirmed(),
-    #   {
-    #     shinyjs::toggleState("run_kinact_ki")
-    #     shinyjs::toggleClass(selector = ".checkbox", class = "checkbox-disable")
-    #   },
-    #   ignoreInit = TRUE,
-    #   label = "Checkbox Toggle"
-    # )
-
     ## Conditional tooltip for launch button ----
     # The overlay goes up in the browser at click time: the run is computed
     # in a single observer and Shiny only delivers its runjs() messages once
@@ -419,71 +302,67 @@ server <- function(
       " this.blur();"
     )
     output$run_button_wrapper <- shiny::renderUI({
+      start_button <- shiny::actionButton(
+        ns("run_binding_analysis"),
+        "Start",
+        icon = shiny::icon("circle-play"),
+        class = "btn-primary w-100",
+        onclick = block_on_click
+      )
       if (isTRUE(conversion_main_vars$conversion_ready())) {
-        return(
-          shiny::div(
-            class = "start-button",
-            shiny::actionButton(
-              ns("run_binding_analysis"),
-              "Start",
-              icon = shiny::icon("circle-play"),
-              width = "100%",
-              class = "btn-highlight",
-              onclick = block_on_click
-            )
-          )
-        )
+        start_button
       } else {
-        return(
-          bslib::tooltip(
-            shiny::div(
-              class = "start-button",
-              shinyjs::disabled(
-                shiny::actionButton(
-                  ns("run_binding_analysis"),
-                  "Start",
-                  icon = shiny::icon("circle-play"),
-                  width = "100%",
-                  onclick = block_on_click
-                )
-              )
-            ),
-            "Confirm all tables first",
-            placement = "bottom"
-          )
+        # A disabled button has no hover events, its wrapper has
+        tooltip(
+          shiny::div(shinyjs::disabled(start_button)),
+          "Confirm all tables first",
+          placement = "bottom"
         )
       }
     })
 
-    # The picker is a bootstrap-select: besides the input, its visible button
-    # is greyed out, as for the unit selectors of the Samples table
-    toggle_hit_preference <- function(enabled) {
-      selector <- paste0(
-        ".shiny-input-container:has(#",
-        ns("hit_preference"),
-        ") .bootstrap-select"
-      )
-      if (enabled) {
-        shinyjs::enable("hit_preference")
-        shinyjs::removeClass(selector = selector, class = "custom-disable")
-      } else {
-        shinyjs::disable("hit_preference")
-        shinyjs::addClass(selector = selector, class = "custom-disable")
+    # A run locks its settings until Reset. The preference picker is a
+    # bootstrap-select: besides the input, its visible button is greyed out,
+    # as for the unit selectors of the Samples table
+    lock_settings <- function(locked) {
+      for (id in c(
+        "run_kinact_ki",
+        "peak_tolerance",
+        "max_multiples",
+        "hit_preference"
+      )) {
+        shinyjs::toggleState(id, !locked)
       }
+      shinyjs::toggleClass(
+        selector = paste0(
+          ".shiny-input-container:has(#",
+          ns("hit_preference"),
+          ") .bootstrap-select"
+        ),
+        class = "custom-disable",
+        condition = locked
+      )
+    }
+
+    # The complex picker belongs to the Kinetic Analysis interface alone
+    enable_complex_picker <- function(enabled) {
+      shinyjs::toggleClass(
+        selector = ".complex-picker .form-group .bootstrap-select",
+        class = "custom-disable",
+        condition = !enabled
+      )
+      shinyjs::toggleClass(
+        id = "complex-picker-connector",
+        class = "complex-picker-connector-color",
+        condition = enabled,
+        asis = TRUE
+      )
     }
 
     # A restored run locks its settings and turns Start into Reset, as the
     # run did; applied once the inputs are on the page
     if (identical(restore$analysis_status, "done")) {
-      when_bound(input, "peak_tolerance", function() {
-        shinyjs::disable("peak_tolerance")
-        shinyjs::disable("max_multiples")
-        shinyjs::disable("run_kinact_ki")
-        shinyjs::addClass(selector = ".checkbox", class = "checkbox-disable")
-      })
-      when_bound(input, "hit_preference", function() {
-        toggle_hit_preference(FALSE)
-      })
+      when_bound(input, "hit_preference", function() lock_settings(TRUE))
       when_bound(input, "run_binding_analysis", function() {
         shiny::updateActionButton(
           session = session,
@@ -502,17 +381,9 @@ server <- function(
           session = session,
           "run_binding_analysis",
           label = "Start",
-          icon = shiny::icon("play")
+          icon = shiny::icon("circle-play")
         )
-        # Enable kinact/KI analysis checkbox
-        shinyjs::enable("run_kinact_ki")
-        shinyjs::removeClass(
-          selector = ".checkbox",
-          class = "checkbox-disable"
-        )
-        shinyjs::enable("peak_tolerance")
-        shinyjs::enable("max_multiples")
-        toggle_hit_preference(TRUE)
+        lock_settings(FALSE)
         analysis_status("pending")
 
         # New deconvolution results invalidate any prior conversion run —
@@ -611,10 +482,6 @@ server <- function(
               collapse = "\n "
             )
           ))
-          # Disable kinact/KI analysis checkbox
-          shinyjs::disable("run_kinact_ki")
-          shinyjs::addClass(selector = ".checkbox", class = "checkbox-disable")
-
           # Show spinner on conversion_ui while computation runs
           analysis_running(TRUE)
 
@@ -631,113 +498,162 @@ server <- function(
           # Accumulate messages for protocol log snapshot
           log_lines <- character(0)
 
+          # Anything the run throws would otherwise escape the observer and
+          # tear the session down, leaving the spinner turning on a dead page.
+          run_error <- NULL
+
           # Add hits
-          withCallingHandlers(
-            expr = {
-              # Ambiguities the run resolves by rule, stated up front
-              log_mass_ambiguities(ambiguities, input$peak_tolerance)
+          tryCatch(
+            withCallingHandlers(
+              expr = {
+                # Ambiguities the run resolves by rule, stated up front
+                log_mass_ambiguities(ambiguities, input$peak_tolerance)
 
-              result_with_hits <- add_hits(
-                conversion_main_vars$input_list()$result,
-                sample_table = conversion_main_vars$input_list()$Samples_Table,
-                protein_table = conversion_main_vars$input_list()$Protein_Table,
-                compound_table = conversion_main_vars$input_list()$Compound_Table,
-                peak_tolerance = input$peak_tolerance,
-                max_multiples = input$max_multiples,
-                session = session,
-                ns = ns,
-                kinact_ki = isTRUE(input$run_kinact_ki),
-                config = config_file(),
-                preference = preference
-              )
-              # The Sample View has a column for every stoichiometry searched
-              result_with_hits$max_multiples <- input$max_multiples
-
-              # What the run was started with. The inputs can be changed
-              # afterwards (a settings profile re-renders them), so the report
-              # and every later reader take the settings from here.
-              result_with_hits$settings <- list(
-                peak_tolerance = input$peak_tolerance,
-                max_multiples = input$max_multiples,
-                hit_preference = preference,
-                kinact_ki = isTRUE(input$run_kinact_ki),
-                config_filename = config_filename(),
-                run_time = Sys.time()
-              )
-
-              result_with_hits$hits_summary <- summarize_hits(
-                result_with_hits,
-                sample_table = conversion_main_vars$input_list()$Samples_Table
-              )
-
-              if (sum(!is.na(result_with_hits$hits_summary$Compound)) == 0) {
-                no_hits_found <- TRUE
-                message(
-                  "No hits detected — result interface will not be loaded.\n"
-                )
-              }
-
-              # If kinact/KI analysis is set to be performed
-              if (!no_hits_found && input$run_kinact_ki) {
-                message(paste("COMPUTING BINDING KINETICS\n  │"))
-
-                # Get concentration and time units
-                conc_time <- names(
-                  result_with_hits$hits_summary
-                )[unlist(sapply(
-                  c("Concentration", "Time"),
-                  grep,
-                  names(result_with_hits$hits_summary)
-                ))]
-                units <- gsub("Concentration |Time |\\[|\\]", "", conc_time)
-                names(units) <- c("Concentration", "Time")
-
-                # k_obs and kinact/KI per protein-compound complex, each
-                # logged with the concentrations and time points of its own
-                # samples; the complex picker of the Results Menu chooses the
-                # one shown
-                result_with_hits$kinetics <- complex_kinetics(
-                  result_with_hits$hits_summary,
+                result_with_hits <- add_hits(
+                  conversion_main_vars$input_list()$result,
                   sample_table = conversion_main_vars$input_list()$Samples_Table,
-                  conc_time = conc_time,
-                  units = units
+                  protein_table = conversion_main_vars$input_list()$Protein_Table,
+                  compound_table = conversion_main_vars$input_list()$Compound_Table,
+                  peak_tolerance = input$peak_tolerance,
+                  max_multiples = input$max_multiples,
+                  session = session,
+                  ns = ns,
+                  kinact_ki = isTRUE(input$run_kinact_ki),
+                  config = config_file(),
+                  preference = preference
+                )
+                # The Sample View has a column for every stoichiometry searched
+                result_with_hits$max_multiples <- input$max_multiples
+
+                # What the run was started with. The inputs can be changed
+                # afterwards (a settings profile re-renders them), so the report
+                # and every later reader take the settings from here.
+                result_with_hits$settings <- list(
+                  peak_tolerance = input$peak_tolerance,
+                  max_multiples = input$max_multiples,
+                  hit_preference = preference,
+                  kinact_ki = isTRUE(input$run_kinact_ki),
+                  config_filename = config_filename(),
+                  run_time = Sys.time()
                 )
 
-                # Every concentration of a complex skipped or failed to
-                # converge leaves it without k_obs; the reason was logged above
-                kinact_ki_check <- any(vapply(
-                  result_with_hits$kinetics,
-                  function(k) !is.null(k$binding_kobs_result),
-                  logical(1)
-                ))
-                kinact_ki_available(kinact_ki_check)
-                result_with_hits <- select_complex_kinetics(result_with_hits)
+                result_with_hits$hits_summary <- summarize_hits(
+                  result_with_hits,
+                  sample_table = conversion_main_vars$input_list()$Samples_Table
+                )
+
+                if (sum(!is.na(result_with_hits$hits_summary$Compound)) == 0) {
+                  no_hits_found <- TRUE
+                  message(
+                    "No hits detected — result interface will not be loaded.\n"
+                  )
+                }
+
+                # If kinact/KI analysis is set to be performed
+                if (!no_hits_found && input$run_kinact_ki) {
+                  message(paste("COMPUTING BINDING KINETICS\n  │"))
+
+                  # Get concentration and time units
+                  conc_time <- names(
+                    result_with_hits$hits_summary
+                  )[unlist(sapply(
+                    c("Concentration", "Time"),
+                    grep,
+                    names(result_with_hits$hits_summary)
+                  ))]
+                  units <- gsub("Concentration |Time |\\[|\\]", "", conc_time)
+                  names(units) <- c("Concentration", "Time")
+
+                  # k_obs and kinact/KI per protein-compound complex, each
+                  # logged with the concentrations and time points of its own
+                  # samples; the complex picker of the Results Menu chooses the
+                  # one shown
+                  result_with_hits$kinetics <- complex_kinetics(
+                    result_with_hits$hits_summary,
+                    sample_table = conversion_main_vars$input_list()$Samples_Table,
+                    conc_time = conc_time,
+                    units = units
+                  )
+
+                  # Every concentration of a complex skipped or failed to
+                  # converge leaves it without k_obs; the reason was logged above
+                  kinact_ki_check <- any(vapply(
+                    result_with_hits$kinetics,
+                    function(k) !is.null(k$binding_kobs_result),
+                    logical(1)
+                  ))
+                  kinact_ki_available(kinact_ki_check)
+                  result_with_hits <- add_proteoform_fit(
+                    select_complex_kinetics(result_with_hits),
+                    conc_time = conc_time,
+                    units = units
+                  )
+                }
+
+                # Distinct protein - compound combinations/complexes, the
+                # declared ones without hits included (their kinetics show why
+                # they have no fit). Worked out here, so that all of the run
+                # that can fail does so before any of its result is shown.
+                if (!no_hits_found) {
+                  complex_df <- run_complexes(
+                    result_with_hits$hits_summary,
+                    sample_table = conversion_main_vars$input_list()$Samples_Table
+                  )
+                }
+              },
+              message = function(m) {
+                clean_msg <- gsub("\n", "<br>", m$message)
+                log_lines <<- c(log_lines, clean_msg)
+                invokeRestart("muffleMessage")
               }
-            },
-            message = function(m) {
-              clean_msg <- gsub("\n", "<br>", m$message)
-              log_lines <<- c(log_lines, clean_msg)
-              invokeRestart("muffleMessage")
-            }
+            ),
+            error = function(e) run_error <<- e
           )
+
+          if (!is.null(run_error)) {
+            # req() and validate() stop the run without a message to show
+            silent <- inherits(run_error, "shiny.silent.error")
+            run_error <- conditionMessage(run_error)
+            # Failed run: back to where Start was pressed, with the protocol
+            # log of what did run kept for download
+            if (!silent) {
+              write_log(paste("Conversion failed -", run_error), level = "ERROR")
+            }
+            console_log_snapshot(paste(log_lines, collapse = ""))
+            # A half-computed kinetics is no result to offer
+            kinact_ki_available(FALSE)
+
+            lock_settings(FALSE)
+            shiny::updateActionButton(
+              session = session,
+              "run_binding_analysis",
+              label = "Start",
+              icon = shiny::icon("circle-play"),
+              disabled = FALSE
+            )
+            analysis_running(FALSE)
+            if (!silent) {
+              shinyWidgets::show_toast(
+                title = "Conversion failed",
+                text = run_error,
+                type = "error",
+                timer = 8000,
+                timerProgressBar = TRUE
+              )
+            }
+            return(invisible(NULL))
+          }
 
           if (no_hits_found) {
             # No hits — log, re-enable inputs, stay in declaration
             write_log("Conversion finalized — no hits detected")
 
-            shinyjs::enable("run_kinact_ki")
-            shinyjs::removeClass(
-              selector = ".checkbox",
-              class = "checkbox-disable"
-            )
-            shinyjs::enable("peak_tolerance")
-            shinyjs::enable("max_multiples")
-            toggle_hit_preference(TRUE)
+            lock_settings(FALSE)
             shiny::updateActionButton(
               session = session,
               "run_binding_analysis",
               label = "Start",
-              icon = shiny::icon("play"),
+              icon = shiny::icon("circle-play"),
               disabled = FALSE
             )
             analysis_running(FALSE)
@@ -755,17 +671,17 @@ server <- function(
               sum(!is.na(result_with_hits$hits_summary$Compound)),
               "hit(s)"
             ))
+            # The Results Menu is rendered anew and opens on Summary. Until it
+            # reports that, the server would still hold the interface open at
+            # the last reset, and build that one first.
+            session$manageInputs(
+              stats::setNames(list("1"), ns("analysis_select")),
+              now = TRUE
+            )
             result_list(result_with_hits)
 
-            # Save distinct protein - compound combinations/complexes, the
-            # declared ones without hits included (their kinetics show why
-            # they have no fit). The value names the complex, the label is the
-            # compound under its protein's heading.
-            complex_df <- run_complexes(
-              result_with_hits$hits_summary,
-              sample_table = conversion_main_vars$input_list()$Samples_Table
-            )
-
+            # Choices of the complex picker: the value names the complex, the
+            # label is the compound under its protein's heading
             choice_values <- stats::setNames(
               complex_df$key,
               complex_df$compound
@@ -783,9 +699,7 @@ server <- function(
               label = "Reset",
               icon = shiny::icon("repeat")
             )
-            shinyjs::disable("peak_tolerance")
-            shinyjs::disable("max_multiples")
-            toggle_hit_preference(FALSE)
+            lock_settings(TRUE)
 
             console_log_snapshot(paste(log_lines, collapse = ""))
             analysis_running(FALSE)
@@ -798,53 +712,21 @@ server <- function(
           kinact_ki_available(FALSE)
           analysis_status("pending")
 
-          # Enable kinact/KI analysis checkbox
-          shinyjs::enable("run_kinact_ki")
-          shinyjs::removeClass(
-            selector = ".checkbox",
-            class = "checkbox-disable"
-          )
-
-          # Disable result interface radio buttons
+          # Disable result interface radio buttons and the complex picker
           shinyjs::addClass(
-            selector = paste(
-              "#app-conversion_sidebar-analysis_select .radio:nth-child(1),",
-              "#app-conversion_sidebar-analysis_select .radio:nth-child(2),",
-              "#app-conversion_sidebar-analysis_select .radio:nth-child(3)"
-            ),
+            selector = "#app-conversion_sidebar-analysis_select .radio",
             class = "custom-disable"
           )
-          if (input$run_kinact_ki) {
-            shinyjs::addClass(
-              selector = "#app-conversion_sidebar-analysis_select .radio:nth-child(4)",
-              class = "custom-disable"
-            )
-          }
-
-          # Disable complex picker
-          shinyjs::addClass(
-            selector = ".complex-picker .form-group .bootstrap-select",
-            class = "custom-disable"
-          )
-          shinyjs::removeClass(
-            id = "complex-picker-connector",
-            class = "complex-picker-connector-color",
-            asis = TRUE
-          )
-
-          # Reset analysis interface selection to Relative Binding
-          shiny::updateRadioButtons(session, "analysis_select", selected = 2)
+          enable_complex_picker(FALSE)
 
           # Reenable conversion parameter inputs
-          shinyjs::enable("peak_tolerance")
-          shinyjs::enable("max_multiples")
-          toggle_hit_preference(TRUE)
+          lock_settings(FALSE)
 
           shiny::updateActionButton(
             session = session,
             "run_binding_analysis",
             label = "Start",
-            icon = shiny::icon("play"),
+            icon = shiny::icon("circle-play"),
             disabled = FALSE
           )
         }
@@ -894,61 +776,32 @@ server <- function(
       {
         shiny::req(input$analysis_select)
 
-        # Block UI
-        # shinyjs::runjs(paste0(
-        #   'document.getElementById("blocking-overlay").style.display ',
-        #   '= "block";'
-        # ))
-
-        if (input$analysis_select %in% c(1, 2, 4)) {
-          shinyjs::addClass(
-            selector = ".complex-picker .form-group .bootstrap-select",
-            class = "custom-disable"
-          )
-          shinyjs::removeClass(
-            id = "complex-picker-connector",
-            class = "complex-picker-connector-color",
-            asis = TRUE
-          )
-        } else {
-          shinyjs::removeClass(
-            selector = ".complex-picker .form-group .bootstrap-select",
-            class = "custom-disable"
-          )
-          shinyjs::addClass(
-            id = "complex-picker-connector",
-            class = "complex-picker-connector-color",
-            asis = TRUE
-          )
-        }
+        # 3: Kinetic Analysis
+        enable_complex_picker(input$analysis_select == 3)
       },
       label = "Toggle Converion Sidebar Inputs"
     )
 
     shiny::observeEvent(input$run_binding_analysis, {
-      shinyjs::addClass(
-        selector = ".complex-picker .form-group .bootstrap-select",
-        class = "custom-disable"
-      )
-      shinyjs::removeClass(
-        id = "complex-picker-connector",
-        class = "complex-picker-connector-color",
-        asis = TRUE
-      )
+      enable_complex_picker(FALSE)
     })
 
     # Save default value buttons ----
+    saved_toast <- function(...) {
+      shinyWidgets::show_toast(
+        paste0(...),
+        text = NULL,
+        type = "success",
+        timer = 3000,
+        timerProgressBar = TRUE
+      )
+    }
+
     shiny::observeEvent(input$save_peak_tol_btn, {
       val <- input$peak_tolerance
       if (!is.null(val) && !is.na(val)) {
         update_user_setting("peak_tolerance", val)
-        shinyWidgets::show_toast(
-          paste0("Peak Tolerance default set to ", val, " Da"),
-          text = NULL,
-          type = "success",
-          timer = 3000,
-          timerProgressBar = TRUE
-        )
+        saved_toast("Peak Tolerance default set to ", val, " Da")
       }
     })
 
@@ -956,13 +809,7 @@ server <- function(
       val <- input$max_multiples
       if (!is.null(val) && !is.na(val)) {
         update_user_setting("max_multiples", val)
-        shinyWidgets::show_toast(
-          paste0("Max. Stoichiometry default set to ", val),
-          text = NULL,
-          type = "success",
-          timer = 3000,
-          timerProgressBar = TRUE
-        )
+        saved_toast("Max. Stoichiometry default set to ", val)
       }
     })
 
@@ -970,15 +817,9 @@ server <- function(
       val <- input$hit_preference
       if (!is.null(val) && val %in% names(hit_preference_rules)) {
         update_user_setting("hit_preference", val)
-        shinyWidgets::show_toast(
-          paste0(
-            "Preferred Assignment default set to ",
-            hit_preference_rules[[val]]$label
-          ),
-          text = NULL,
-          type = "success",
-          timer = 3000,
-          timerProgressBar = TRUE
+        saved_toast(
+          "Preferred Assignment default set to ",
+          hit_preference_rules[[val]]$label
         )
       }
     })
@@ -988,36 +829,15 @@ server <- function(
 
     # Eagerly render all sidebar outputs that are visible on first tab visit so
     # they are computed in the first reactive flush alongside waiter_hide().
-    shiny::outputOptions(
-      output,
-      "conversion_sidebar_ui",
-      suspendWhenHidden = FALSE
-    )
-    shiny::outputOptions(
-      output,
+    for (id in c(
       "conversion_analysis_controls_ui",
-      suspendWhenHidden = FALSE
-    )
-    shiny::outputOptions(
-      output,
       "conversion_result_controls_ui",
-      suspendWhenHidden = FALSE
-    )
-    shiny::outputOptions(
-      output,
       "conversion_config_status_ui",
-      suspendWhenHidden = FALSE
-    )
-    shiny::outputOptions(
-      output,
       "run_button_wrapper",
-      suspendWhenHidden = FALSE
-    )
-    shiny::outputOptions(
-      output,
-      "analysis_select_ui",
-      suspendWhenHidden = FALSE
-    )
+      "analysis_select_ui"
+    )) {
+      shiny::outputOptions(output, id, suspendWhenHidden = FALSE)
+    }
 
     # State of the module for a page reloaded after a dropped connection
     # (session_restore.R): the run, its results and settings, and the result

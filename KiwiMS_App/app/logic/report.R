@@ -136,25 +136,36 @@ report_figure <- function(
   )
 }
 
-# figure_json(): Data and layout of a built plotly figure for the report ----
+# svg_traces(): The 2D WebGL traces of a figure as SVG, for files ----
+# A browser holds 16 WebGL canvases per page and an overlay takes three; as SVG
+# a line of this size draws well enough. A file also lacks the app's webgl.js,
+# which puts the lines behind the markers.
 #' @export
-figure_json <- function(x) {
-  data <- lapply(unname(x$data), function(trace) {
-    # A browser holds 16 WebGL canvases per page and an overlay takes three;
-    # as SVG a line of this size draws at least as fast
+svg_traces <- function(data) {
+  lapply(data, function(trace) {
     if (identical(trace$type, "scattergl")) {
       trace$type <- "scatter"
     }
+    trace
+  })
+}
+
+# figure_json(): Data and layout of a built plotly figure for the report ----
+#' @export
+figure_json <- function(x) {
+  data <- lapply(unname(svg_traces(x$data)), function(trace) {
     trace[setdiff(names(trace), "frame")]
   })
   layout <- x$layout
+  # Only the app switches between the views it holds
+  layout$meta <- NULL
   layout$width <- NULL
   layout$height <- NULL
   to_json(list(data = data, layout = layout))
 }
 
 # Seven significant digits hold a mass to 0.01 Da. "</" would end the script
-# element the JSON sits in.
+# element the JSON sits in, and "<!--" would keep it from ending.
 to_json <- function(x) {
   json <- toJSON(
     x,
@@ -164,7 +175,8 @@ to_json <- function(x) {
     na = "null",
     force = TRUE
   )
-  gsub("</", "<\\/", json, fixed = TRUE)
+  json <- gsub("</", "<\\/", json, fixed = TRUE)
+  gsub("<!", "\\u003c!", json, fixed = TRUE)
 }
 
 # A table of a data frame. Numeric columns are rounded to `digits` decimals (one
@@ -381,12 +393,15 @@ write_report <- function(file, kind, title, description, meta, sections) {
     "</main></div><footer>Created with KiwiMS ", version, "</footer>\n<script>"
   )
   # As raw bytes: any string operation on these 3.5 MB takes longer than the
-  # rest of the file
-  bundle <- file.path(
-    find.package("plotly"),
-    "htmlwidgets", "lib", "plotlyjs", "plotly-latest.min.js"
-  )
-  writeBin(readBin(bundle, "raw", file.size(bundle)), con)
+  # rest of the file. A report of tables only does without them.
+  has_figure <- function(s) any(grepl('class="kplot"', s$html, fixed = TRUE))
+  if (any(vapply(sections, has_figure, NA))) {
+    bundle <- file.path(
+      find.package("plotly"),
+      "htmlwidgets", "lib", "plotlyjs", "plotly-latest.min.js"
+    )
+    writeBin(readBin(bundle, "raw", file.size(bundle)), con)
+  }
   put("</script>\n<script>", asset("report.js"), "</script></body></html>")
   invisible(file)
 }
@@ -433,7 +448,7 @@ report_toggle <- function(ns, id) {
   bslib::tooltip(
     shiny$tags$button(
       type = "button",
-      class = "report-toggle",
+      class = "btn icon-button report-toggle",
       `data-report` = ns(id),
       `data-ns` = ns(""),
       `aria-pressed` = tolower(on),
@@ -446,6 +461,68 @@ report_toggle <- function(ns, id) {
   )
 }
 
+# report_parts(): Which selected elements ended up without content ----
+# The steps of a report pass what they built for an element through part(),
+# which hands it on; `where` names the protein or complex it belongs to, if the
+# report has several. missing() then gives the labels (HTML) of the selected
+# elements that have nothing to show, whether they came out empty or no step
+# built them.
+#' @export
+report_parts <- function(elements, selected) {
+  built <- character(0)
+  empty <- character(0)
+  label <- function(id) elements$label[match(id, elements$id)]
+  list(
+    part = function(id, html, where = NULL) {
+      html <- paste(html, collapse = "\n")
+      built <<- c(built, id)
+      if (!nzchar(html) && id %in% selected) {
+        empty <<- c(
+          empty,
+          paste0(label(id), if (length(where)) paste0(" (", esc(where), ")"))
+        )
+      }
+      html
+    },
+    missing = function() unique(c(empty, label(setdiff(selected, built))))
+  )
+}
+
+# The note on them, so an omission does not read as a result
+#' @export
+missing_note <- function(missing) {
+  if (!length(missing)) {
+    return("")
+  }
+  write_log(
+    paste(
+      "Selected report elements without content:",
+      gsub("<[^>]+>", "", paste(missing, collapse = ", "))
+    ),
+    level = "WARN"
+  )
+  report_notes(
+    paste0(paste(missing, collapse = ", "), "."),
+    "Selected for this report, but without content",
+    "warn"
+  )
+}
+
+# once_per_flush(): Compute a value once per interaction ----
+# A click asks for the same context several times within one flush of the
+# session; the value is dropped when that flush ends.
+#' @export
+once_per_flush <- function(session, compute) {
+  value <- NULL
+  function() {
+    if (is.null(value)) {
+      value <<- compute()
+      session$onFlushed(function() value <<- NULL)
+    }
+    value
+  }
+}
+
 # report_server(): The report dialog of a module ----
 # Called inside the server function of a module, whose namespace its inputs use.
 #
@@ -454,8 +531,9 @@ report_toggle <- function(ns, id) {
 #              complexes: named list(<name> = list(label, choices, default)).
 #              `default` are the choices included unless marked otherwise.
 # unavailable: function returning named reasons why elements cannot be included.
-# build:       function(selected, picked) returning list(kind, meta, steps); each
-#              step is list(section, title, label, run) and run() returns HTML.
+# build:       function(selected, picked) returning list(kind, meta, steps,
+#              missing); each step is list(section, title, label, run) and run()
+#              returns HTML; missing is that of report_parts().
 #              Called once as the report starts, so it takes what it needs from
 #              the reactives then: the steps run later, outside any observer.
 # title:       function returning the suggested title.
@@ -528,20 +606,18 @@ report_server <- function(
             class = "report-dialog",
             `data-state` = "options",
             shiny$div(
-              class = "report-options",
+              `data-show` = "options",
               shiny$div(
                 class = "report-fields",
-                shiny$textInput(ns("report_title"), "Title", title(), "100%"),
+                shiny$textInput(ns("report_title"), "Title", title()),
                 shiny$textInput(
                   ns("report_author"),
                   "Author",
-                  read_user_settings()$report_author %||% "",
-                  "100%"
+                  read_user_settings()$report_author %||% ""
                 ),
                 shiny$textAreaInput(
                   ns("report_description"),
                   "Description",
-                  width = "100%",
                   rows = 2,
                   placeholder = "Optional, shown below the title"
                 )
@@ -555,7 +631,6 @@ report_server <- function(
                   choices = pick$choices,
                   selected = picked_now(name, pick),
                   multiple = TRUE,
-                  width = "100%",
                   options = pickerOptions(
                     actionsBox = TRUE,
                     liveSearch = length(pick$choices) > 10,
@@ -569,6 +644,7 @@ report_server <- function(
             ),
             shiny$div(
               class = "report-progress",
+              `data-show` = "running",
               progressBar(
                 ns("report_progress"),
                 value = 0,
@@ -578,6 +654,7 @@ report_server <- function(
             ),
             shiny$div(
               class = "report-done",
+              `data-show` = "done",
               shiny$icon("circle-check"),
               shiny$div(
                 shiny$tags$b("Report created."),
@@ -590,14 +667,12 @@ report_server <- function(
               )
             )
           ),
-          # The dialog opens in the options state, so the buttons of the other
-          # two states start hidden. From then on static/js/report.js sets the
-          # display of every one of them on each state change.
+          # data-show: the state of the dialog a button belongs to
           footer = shiny$tagList(
             footer_button("options", shiny$modalButton("Dismiss")),
             footer_button(
               "options",
-              shiny$actionButton(ns("report_generate"), "Create", class = "load-db")
+              shiny$actionButton(ns("report_generate"), "Create", class = "btn-primary")
             ),
             footer_button(
               "running",
@@ -610,7 +685,7 @@ report_server <- function(
             ),
             footer_button(
               "done",
-              shiny$actionButton(ns("report_open"), "Open", class = "load-db")
+              shiny$actionButton(ns("report_open"), "Open", class = "btn-primary")
             )
           )
         )
@@ -651,7 +726,12 @@ report_server <- function(
     )
     picks_changed(picks_changed() + 1)
     is_on <- vapply(elements$id, function(id) isTRUE(marks[[ns(id)]]), logical(1))
-    selected <- setdiff(elements$id[is_on], names(unavailable()))
+    reasons <- unavailable()
+    selected <- setdiff(elements$id[is_on], names(reasons))
+    # Marked in a card header, as they are not by default, but impossible here
+    dropped <- elements[
+      is_on & !elements$default & elements$id %in% names(reasons),
+    ]
 
     if (!length(selected) && !length(unlist(picked))) {
       show_toast(
@@ -664,7 +744,8 @@ report_server <- function(
 
     author <- trimws(input$report_author %||% "")
     if (!identical(author, read_user_settings()$report_author %||% "")) {
-      update_user_setting("report_author", author)
+      # Remembered for the next report; this one is made without it as well
+      try(update_user_setting("report_author", author), silent = TRUE)
     }
     report_title <- trimws(input$report_title %||% "")
     if (!nzchar(report_title)) {
@@ -691,8 +772,18 @@ report_server <- function(
       return()
     }
 
+    # Known once the other steps ran; shown with the first section
+    first <- report$steps[[1]]
+    first$label <- "Checking the report"
+    first$run <- function() {
+      missing_note(c(
+        report$missing(),
+        if (nrow(dropped)) sprintf("%s (%s)", dropped$label, reasons[dropped$id])
+      ))
+    }
+
     run_steps(
-      report$steps,
+      c(report$steps, list(first)),
       active = function() {
         identical(current$token, token) && !session$isClosed()
       },
@@ -778,12 +869,7 @@ report_server <- function(
 
 # A button of the dialog footer, shown in one state of the dialog
 footer_button <- function(state, button) {
-  shiny$div(
-    class = "modal-button report-footer",
-    `data-show` = state,
-    style = if (state != "options") "display:none",
-    button
-  )
+  shiny$div(`data-show` = state, button)
 }
 
 # The elements as check boxes, by group. They and the toggles of the card

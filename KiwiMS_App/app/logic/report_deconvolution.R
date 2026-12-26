@@ -16,12 +16,13 @@ box::use(
       decon_param_rows,
       decon_samples_with_state,
       downsample_spectrum,
+      mean_decon_metrics,
       peak_label_marks,
       plate_heatmap,
       process_plot_data,
       process_plot_data_db,
-      spectrum_plot,
-      summarise_decon_metrics
+      spectrum_focus_range,
+      spectrum_plot
     ],
   app / logic / ms_formats[ms_result_dirname],
   app / logic / palette[sample_colors],
@@ -34,6 +35,7 @@ box::use(
       report_elements,
       report_figure,
       report_notes,
+      report_parts,
       report_table,
       report_terms,
       report_tiles,
@@ -82,26 +84,50 @@ query <- function(db, sql, samples = NULL) {
 
 # decon_results(): One row per sample of the run ----
 # n_peaks from the run's peak list, UniScore and fitting error from UniDec's
-# fit statistics; NA for a failed sample.
+# fit statistics; NA for a failed sample. A run that was interrupted may lack
+# whole tables or the rows of a sample: `incomplete` names what is missing, by
+# sample, and the rest is reported.
 #' @export
 decon_results <- function(db, samples, plate = NULL) {
   done <- decon_samples_with_state(db, samples, "done")
   failed <- intersect(samples, setdiff(decon_failed_samples(db), done))
-  if (!length(done)) {
-    stop("The run has no deconvoluted sample.")
+  tables <- query(db, "SELECT name FROM sqlite_master WHERE type = 'table'")$name
+  read <- function(table, columns) {
+    if (!length(done) || !table %in% tables) {
+      return(stats::setNames(
+        data.frame(character(0), numeric(0), numeric(0))[seq_along(columns)],
+        columns
+      ))
+    }
+    # The fit statistics of a sample are told apart by their order
+    query(
+      db,
+      paste(
+        "SELECT", paste(columns, collapse = ", "), "FROM", table,
+        "WHERE sample IN (%s) ORDER BY rowid"
+      ),
+      done
+    )
   }
 
-  peaks <- query(
-    db,
-    "SELECT sample, mass, intensity FROM peaks WHERE sample IN (%s)",
-    done
+  peaks <- read("peaks", c("sample", "mass", "intensity"))
+  fit <- read("error", c("sample", "Key", "Value"))
+  # No peaks are a result only where there is a spectrum they were looked for in
+  no_peaks <- setdiff(done, peaks$sample)
+  if (all(c("peaks", "mass_data") %in% tables) && length(no_peaks)) {
+    no_peaks <- setdiff(no_peaks, query(
+      db,
+      "SELECT DISTINCT sample FROM mass_data WHERE sample IN (%s)",
+      no_peaks
+    )$sample)
+  }
+  res <- decon_tables(peaks, fit, samples, done, failed, plate)
+  res$table$n_peaks[res$table$sample %in% no_peaks] <- NA_integer_
+  res$incomplete <- list(
+    "peak list" = no_peaks,
+    "fit statistics" = setdiff(done, fit$sample)
   )
-  fit <- query(
-    db,
-    "SELECT sample, Key, Value FROM error WHERE sample IN (%s)",
-    done
-  )
-  decon_tables(peaks, fit, samples, done, failed, plate)
+  res
 }
 
 # The same from the data: `peaks` (sample, mass, intensity) and `fit`, the fit
@@ -128,6 +154,7 @@ decon_tables <- function(
     done = samples[samples %in% done],
     failed = failed,
     peaks = peaks,
+    fit = fit,
     table = data.frame(
       sample = samples,
       position = plate$tiles$well_id[match(samples, plate$tiles$sample)] %||%
@@ -151,7 +178,8 @@ thin_spectrum <- function(plot_data, max_points) {
   plot_data$mass <- downsample_spectrum(
     plot_data$mass,
     max_points,
-    peaks = plot_data$highlight_peaks$mass
+    peaks = plot_data$highlight_peaks$mass,
+    focus = spectrum_focus_range(list(plot_data))
   )
   plot_data
 }
@@ -160,15 +188,21 @@ thin_spectrum <- function(plot_data, max_points) {
 # The same figure as spectrum_plot() per sample. It is built once, and only
 # the data, the labels and the intensity axis are exchanged for the others,
 # which takes about a sixth of the time. `labels` and `symbols` show the masses
-# and the markers of the peaks.
+# and the markers of the peaks, `fit` the mass range with signal only.
 #' @export
-decon_spectrum_json <- function(spectra, labels = TRUE, symbols = TRUE) {
+decon_spectrum_json <- function(
+  spectra,
+  labels = TRUE,
+  symbols = TRUE,
+  fit = TRUE
+) {
   build <- function(d) {
     spectrum_plot(
       plot_data = d,
       show_peak_labels = labels,
       show_mass_diff = FALSE,
-      show_peak_symbols = symbols
+      show_peak_symbols = symbols,
+      fit_range = fit
     )$x
   }
   template <- NULL
@@ -193,9 +227,11 @@ decon_spectrum_json <- function(spectra, labels = TRUE, symbols = TRUE) {
       x$data[[2]]$text <- I(paste0(
         "Mass: ", peaks$mass, " Da<br />Intensity: ", round(peaks$intensity, 2), "%"
       ))
+      focus <- if (fit) spectrum_focus_range(list(d))
+      x$layout$xaxis$range <- focus
       top <- 100
       if (labels) {
-        marks <- peak_label_marks(peaks, d$mass$mass)
+        marks <- peak_label_marks(peaks, focus %||% d$mass$mass)
         x$layout$shapes <- marks$shapes
         x$layout$annotations <- marks$annotations
         top <- max(100, vapply(marks$annotations, function(a) a$y, 0))
@@ -229,7 +265,7 @@ decon_report <- function(
   individual = character(0),
   dest = dirname(db),
   cached = NULL,
-  view = list(labels = TRUE, symbols = TRUE, symbols_all = FALSE)
+  view = list(labels = TRUE, symbols = TRUE, symbols_all = FALSE, fit = TRUE)
 ) {
   res <- decon_results(db, samples, plate)
   tab <- res$table
@@ -239,6 +275,8 @@ decon_report <- function(
   overlay <- length(done) > 1 && (has("planar") || has("cubic"))
   needed <- if (overlay) done else individual
   spectra <- new.env(parent = emptyenv())
+  parts <- report_parts(decon_report_elements, selected)
+  part <- parts$part
   started <- tryCatch(
     query(db, "SELECT started_at FROM run_info")$started_at[1],
     error = function(e) NULL
@@ -256,34 +294,37 @@ decon_report <- function(
 
   add("summary", "Summary", "Summary", function() {
     paste0(
-      if (has("summary")) decon_tiles(tab),
+      if (has("summary")) part("summary", decon_tiles(tab)),
       # Stated whatever was selected: without it the other elements would
       # pass for the whole run
-      failure_notes(db, res$failed)
+      failure_notes(db, res$failed),
+      incomplete_notes(res$incomplete, length(done))
     )
   })
   if (has("params")) {
     add("parameters", "Deconvolution parameters", "Parameters", function() {
-      report_values(decon_param_rows(params))
+      part("params", report_values(decon_param_rows(params)))
     })
   }
   if (has("results") || has("peaks")) {
     add("results", "Sample results", "Sample results", function() {
       paste0(
-        if (has("results")) decon_results_table(tab, plate, individual),
-        if (has("peaks")) decon_peaks_table(res$peaks)
+        if (has("results")) {
+          part("results", decon_results_table(tab, plate, individual))
+        },
+        if (has("peaks")) part("peaks", decon_peaks_table(res$peaks))
       )
     })
   }
   if (has("metrics")) {
     add("metrics", "Average metrics", "Average metrics", function() {
-      decon_metrics(summarise_decon_metrics(db, done), length(done))
+      part("metrics", decon_metrics(res$fit, length(done)))
     })
   }
   if (has("plate")) {
     add("plate", "Sample distribution", "Sample distribution", function() {
       counts <- tab[!is.na(tab$n_peaks), c("sample", "n_peaks")]
-      report_figure(
+      part("plate", report_figure(
         plate_heatmap(plate, counts, res$failed),
         "Detected peaks per sample",
         paste0(
@@ -296,7 +337,7 @@ decon_report <- function(
         ),
         height = 460,
         class = "plate"
-      )
+      ))
     })
   }
 
@@ -304,10 +345,10 @@ decon_report <- function(
   first <- if (overlay) c("spectra", "All spectra") else c("individual", "Individual spectra")
   for (chunk in chunks(needed, 24)) {
     local({
-      part <- chunk
+      ids <- chunk
       add(first[1], first[2], "Reading the spectra", function() {
         ready <- if (is.null(cached)) list() else cached()
-        for (s in part) {
+        for (s in ids) {
           d <- ready[[s]] %||% read_spectrum(db, s)
           if (!is.null(d)) {
             spectra[[s]] <- thin_spectrum(d, 4000)
@@ -322,11 +363,12 @@ decon_report <- function(
       local({
         kind <- kind
         add(first[1], first[2], paste("All spectra,", kind), function() {
-          decon_overlay(
+          part(kind, decon_overlay(
             mget(needed, spectra, ifnotfound = list(NULL)),
             kind,
-            symbols = view$symbols_all
-          )
+            symbols = view$symbols_all,
+            fit = !isFALSE(view$fit)
+          ))
         })
       })
     }
@@ -334,22 +376,24 @@ decon_report <- function(
   raw <- if (has("raw")) decon_raw_samples(individual, dest) else character(0)
   for (chunk in chunks(individual, if (length(raw)) 6 else 24)) {
     local({
-      part <- chunk
+      ids <- chunk
       add("individual", "Individual spectra", "Individual spectra", function() {
-        decon_individual(
-          part,
+        with_raw <- intersect(ids, raw)
+        html <- decon_individual(
+          ids,
           spectra,
-          intersect(part, raw),
+          with_raw,
           dest,
-          spectrum_id(part, individual),
+          spectrum_id(ids, individual),
           view
         )
+        if (length(with_raw)) part("raw", html) else html
       })
     })
   }
   if (has("terms")) {
     add("terms", "Definitions", "Definitions", function() {
-      report_terms(c(
+      part("terms", report_terms(c(
         "Deconvoluted spectrum" = paste(
           "Measured m/z spectrum converted to the masses of the uncharged",
           "molecules. Intensities relative to the maximum."
@@ -373,7 +417,7 @@ decon_report <- function(
             )
           )
         }
-      ))
+      )))
     })
   }
 
@@ -386,7 +430,8 @@ decon_report <- function(
         c(Deconvoluted = substr(as.character(started), 1, 16))
       }
     ),
-    steps = steps
+    steps = steps,
+    missing = parts$missing
   )
 }
 
@@ -424,20 +469,25 @@ read_spectrum <- function(db, sample) {
 #' @export
 decon_tiles <- function(tab) {
   done <- tab[tab$status == "Done", ]
+  if (!nrow(done)) {
+    return(report_notes("No sample of the run has been deconvoluted.", type = "warn"))
+  }
   score <- done$uniscore[!is.na(done$uniscore)]
-  spread <- range(done$n_peaks)
-  none <- sum(done$n_peaks == 0)
+  n_peaks <- done$n_peaks[!is.na(done$n_peaks)]
+  none <- sum(n_peaks == 0)
   report_tiles(list(
     c(
       "Deconvoluted samples",
       nrow(done),
       if (nrow(done) < nrow(tab)) paste("of", nrow(tab))
     ),
-    c(
-      "Peaks per sample",
-      format(stats::median(done$n_peaks)),
-      sprintf("median, range %d – %d", spread[1], spread[2])
-    ),
+    if (length(n_peaks)) {
+      c(
+        "Peaks per sample",
+        format(stats::median(n_peaks)),
+        sprintf("median, range %d – %d", min(n_peaks), max(n_peaks))
+      )
+    },
     if (none > 0) c("Samples without peaks", none),
     if (length(score)) {
       c(
@@ -471,6 +521,32 @@ failure_notes <- function(db, failed) {
       length(failed),
       if (length(failed) == 1) "sample" else "samples"
     ),
+    "warn"
+  )
+}
+
+# Samples the run finished without all of their results
+incomplete_notes <- function(incomplete, n) {
+  incomplete <- Filter(length, incomplete)
+  if (!length(incomplete)) {
+    return("")
+  }
+  report_notes(
+    vapply(
+      names(incomplete),
+      function(what) {
+        paste0(
+          "No ", what, ": ",
+          if (length(incomplete[[what]]) == n) {
+            "none of the samples has one."
+          } else {
+            paste0('<b class="name">', esc(incomplete[[what]]), "</b>", collapse = ", ")
+          }
+        )
+      },
+      character(1)
+    ),
+    "Samples with incomplete results",
     "warn"
   )
 }
@@ -517,15 +593,33 @@ decon_results_table <- function(
   )
 }
 
-# The table the "Show All" spectra have beside them in the app: `rows` of
-# summarise_decon_metrics() over n samples
+# The table the "Show All" spectra have beside them in the app, of the fit
+# statistics (sample, Value) of a group of n samples. A sample without a value
+# is not in the mean, so the title counts those that are; where the statistics
+# differ in that, each states its own number.
 #' @export
-decon_metrics <- function(rows, n) {
+decon_metrics <- function(fit, n) {
+  fit$Value <- suppressWarnings(as.numeric(fit$Value))
+  rows <- mean_decon_metrics(fit)
+  if (!nrow(rows)) {
+    return("")
+  }
   if (n == 1) {
-    rows$Value <- sub(" ±.*", "", rows$Value)
     return(report_values(rows))
   }
-  report_values(rows, sprintf("Mean ± SD of %d samples", n))
+  # A statistic is identified by its position, as in mean_decon_metrics()
+  at <- stats::ave(seq_len(nrow(fit)), fit$sample, FUN = seq_along)
+  used <- as.integer(table(at[is.finite(fit$Value)]))[seq_len(nrow(rows))]
+  if (min(used) < max(used)) {
+    rows$Parameter <- sprintf("%s (n = %d)", rows$Parameter, used)
+  }
+  title <- c(
+    if (max(used) == 1) "Value of" else "Mean ± SD of",
+    if (min(used) < max(used)) sprintf("%d to %d of", min(used), max(used)),
+    if (min(used) == max(used) && max(used) < n) sprintf("%d of", max(used)),
+    n, "samples"
+  )
+  report_values(rows, paste(title, collapse = " "))
 }
 
 #' @export
@@ -556,7 +650,13 @@ scene_beside_legend <- function(plot) {
 # The "Show All" figure of the Spectrum card, without its side tables. `colors`
 # are named by the samples.
 #' @export
-decon_overlay <- function(data, kind, colors = NULL, symbols = FALSE) {
+decon_overlay <- function(
+  data,
+  kind,
+  colors = NULL,
+  symbols = FALSE,
+  fit = TRUE
+) {
   data <- data[!vapply(data, is.null, logical(1))]
   if (length(data) < 2) {
     return("")
@@ -573,6 +673,7 @@ decon_overlay <- function(data, kind, colors = NULL, symbols = FALSE) {
     # The legend names the samples
     labels_show = FALSE,
     symbols_show = symbols,
+    fit_range = fit,
     theme = "light",
     plot_data = data
   )
@@ -604,7 +705,8 @@ decon_individual <- function(samples, spectra, raw, dest, ids, view) {
   json <- decon_spectrum_json(
     lapply(data[!missing], thin_spectrum, 1200),
     labels = view$labels,
-    symbols = view$symbols
+    symbols = view$symbols,
+    fit = !isFALSE(view$fit)
   )
   figure <- function(title, json, id = NULL) {
     paste0(
@@ -618,7 +720,17 @@ decon_individual <- function(samples, spectra, raw, dest, ids, view) {
       "</script></figure>"
     )
   }
+  # One unreadable file must not take the other spectra with it
   raw_figure <- function(s) {
+    tryCatch(read_raw_figure(s), error = function(e) {
+      paste0(
+        '<div id="', ids[[s]], '">',
+        report_notes(paste0("No raw spectrum available: ", esc(s)), type = "warn"),
+        "</div>"
+      )
+    })
+  }
+  read_raw_figure <- function(s) {
     d <- process_plot_data(
       result_path = file.path(dest, ms_result_dirname(s)),
       raw = TRUE

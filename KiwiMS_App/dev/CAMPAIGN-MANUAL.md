@@ -44,7 +44,7 @@ Before campaigns, KiwiMS analysed one plate at a time and kept nothing afterward
 
 So a campaign is a file you own, not state the application owns. Everything KiwiMS knows about it lives in that one file: the target and its candidate modification sites, the compound libraries, the plate layouts, each registered experiment with its checksums, the per-compound kinetic fits, and an append-only history of what was done to it and when. You can copy it to a USB stick, open it on another machine, or archive it with the project, and it is complete.
 
-The application states this itself. Hover the information button beside the word **File** at the top of the sidebar (its accessible label is `What a campaign is`) and you get:
+The application states this itself. Hover the heading **Campaign File** at the top of the sidebar and you get:
 
 > A campaign is one file holding its target, compounds, plates and every experiment registered against it.
 
@@ -62,11 +62,11 @@ With no campaign open, the main panel shows a placeholder:
 >
 > *Create a new campaign or open an existing one from the sidebar.*
 
-The sidebar at this point shows only the **File** heading, the three file buttons, and a small state block reading `No campaign open`. The navigation list of areas is not drawn at all — it appears only once a campaign is open, and disappears again when you close one. There is nothing hidden behind a disabled control to go hunting for.
+The sidebar at this point shows only the **Campaign File** heading, the three file buttons, and a small state block reading `No campaign open`. The navigation list of areas is not drawn at all — it appears only once a campaign is open, and disappears again when you close one. There is nothing hidden behind a disabled control to go hunting for.
 
 ### The three File actions
 
-The three buttons under **File** are icons only, with their labels on hover. Three labelled buttons stacked took up a third of the sidebar, and the icons here are the universal three. In left-to-right order:
+The three buttons under **Campaign File** are icons only, with their labels on hover. Three labelled buttons stacked took up a third of the sidebar, and the icons here are the universal three. In left-to-right order:
 
 | Icon | Hover label | What it does |
 |---|---|---|
@@ -153,7 +153,7 @@ Be aware of what the third state looks like in practice: the sidebar reports the
 
 ### The six areas
 
-Once a campaign is open, the sidebar shows a list of six areas below the state block. The order follows the order a campaign is actually built in.
+Once a campaign is open, the sidebar shows a list of six areas, **Campaign Areas**, below the state block. The order follows the order a campaign is actually built in.
 
 | Area | What it is for |
 |---|---|
@@ -201,7 +201,7 @@ You are not stuck with the three values you typed at creation. Go to **Settings*
 | `Take from session` | Overwrites the campaign's record with your current saved settings. |
 | `Apply when opened` | The same auto-apply flag as the checkbox in the New-campaign dialog, editable at any time. |
 
-Below the toolbar is a table of the settings that **differ** between the campaign and your saved session settings — only the differences, because a table of twenty-five rows that agree hides the two that do not. The line above it tells you which case you are in: `This campaign carries no settings yet. Take them from the session to record the ones it is ranked under.`, or `The session's saved settings match this campaign.`, or `N setting(s) differ from the session's saved settings. Experiments registered now are analysed under the session's.`
+Below the toolbar is a table of the settings that **differ** between the campaign and your saved session settings — only the differences, because a table of twenty-five rows that agree hides the two that do not. The line in the toolbar tells you which case you are in: `This campaign carries no settings yet. Take them from the session to record the ones it is ranked under.`, or `The session's saved settings match this campaign.`, or `N setting(s) differ from the session's saved settings. Experiments registered now are analysed under the session's.`
 
 Note the last of those carefully. The campaign recording a value does not by itself make an experiment use it. What the next run uses is the session's settings; the campaign's record is what you compare against.
 
@@ -360,7 +360,7 @@ If a file passes all five checks but the viewer still cannot parse it, you get a
 
 ### The Structure tab
 
-The tab shows a single viewer, 430 pixels tall on a near-black background, with four controls in a strip above it. If no target in the campaign has a structure the whole strip is hidden and you see instead:
+The tab shows a single viewer filling the window, on a near-black background, with four controls in a strip above it. If no target in the campaign has a structure the whole strip is hidden and you see instead:
 
 > No structure in this campaign yet.
 > *Attach a PDB or mmCIF file when you add a target. It is kept inside the campaign file, so it travels with it.*
@@ -591,7 +591,7 @@ A file with no `$$$$` at all is treated as a single record.
 
 As soon as the file is chosen, KiwiMS reads it, maps the columns, computes what it can, and shows you the result. Nothing is written to the campaign at this point.
 
-Above the table you get **"N compound(s) ready to import"**, then any problems found, then two fields and a button:
+Below the file you get **"N compound(s) ready to import"**, two fields and a button, and under them any problems found:
 
 | Control | Default | Notes |
 |---|---|---|
@@ -636,7 +636,7 @@ MLN-4760, C12H15Cl2NO3
 
 The comma/semicolon/tab equivalence is there so that two columns pasted straight out of a spreadsheet work without editing.
 
-To the right of the box is a library-name field, pre-filled with **Added by hand**, and the **Add to campaign** button. Compounds entered by hand accumulate into that one library rather than making a new one per paste, because "the compounds I entered" is a single set. Change the name if you want a separate collection — for instance one per collaborator; the same name in two libraries is two separate compounds, because two collaborators' "A" need not be the same A.
+Above the box is a library-name field, pre-filled with **Added by hand**, and the **Add to campaign** button. Compounds entered by hand accumulate into that one library rather than making a new one per paste, because "the compounds I entered" is a single set. Change the name if you want a separate collection — for instance one per collaborator; the same name in two libraries is two separate compounds, because two collaborators' "A" need not be the same A.
 
 Names already present in the target library are skipped rather than refused, so pasting a list that overlaps an earlier one adds what is new. The comparison is case-insensitive. If every name was already there you get the warning **"Those compounds are already in the campaign."** rather than a false success; an empty box gives **"Enter at least one compound name."** A successful add reports **"Added N compounds"** and clears the text box.
 
@@ -791,7 +791,7 @@ The sidebar picks the area, the tabs inside the card pick the section. Click **P
 
 A question-mark button sits at the right-hand end of the tab strip and opens a short help page for whichever tab is open.
 
-Planning needs a library. If the campaign has no compounds the Design tab shows "No compounds to plan with." and "Import a library first, on the Library tab."
+Planning needs a library. If the campaign has no compounds the Design tab shows "No compounds to plan with" and "Import a library first, in the Library area."
 
 ### Design: the controls
 
@@ -799,7 +799,7 @@ All seven controls are on the Design tab. Defaults are what you get on a freshly
 
 | Control | Default | Accepts | Notes |
 |---|---|---|---|
-| **Compounds** | the first eight names in the library | multi-select, type to filter | The list is every compound in the campaign library, sorted by name. There is no "select all" button; to plan a 320-compound library you select 320 entries. |
+| **Compounds** | the first eight names in the library | multi-select, type to filter | The list is every compound in the campaign library, sorted by name. **Select All** takes the whole library. |
 | **Concentrations** | `100, 250, 500, 1000, 2000` | free text, comma- or semicolon-separated numbers | Values are sorted ascending and de-duplicated before use. Anything that is not a finite number is dropped without a message. |
 | **Time points** | `10, 30, 60` | same | Same sorting, de-duplication and silent dropping. |
 | **Concentration unit** | `nM` | `M`, `mM`, `μM`, `nM`, `pM` | Affects what is stored and printed, never the well count. |
@@ -938,7 +938,7 @@ A list of the plates in the campaign, oldest first.
 
 This is the count to trust when you want to know how many plates a plan really produced.
 
-Under the table sit the sheet controls. Before any plan is saved they read: "Save a plan above to get a plate sheet you can print and take to the bench."
+Above the table sit the sheet controls. Before any plan is saved they read: "Save a plan on the Design tab to get a plate sheet you can print and take to the bench."
 
 ### The printable plate sheet
 
@@ -986,10 +986,10 @@ Keep the sheet. The footer carries the campaign name, the plate label and the mo
 
 | Message | Where | What it means |
 |---|---|---|
-| "No compounds to plan with." / "Import a library first, on the Library tab." | Design | The campaign library is empty. |
+| "No compounds to plan with" / "Import a library first, in the Library area." | Design | The campaign library is empty. |
 | "Choose compounds, concentrations and time points to see the plan." | Design | One of the three lists is empty, so there is nothing to multiply out. |
 | "Saved 3 plate(s)" | toast after saving | The plan was written. The number is the summary's estimate, not necessarily the number of plates created. |
-| "Save a plan above to get a plate sheet you can print and take to the bench." | Plates | No plates in the campaign yet. |
+| "Save a plan on the Design tab to get a plate sheet you can print and take to the bench." | Plates | No plates in the campaign yet. |
 | "There is nothing to save." | toast | An empty layout reached the writer. |
 | "There are no plates to print." | toast | The sheet was asked for plates that are not in the campaign. |
 | "The controls alone fill a 96-well plate." | toast | Only reachable if the control set is larger than the plate; not possible from the Plan area as shipped. |
@@ -1263,7 +1263,7 @@ With a campaign open, pick **Settings** in the campaign sidebar's area list. The
 | **Take from session** | Records your currently **saved** settings as the campaign's. |
 | **Apply when opened** | Tick box. When ticked, opening this campaign file applies its settings automatically. |
 
-Below them sits a one-line note saying where the session stands, and under that the difference table. The help button at the right of the tab strip opens the **Campaign Settings** page, which repeats the short form of all of this.
+Beside them a one-line note says where the session stands, and under them is the difference table. The help button at the right of the tab strip opens the **Campaign Settings** page, which repeats the short form of all of this.
 
 The controls appear only while a campaign is open. With no campaign open the main panel shows the **No campaign open** placeholder instead.
 
@@ -1488,7 +1488,7 @@ All of these come from the sidebar's three icon buttons — **New campaign**, **
 | `Could not open the folder dialog.` | Error | The **Choose folder** button could not start the Windows folder dialog. On a non-Windows machine, or where the helper executable and the PowerShell fallback are both missing or blocked. | Check that security policy (AppLocker, WDAC) is not blocking `KiwiMS.FolderDialog.exe`. There is no way to type a path instead. |
 | `Could not open the file dialog.` | Error | The same failure, from **Open campaign**. | As above. |
 | `Give the campaign a name.` | Warning | **Create** pressed with the **Campaign name** box empty or whitespace. | Type a name. It becomes the file name as well as the campaign's name. |
-| `Choose a folder for the campaign file.` | Warning | **Create** pressed with no folder chosen, or with a folder that has since been deleted or disconnected. | Press **Choose folder** again. The chosen path is shown under the button; before you choose anything it reads `No folder chosen yet.` |
+| `Choose a folder for the campaign file.` | Warning | **Create** pressed with no folder chosen, or with a folder that has since been deleted or disconnected. | Press **Choose folder** again. The chosen path is shown beside the button; before you choose anything it reads `No folder chosen yet.` |
 | `A file already exists at: <full path>` | Error | A campaign of that name is already in that folder. KiwiMS refuses to overwrite, deliberately: a campaign is months of work and a file dialog makes it far too easy to pick the wrong one. | Change the campaign name, or choose a different folder. To continue an existing campaign, close the dialog and use **Open campaign**. |
 | `Folder does not exist: <folder>` | Error | The folder was removed or the share went offline between choosing it and pressing **Create**. | Re-choose the folder. |
 | `A campaign needs a name.` | Error | Reached only if the name is lost between the dialog and the file creation; the warning above normally catches this first. | Retry with a name. |

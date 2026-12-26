@@ -18,12 +18,22 @@ AppName=KiwiMS
 AppId=KiwiMS
 AppVersion={#AppVer}
 AppPublisher=Marian Freisleben
-DefaultDirName={autopf}\KiwiMS
+DefaultDirName={code:GetDefaultDir}
 DefaultGroupName=KiwiMS
 Compression=lzma2
 SolidCompression=yes
 OutputDir=.
 OutputBaseFilename=KiwiMS-Windows-x86_64
+; The payload (R, Python, UniDec) is 64-bit: refuse a 32-bit Windows here
+; instead of leaving it with an install that cannot start. x64compatible
+; includes Arm64 Windows 11, which runs x64 programs.
+;
+; Installers up to 0.8.2 ran in 32-bit mode. For an all-users install that
+; means another registry view and another {autopf}, which an upgrade has to
+; bridge: see GetDefaultDir, GetOtherScopeUninstaller and
+; AdoptInstallOf32BitMode in [Code]. Per-user installs share both.
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=setup\favicon.ico
 UninstallDisplayIcon={app}\favicon.ico
 WizardImageFile=setup\kiwims_banner.bmp
@@ -71,8 +81,11 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Files]
-Source: "KiwiMS_App\KiwiMS.exe"; DestDir: "{app}";
-Source: "KiwiMS_App\KiwiMS.FolderDialog.exe"; DestDir: "{app}";
+; ignoreversion: without it Setup keeps an installed exe whose version is not
+; older. The folder dialog carries no version (0.0.0.0), so it never would be,
+; and KiwiMS.exe has the same one for a rebuild or a pre-release (0.8.2-1).
+Source: "KiwiMS_App\KiwiMS.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "KiwiMS_App\KiwiMS.FolderDialog.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "KiwiMS_App\env_kiwims\*"; DestDir: "{app}\env_kiwims"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "KiwiMS_App\.Renviron"; DestDir: "{app}";
 Source: "KiwiMS_App\.Rprofile"; DestDir: "{app}";
@@ -106,9 +119,30 @@ Type: filesandordirs; Name: "{app}\renv"
 Type: filesandordirs; Name: "{app}\R-Portable"
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\resources"
+; Up to 0.8.2 an all-users install put its desktop shortcut on the desktop of
+; the elevating account; it is on the common desktop now ([Icons])
+Type: files; Name: "{userdesktop}\KiwiMS.lnk"; Check: IsAdminInstallMode
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}"
+; {app} is whatever folder the user picked, and may hold files of their own, so
+; it is not deleted as a whole. These are the folders the installer fills; what
+; is added to them later (Python bytecode, caches) is not in the uninstall log.
+; The files at the top of {app} are, and go on their own. {app} itself is
+; removed in CurUninstallStepChanged if nothing is left in it.
+Type: filesandordirs; Name: "{app}\env_kiwims"
+Type: filesandordirs; Name: "{app}\renv"
+Type: filesandordirs; Name: "{app}\R-Portable"
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\resources"
+; Written by R into its working directory
+Type: files;          Name: "{app}\Rplots.pdf"
+Type: files;          Name: "{app}\.Rhistory"
+; Normally gone after the install (deleteafterinstall)
+Type: files;          Name: "{app}\warmup.ps1"
+; Shipped until spring 2026, and left by an upgrade from such a version: its
+; uninstall log goes with it (AdoptInstallOf32BitMode)
+Type: files;          Name: "{app}\update.exe"
+Type: files;          Name: "{app}\functions.ps1"
 ; Everything below is program state the app and the launcher write after the
 ; install, so none of it is in the uninstall log and none of it would go on its
 ; own: the per-session log folders (logging.R), the launcher's record of the
@@ -142,6 +176,8 @@ OtherScopeAllUsers=KiwiMS is already installed for all users on this computer.%n
 OtherScopeCurrUser=KiwiMS is already installed for the current user only.%n%nKeeping both would leave you with two versions and two Start Menu entries, with no way to tell which one you are launching. Remove the existing installation now?
 OtherScopeAborted=Setup was cancelled so that the existing KiwiMS installation is left untouched. Uninstall it first, or re-run Setup and choose the same installation type it uses.
 OtherScopeFailed=The existing KiwiMS installation could not be removed. Please uninstall KiwiMS from Settings > Apps, then run Setup again.
+ConfigFailed=A configuration step of the installation failed (exit code %1), so KiwiMS may not start.%n%nIf it does not, run Setup again, and send this log with your report:%n%2
+de.ConfigFailed=Ein Konfigurationsschritt der Installation ist fehlgeschlagen (Exitcode %1). KiwiMS startet möglicherweise nicht.%n%nFühren Sie in diesem Fall das Setup erneut aus und fügen Sie Ihrer Meldung dieses Protokoll bei:%n%2
 de.Description_Launch=KiwiMS starten
 de.OtherScopeAllUsers=KiwiMS ist auf diesem Computer bereits für alle Benutzer installiert.%n%nBeide Installationen nebeneinander würden zwei Versionen und zwei Startmenü-Einträge bedeuten, ohne erkennen zu können, welche gestartet wird. Soll die vorhandene Installation jetzt entfernt werden?%n%nDafür sind Administratorrechte erforderlich.
 de.OtherScopeCurrUser=KiwiMS ist bereits nur für den aktuellen Benutzer installiert.%n%nBeide Installationen nebeneinander würden zwei Versionen und zwei Startmenü-Einträge bedeuten, ohne erkennen zu können, welche gestartet wird. Soll die vorhandene Installation jetzt entfernt werden?
@@ -149,11 +185,16 @@ de.OtherScopeAborted=Das Setup wurde abgebrochen, damit die vorhandene KiwiMS-In
 de.OtherScopeFailed=Die vorhandene KiwiMS-Installation konnte nicht entfernt werden. Bitte deinstallieren Sie KiwiMS über Einstellungen > Apps und starten Sie das Setup erneut.
 
 [Run]
-Filename: "{app}\KiwiMS.exe"; Description: "{cm:Description_Launch}"; Flags: postinstall skipifsilent shellexec;
+; runasoriginaluser is what postinstall implies already; spelled out because an
+; elevated first start would leave the user's data folder, settings and logs
+; owned by Administrators. It cannot help a Setup started elevated to begin
+; with ("Run as administrator"): there is no other user to go back to then.
+Filename: "{app}\KiwiMS.exe"; Description: "{cm:Description_Launch}"; Flags: postinstall skipifsilent shellexec runasoriginaluser;
 
 [Icons]
 Name: "{group}\KiwiMS"; Filename: "{app}\KiwiMS.exe"; WorkingDir: "{app}"; IconFilename: "{app}\favicon.ico"
-Name: "{userdesktop}\KiwiMS"; Filename: "{app}\KiwiMS.exe"; WorkingDir: "{app}"; IconFilename: "{app}\favicon.ico"
+; Follows the install scope like {group}: the common desktop for all users
+Name: "{autodesktop}\KiwiMS"; Filename: "{app}\KiwiMS.exe"; WorkingDir: "{app}"; IconFilename: "{app}\favicon.ico"
 
 [Code]
 const
@@ -174,6 +215,46 @@ procedure UpdateStatus(Msg: string);
 begin
   if (not WizardSilent) and (WizardForm <> nil) then
     WizardForm.StatusLabel.Caption := Msg;
+end;
+
+// S as a PowerShell single-quoted string, for the paths put into a -Command:
+// they hold the Windows account name and the folder the user picked, either of
+// which may contain an apostrophe. Doubling is how PowerShell escapes one, and
+// it takes the typographic single quotes for apostrophes too.
+function PsQuote(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(S) do
+  begin
+    Result := Result + S[I];
+    if (S[I] = Chr(39)) or ((Ord(S[I]) >= $2018) and (Ord(S[I]) <= $201B)) then
+      Result := Result + S[I];
+  end;
+  Result := Chr(39) + Result + Chr(39);
+end;
+
+function PathOf(const RegistryValue: string): string;
+begin
+  Result := RemoveBackslashUnlessRoot(RemoveQuotes(Trim(RegistryValue)));
+end;
+
+// The folder offered for a new install. Inno itself offers the previous one
+// again on an upgrade, but reads it from the 64-bit registry view, where an
+// all-users install made in 32-bit mode (up to 0.8.2) is not. Without this the
+// upgrade would go to C:\Program Files beside the old version, whose own
+// uninstaller deletes its whole folder, the user's files in it included.
+function GetDefaultDir(Param: string): string;
+var
+  Location: string;
+begin
+  if IsAdminInstallMode and
+     RegQueryStringValue(HKLM32, UninstallSubKey, 'InstallLocation', Location) and
+     (Trim(Location) <> '') and DirExists(PathOf(Location)) then
+    Result := PathOf(Location)
+  else
+    Result := ExpandConstant('{autopf}\KiwiMS');
 end;
 
 function GetInstallScope(Param: string): string;
@@ -219,58 +300,87 @@ end;
 // trusts the scope label to pick a hive would then look in the empty one and
 // miss it entirely.
 //
-// So: check both hives unconditionally, and treat any existing entry whose
+// So: check every hive unconditionally, and treat any existing entry whose
 // InstallLocation differs from where THIS install is about to write as "the
 // other install" - regardless of which scope either one claims to be. A
 // matching InstallLocation is a same-scope, same-folder upgrade instead, and
-// is left to Inno's normal in-place upgrade handling.
+// is left to Inno's normal in-place upgrade handling (and, for one made in
+// 32-bit mode, to AdoptInstallOf32BitMode).
 //
-// Returns the uninstaller for the other install; OtherIsAllUsers reports which
-// hive it was actually found in, for the confirmation message.
-function GetOtherScopeUninstaller(var Location: string; var OtherIsAllUsers: Boolean): string;
+// OtherUninstallerIn does that for one hive: the uninstaller of the other
+// install recorded there, '' without one.
+function OtherUninstallerIn(RootKey: Integer; var Location: string): string;
 var
-  S, ThisAppDir, OtherLocation: string;
+  S, OtherLocation: string;
 begin
   Result := '';
+  if not RegQueryStringValue(RootKey, UninstallSubKey, 'UninstallString', S) then
+    Exit;
+  OtherLocation := '';
+  RegQueryStringValue(RootKey, UninstallSubKey, 'InstallLocation', OtherLocation);
+  if CompareText(PathOf(OtherLocation), PathOf(ExpandConstant('{app}'))) = 0 then
+    Exit;
+  Result := RemoveQuotes(Trim(S));
+  Location := OtherLocation;
+end;
+
+// Returns the uninstaller for the other install; OtherIsAllUsers reports which
+// hive it was actually found in, for the confirmation message.
+//
+// Setup runs in 64-bit mode, where a plain HKLM is the 64-bit view. All-users
+// installs up to 0.8.2 were made in 32-bit mode and are recorded in the 32-bit
+// view (WOW6432Node), so both are named explicitly.
+function GetOtherScopeUninstaller(var Location: string; var OtherIsAllUsers: Boolean): string;
+begin
   Location := '';
   OtherIsAllUsers := False;
-  ThisAppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  Result := OtherUninstallerIn(HKCU, Location);
+  if Result <> '' then Exit;
 
-  if RegQueryStringValue(HKCU, UninstallSubKey, 'UninstallString', S) then
-  begin
-    RegQueryStringValue(HKCU, UninstallSubKey, 'InstallLocation', OtherLocation);
-    if CompareText(RemoveBackslashUnlessRoot(RemoveQuotes(Trim(OtherLocation))), ThisAppDir) <> 0 then
-    begin
-      Result := RemoveQuotes(Trim(S));
-      Location := OtherLocation;
-      OtherIsAllUsers := False;
-    end;
-  end;
-
+  Result := OtherUninstallerIn(HKLM64, Location);
   if Result = '' then
-  begin
-    // This installer is 32-bit, so a plain HKLM read is redirected through
-    // WOW6432Node. Check the native view first, then the redirected one.
-    if IsWin64 and RegQueryStringValue(HKLM64, UninstallSubKey, 'UninstallString', S) then
-    begin
-      RegQueryStringValue(HKLM64, UninstallSubKey, 'InstallLocation', OtherLocation);
-      if CompareText(RemoveBackslashUnlessRoot(RemoveQuotes(Trim(OtherLocation))), ThisAppDir) <> 0 then
+    Result := OtherUninstallerIn(HKLM32, Location);
+  OtherIsAllUsers := Result <> '';
+end;
+
+// Finishes an upgrade over an install made in 32-bit mode (up to 0.8.2) in the
+// same folder. Inno keeps the uninstall logs of the two modes apart, so this
+// install wrote a log and uninstaller of its own (unins001) instead of adding
+// to the old ones. Left in place, the old uninstaller would stay in
+// Settings > Apps as a second KiwiMS on an all-users install - and delete this
+// one when used - and in {app} as files no uninstall removes. Called after the
+// installation, so that one that fails half-way keeps a working uninstaller.
+procedure AdoptInstallOf32BitMode();
+var
+  AppDir, Location, Base: string;
+  Header: AnsiString;
+  FindRec: TFindRec;
+begin
+  AppDir := ExpandConstant('{app}');
+
+  if IsAdminInstallMode and
+     RegQueryStringValue(HKLM32, UninstallSubKey, 'InstallLocation', Location) and
+     (CompareText(PathOf(Location), PathOf(AppDir)) = 0) then
+    RegDeleteKeyIncludingSubkeys(HKLM32, UninstallSubKey);
+
+  if FindFirst(AppDir + '\unins???.dat', FindRec) then
+  try
+    repeat
+      // The log starts with its format ("... (b)" in 32-bit mode, "... (b)
+      // 64-bit" in 64-bit mode) and the AppId, NUL-padded to 64 and 128
+      // bytes. The folder may hold another program's uninstaller.
+      if LoadStringFromFile(AppDir + '\' + FindRec.Name, Header) and
+         (Copy(Header, 1, 29) = 'Inno Setup Uninstall Log (b)' + #0) and
+         (Copy(Header, 65, 7) = 'KiwiMS' + #0) then
       begin
-        Result := RemoveQuotes(Trim(S));
-        Location := OtherLocation;
-        OtherIsAllUsers := True;
+        Base := AppDir + '\' + ChangeFileExt(FindRec.Name, '');
+        DeleteFile(Base + '.exe');
+        DeleteFile(Base + '.msg');
+        DeleteFile(Base + '.dat');
       end;
-    end
-    else if RegQueryStringValue(HKLM, UninstallSubKey, 'UninstallString', S) then
-    begin
-      RegQueryStringValue(HKLM, UninstallSubKey, 'InstallLocation', OtherLocation);
-      if CompareText(RemoveBackslashUnlessRoot(RemoveQuotes(Trim(OtherLocation))), ThisAppDir) <> 0 then
-      begin
-        Result := RemoveQuotes(Trim(S));
-        Location := OtherLocation;
-        OtherIsAllUsers := True;
-      end;
-    end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
   end;
 end;
 
@@ -366,7 +476,7 @@ begin
   // page (enabled by the "dialog" flag above) handles the all-users/current-
   // user choice, including self-relaunching Setup elevated when needed. It is
   // inserted automatically right after Welcome, in the same slot the old
-  // custom page used, so DefaultDirName={autopf}\KiwiMS still resolves
+  // custom page used, so DefaultDirName (GetDefaultDir) still resolves
   // correctly on the Select Destination page that follows it.
 end;
 
@@ -379,6 +489,8 @@ begin
 
   if CurStep = ssPostInstall then
   begin
+    AdoptInstallOf32BitMode();
+
     // Step 1: Run config.ps1 — initialises the log file and user data directory
     UpdateStatus('Configuring KiwiMS...');
     UpdateProgress(80);
@@ -388,7 +500,18 @@ begin
             + ' -envName "kiwims"'
             + ' -logFile "' + LogFile + '"'
             + ' -installScope "' + GetInstallScope('') + '"';
-    Exec('powershell.exe', PsArgs, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    // Reported, but the installation goes on: what the script sets up, the
+    // launcher makes for itself on the first start if it can, and PowerShell
+    // may have refused the script itself (a Group Policy execution policy).
+    if not Exec('powershell.exe', PsArgs, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+       or (ResultCode <> 0) then
+    begin
+      ForceDirectories(ExtractFileDir(LogFile));
+      SaveStringToFile(LogFile,
+        '[ERROR] config.ps1 failed with exit code: ' + IntToStr(ResultCode) + #13#10, True);
+      SuppressibleMsgBox(FmtMessage(CustomMessage('ConfigFailed'), [IntToStr(ResultCode), LogFile]),
+        mbError, MB_OK, IDOK);
+    end;
 
     // Step 1.5: Install VC++ 2015-2022 Redistributable — required by Python and
     // conda-unpack.exe (VCRUNTIME140.dll). Exit code 1638 means already installed.
@@ -406,8 +529,8 @@ begin
     // Step 2: Run conda-unpack.exe via PowerShell so output is captured in the log
     UpdateStatus('Finalizing portable environment ...');
     UpdateProgress(90);
-    UnpackCmd := '& ' + Chr(39) + ExpandConstant('{app}\env_kiwims\Scripts\conda-unpack.exe') + Chr(39)
-               + ' *>&1 | Add-Content -Path ' + Chr(39) + LogFile + Chr(39)
+    UnpackCmd := '& ' + PsQuote(ExpandConstant('{app}\env_kiwims\Scripts\conda-unpack.exe'))
+               + ' *>&1 | Add-Content -LiteralPath ' + PsQuote(LogFile)
                + '; exit $LASTEXITCODE';
     PsArgs := '-NonInteractive -ExecutionPolicy Bypass -Command ' + Chr(34) + UnpackCmd + Chr(34);
 
@@ -470,17 +593,17 @@ begin
     // bytecode that is already final.
     UpdateStatus('Pre-compiling the Python environment ...');
     UpdateProgress(94);
-    CompileCmd := '& ' + Chr(39) + ExpandConstant('{app}\env_kiwims\python.exe') + Chr(39)
+    CompileCmd := '& ' + PsQuote(ExpandConstant('{app}\env_kiwims\python.exe'))
                 + ' -W ignore -m compileall -q -f --invalidation-mode unchecked-hash'
-                + ' -x ' + Chr(39) + '\\site-packages\\' + Chr(39)
-                + ' ' + Chr(39) + ExpandConstant('{app}\env_kiwims\Lib') + Chr(39)
-                + ' *>&1 | Add-Content -Path ' + Chr(39) + LogFile + Chr(39)
+                + ' -x ' + PsQuote('\\site-packages\\')
+                + ' ' + PsQuote(ExpandConstant('{app}\env_kiwims\Lib'))
+                + ' *>&1 | Add-Content -LiteralPath ' + PsQuote(LogFile)
                 + '; $stdlibExit = $LASTEXITCODE; '
-                + '& ' + Chr(39) + ExpandConstant('{app}\env_kiwims\python.exe') + Chr(39)
+                + '& ' + PsQuote(ExpandConstant('{app}\env_kiwims\python.exe'))
                 + ' -S -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash'
-                + ' -x ' + Chr(39) + '(netpubsub|wx_monitor|chargeTransform)\.py$' + Chr(39)
-                + ' ' + Chr(39) + ExpandConstant('{app}\env_kiwims\Lib\site-packages') + Chr(39)
-                + ' *>&1 | Add-Content -Path ' + Chr(39) + LogFile + Chr(39)
+                + ' -x ' + PsQuote('(netpubsub|wx_monitor|chargeTransform)\.py$')
+                + ' ' + PsQuote(ExpandConstant('{app}\env_kiwims\Lib\site-packages'))
+                + ' *>&1 | Add-Content -LiteralPath ' + PsQuote(LogFile)
                 + '; exit [math]::Max($stdlibExit, $LASTEXITCODE)';
     PsArgs := '-NonInteractive -ExecutionPolicy Bypass -Command ' + Chr(34) + CompileCmd + Chr(34);
 
@@ -580,6 +703,10 @@ begin
   // not leave the empty tree behind. Reports and result files the user saved
   // there keep their folder - that is the point of the empty-only flags.
   DelTree(UserDataDir, True, False, False);
+  // Inno removes the install and Start Menu folders only if it created them,
+  // which after an upgrade over a 32-bit-mode install the previous one did
+  DelTree(ExpandConstant('{app}'), True, False, False);
+  DelTree(ExpandConstant('{autoprograms}\KiwiMS'), True, False, False);
   DelTree(ExpandConstant('{userdocs}\KiwiMS\report'), True, False, False);
   DelTree(ExpandConstant('{userdocs}\KiwiMS'), True, False, False);
   DelTree(ExpandConstant('{commondocs}\KiwiMS\report'), True, False, False);

@@ -27,80 +27,13 @@ $(document).on('shown.bs.tab', 'a[data-bs-toggle=\"tab\"], a[data-toggle=\"tab\"
   });
 });
 
-const resizeSelectOptions = () => {
-  const options = document.querySelectorAll('.selectize-dropdown-content .option');
-  const dropdown = document.querySelector('.selectize-dropdown-content');
-
-  if (!dropdown || !options.length) {
-    return;
-  }
-
-  const dropdownWidth = dropdown.offsetWidth;
-
-  options.forEach((option) => {
-    let scaleFactor = 1;
-    option.style.setProperty('--scale-factor', '1');
-
-    while (option.scrollWidth > dropdownWidth && scaleFactor > 0.5) {
-      scaleFactor -= 0.05;
-      option.style.setProperty('--scale-factor', scaleFactor.toString());
-    }
-  });
-};
-
-$(document).ready(() => {
-  // Initialize observer for dropdown opening
-  const observer = new MutationObserver((mutations) => {
-    mutations.forEach((mutation) => {
-      if (mutation.target.classList.contains('selectize-dropdown-content')) {
-        resizeSelectOptions();
-      }
-    });
-  });
-
-  // Start observing when selectize is initialized
-  Shiny.addCustomMessageHandler('selectize-init', (id) => {
-    const dropdown = document.querySelector(`#${id} .selectize-dropdown-content`);
-    if (dropdown) {
-      observer.observe(dropdown, {
-        attributes: true,
-        childList: true,
-        subtree: true,
-      });
-    }
-  });
-});
-
-$(document).on('shown.bs.modal', () => {
-  const preElement = document.getElementById('app-deconvolution_main-logtext');
-  if (!preElement) {
-    return;
-  }
-
-  let shouldAutoScroll = true;
-
-  // Update scroll state when user scrolls
-  preElement.addEventListener('scroll', () => {
-    const atBottom = (preElement.scrollHeight - preElement.scrollTop
-      - preElement.clientHeight) <= 10;
-    shouldAutoScroll = atBottom;
-  });
-
-  // When Shiny updates the output, decide whether to scroll
-  $(document).on('shiny:value', (event) => {
-    if (event.name === 'app-deconvolution_main-logtext') {
-      setTimeout(() => {
-        if (shouldAutoScroll) {
-          preElement.scrollTo({ top: preElement.scrollHeight, behavior: 'smooth' });
-        }
-      }, 50);
-    }
-  });
-});
-
+// Keeps a growing text output (the deconvolution log) scrolled to its end,
+// unless the user has scrolled up. Called each time its dialog opens, with a new
+// element of the same id, so the previous call's handler is replaced.
 export function smartScroll(elementID) {
   const preElement = document.getElementById(elementID);
   if (!preElement) {
+    console.warn(`smartScroll: no element with id "${elementID}"`);
     return;
   }
 
@@ -109,14 +42,14 @@ export function smartScroll(elementID) {
   preElement.scrollTo({ top: preElement.scrollHeight, behavior: 'smooth' });
 
   // Update scroll state when user scrolls
-  preElement.addEventListener('scroll', () => {
+  $(preElement).off('scroll.smartScroll').on('scroll.smartScroll', () => {
     const atBottom = (preElement.scrollHeight - preElement.scrollTop
       - preElement.clientHeight) <= 10;
     shouldAutoScroll = atBottom;
   });
 
   // When Shiny updates the output, decide whether to scroll
-  $(document).on('shiny:value', (event) => {
+  $(document).off('shiny:value.smartScroll').on('shiny:value.smartScroll', (event) => {
     if (event.name === elementID) {
       setTimeout(() => {
         if (shouldAutoScroll) {

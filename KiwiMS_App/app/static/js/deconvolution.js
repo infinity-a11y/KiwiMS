@@ -310,9 +310,9 @@ document.addEventListener('DOMContentLoaded', function () {
 // The card is a renderUI output. shiny:value fires before it is in the page;
 // shiny:bound fires on its inputs once it is, after bslib set the tabindex.
 $(document).on('shiny:bound',
-  '.deconvolution-init-ui-wrapper .card-custom button',
+  '.deconvolution-init .param-card button',
   function () {
-    this.closest('.card-custom')
+    this.closest('.param-card')
       .querySelectorAll('[data-bs-toggle="tooltip"], button')
       .forEach(function (el) { el.tabIndex = -1; });
   });

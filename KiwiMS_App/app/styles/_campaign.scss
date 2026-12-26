@@ -1,0 +1,33 @@
+// Campaign module: what the shared parts do not cover
+
+// In place of a panel or view with nothing in it yet
+.campaign-empty {
+  max-width: 34rem;
+  margin: auto;
+  padding: 12vh 1rem;
+  text-align: center;
+}
+
+// Remarks above a table, or in a card. Not hidden while empty: Shiny only
+// fills outputs that are shown.
+.campaign-notes {
+  display: block; // an output has no box of its own
+  flex: none;
+  max-height: 9rem;
+  padding: 0 0.75rem;
+  overflow-y: auto;
+
+  > * {
+    margin-block: 0.4rem;
+  }
+}
+
+.campaign-target:not(:last-child) {
+  margin-bottom: 0.9rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.campaign-target .info-rows {
+  justify-content: start;
+}

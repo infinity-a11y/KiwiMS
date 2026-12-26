@@ -1,7 +1,8 @@
 # app/logic/logging.R
 
 box::use(
-  logr[log_open, log_print, log_close, log_warning, log_error]
+  htmltools[htmlEscape],
+  logr[log_open, log_print, log_close],
 )
 
 # The log folder, %LOCALAPPDATA%\KiwiMS\logs: in the user's profile, where
@@ -100,6 +101,87 @@ start_logging <- function() {
       level = "WARN"
     )
   }
+  # Never a reason not to start
+  pruned <- tryCatch(prune_logs(), error = function(e) 0L)
+  if (pruned > 0) {
+    write_log(paste("Logs of", pruned, "old sessions deleted"))
+  }
+}
+
+# How long logs are kept, and how much of them [MB]: whichever is reached first
+log_keep_days <- 90
+log_keep_mb <- 500
+
+# The logs KiwiMS writes into a session folder (see session_dir_pattern)
+session_file_pattern <- paste0(
+  "^(KiwiMS_\\d{4}-\\d{2}-\\d{2}_id\\d{4}|console|console_stderr|launcher|",
+  "deconvolution_\\d{6}(_workers)?)\\.log$"
+)
+
+# prune_logs(): Delete the logs of old sessions, called at startup ----
+# Sessions last written to over `keep_days` ago go, then the oldest ones until
+# the rest is within `keep_mb`. Never the running session (`current`), nor one
+# written to within the last day, which another KiwiMS may still be running.
+# Only files KiwiMS names are deleted, and a folder only once it is empty, so
+# whatever else someone keeps in the log folder stays. Returns the number of
+# sessions deleted.
+#' @export
+prune_logs <- function(
+  root = log_dir,
+  current = session$dir,
+  keep_days = log_keep_days,
+  keep_mb = log_keep_mb
+) {
+  days <- list.dirs(root, recursive = FALSE)
+  days <- days[grepl("^\\d{4}-\\d{2}-\\d{2}$", basename(days))]
+  entries <- list.files(days, pattern = "^KiwiMS_", full.names = TRUE)
+  is_dir <- dir.exists(entries)
+  # A session is a folder, or the one log file of the earlier layout
+  entries <- entries[
+    (is_dir & grepl(session_dir_pattern, basename(entries))) |
+      (!is_dir &
+        grepl("^KiwiMS_\\d{4}-\\d{2}-\\d{2}_id\\d{4}\\.log$", basename(entries)))
+  ]
+  as_path <- function(x) normalizePath(x, winslash = "/", mustWork = FALSE)
+  entries <- entries[!as_path(entries) %in% as_path(current)]
+  if (!length(entries)) {
+    return(0L)
+  }
+
+  logs <- lapply(entries, function(entry) {
+    if (dir.exists(entry)) {
+      list.files(entry, pattern = session_file_pattern, full.names = TRUE)
+    } else {
+      entry
+    }
+  })
+  info <- lapply(logs, file.info)
+  # A folder without logs left in it goes by its own time
+  written <- vapply(
+    seq_along(entries),
+    function(i) {
+      max(as.numeric(if (length(logs[[i]])) info[[i]]$mtime else file.mtime(entries[i])))
+    },
+    numeric(1)
+  )
+  size <- vapply(info, function(x) sum(x$size), numeric(1))
+
+  age <- (as.numeric(Sys.time()) - written) / 86400
+  newest <- order(age)
+  total <- numeric(length(entries))
+  total[newest] <- cumsum(size[newest])
+  drop <- age > 1 & (age > keep_days | total > keep_mb * 1024^2)
+
+  unlink(unlist(logs[drop]))
+  empty <- function(dir) {
+    dir.exists(dir) && !length(list.files(dir, all.files = TRUE, no.. = TRUE))
+  }
+  for (dir in c(entries[drop], unique(dirname(entries[drop])))) {
+    if (empty(dir)) {
+      unlink(dir, recursive = TRUE)
+    }
+  }
+  sum(drop)
 }
 
 # Get the current 4-digit session ID
@@ -149,17 +231,71 @@ write_log <- function(msg, level = "INFO") {
   invisible(text)
 }
 
+# read_tail(): The lines within the last `bytes` of a text file ----
+# A console log grows to about 100 MB, and KiwiMS is one R process: reading it
+# whole froze every page for seconds. Returns list(lines, whole), `whole`
+# telling whether that is all of the file; NULL when it cannot be read.
+#' @export
+read_tail <- function(path, bytes) {
+  # No path either: a run that failed early has no output file yet
+  if (length(path) != 1 || !file.exists(path) || dir.exists(path)) {
+    return(NULL)
+  }
+  tryCatch(
+    {
+      con <- file(path, open = "rb")
+      on.exit(close(con))
+      skip <- max(0, file.size(path) - bytes)
+      if (skip > 0) {
+        seek(con, skip)
+      }
+      raw <- readBin(con, "raw", n = bytes)
+      text <- rawToChar(raw[raw != as.raw(0)])
+      # Fixed patterns, which are several times faster than a regular one
+      text <- gsub("\r\n", "\n", text, fixed = TRUE, useBytes = TRUE)
+      lines <- strsplit(text, "\n", fixed = TRUE, useBytes = TRUE)[[1]]
+      if (skip > 0) {
+        # Most likely the end of a line only
+        lines <- lines[-1]
+      }
+      # Bytes that are not UTF-8 shown as such; gsub() stops at them
+      lines <- iconv(lines, "UTF-8", "UTF-8", sub = "byte")
+      list(lines = lines, whole = skip == 0)
+    },
+    error = function(e) NULL
+  )
+}
+
+# tail_lines(): The last `n` lines of a text file ----
+# Reads no more of the file than it takes. Returns list(lines, more), `more`
+# telling whether there are earlier lines; NULL when it cannot be read.
+#' @export
+tail_lines <- function(path, n) {
+  bytes <- n * 200
+  repeat {
+    tail <- read_tail(path, bytes)
+    if (is.null(tail)) {
+      return(NULL)
+    }
+    if (tail$whole || length(tail$lines) >= n) {
+      break
+    }
+    bytes <- bytes * 4
+  }
+  list(
+    lines = utils::tail(tail$lines, n),
+    more = !tail$whole || length(tail$lines) > n
+  )
+}
+
 # The last `n` lines of a text file, for the log ("(not readable)" without it)
 #' @export
 log_tail <- function(path, n = 30) {
-  lines <- tryCatch(
-    readLines(path, warn = FALSE, encoding = "UTF-8"),
-    error = function(e) NULL
-  )
-  if (is.null(lines)) {
+  tail <- tail_lines(path, n)
+  if (is.null(tail)) {
     return("(not readable)")
   }
-  paste(utils::tail(lines, n), collapse = "\n")
+  paste(tail$lines, collapse = "\n")
 }
 
 # The last error log_app_errors() saw (`seen`), and the last it logged
@@ -266,146 +402,65 @@ get_session_start <- function() {
   return(session_start_time)
 }
 
-# Format log
+# A log as HTML: one element per line, coloured by its level (.log-*). An
+# [INFO] entry goes on until the next empty line or [INFO].
+# The log quotes text of the files opened (names, error messages), so it is
+# escaped before the markup is put around it.
 #' @export
 format_log <- function(log_text) {
-  log_text <- gsub("\033\\[[0-9;]*m", "", log_text)
-  lines <- strsplit(log_text, "\n")[[1]]
-  formatted_lines <- c()
+  log_text <- htmlEscape(gsub("\033\\[[0-9;]*m", "", log_text))
+  metadata <- paste0(
+    "^(Log Path|Program Path|Working Directory|User Name|R Version|Machine|",
+    "Operating System|Base Packages|Other Packages|Log Start Time):"
+  )
+  warning <- "^(\\[WARN\\]|Warning:)\\s*(\\w?)"
 
-  in_info_block <- FALSE
-  info_block <- c()
-
-  for (line in lines) {
-    if (grepl("^\\[INFO\\]", line)) {
-      # Flush previous INFO block if needed
-      if (in_info_block) {
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<span style='color: #1e90ff; font-weight: bold; white-space: pre-line;'>",
-            paste(info_block, collapse = "\n"),
-            "</span>"
-          )
-        )
-        info_block <- c()
-      }
-
-      # Start new INFO block
-      in_info_block <- TRUE
-      info_block <- c(line)
-    } else if (in_info_block && line != "") {
-      # Collect additional INFO lines
-      info_block <- c(info_block, line)
-    } else {
-      # Flush INFO block before processing the new line
-      if (in_info_block) {
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<span style='color: #1e90ff; font-weight: bold; white-space: pre-line;'>",
-            paste(info_block, collapse = "\n"),
-            "</span>"
-          )
-        )
-        in_info_block <- FALSE
-        info_block <- c()
-      }
-
-      # Style Headers
-      if (grepl("^={10,}$", line)) {
-        formatted_lines <- c(
-          formatted_lines,
-          "<hr style='border: 1px solid #e5e5e5;'>"
-        )
-      } else if (
-        # Metadata Section (Gray & Italic)
-        grepl(
-          "^Log Path:|^Program Path:|^Working Directory:|^User Name:|^R Version:|^Machine:|^Operating System:|^Base Packages:|^Other Packages:|^Log Start Time:",
-          line
-        )
-      ) {
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<div style='color: color: lightgray; font-style: italic;'>",
-            line,
-            "</div>"
-          )
-        )
-      } else if (grepl("^\\[WARN\\]|^Warning:", line)) {
-        # Convert "Warning:" messages to "[WARNING]" format
-        warning_message <- gsub("^Warning:", "[WARNING]", line)
-
-        # Extract the first letter after [WARNING] and capitalize it
-        first_letter <- sub(
-          "^\\[WARNING\\] (\\w)(.*)",
-          "\\1",
-          warning_message,
-          perl = TRUE
-        )
-        rest_of_message <- sub(
-          "^\\[WARNING\\] \\w(.*)",
-          "\\1",
-          warning_message,
-          perl = TRUE
-        )
-
-        # Reconstruct the formatted warning message
-        formatted_warning <- paste0(
-          "[WARNING] ",
-          toupper(first_letter),
-          rest_of_message
-        )
-
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<div style='color: orange; font-weight: bold;'>",
-            formatted_warning,
-            "</div>"
-          )
-        )
-      } else if (grepl("^\\[ERROR\\]", line)) {
-        # Errors (Red)
-        formatted_lines <- c(
-          formatted_lines,
-          paste0("<div style='color: red; font-weight: bold;'>", line, "</div>")
-        )
-      } else if (grepl("^NOTE: Elapsed Time:", line)) {
-        # Elapsed Time (Light Gray)
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<div style='color: lightgray; font-size: 0.9em; margin-bottom: 1em;'>",
-            line,
-            "</div>"
-          )
-        )
-      } else if (grepl("^NOTE: Log Print Time:", line)) {
-        # Log Timestamps (Green)
-        formatted_lines <- c(
-          formatted_lines,
-          paste0("<div style='color: green;'>", line, "</div>")
-        )
-      } else {
-        # Default (Normal text)
-        formatted_lines <- c(formatted_lines, paste0("<div>", line, "</div>"))
-      }
-    }
-  }
-
-  # Flush remaining INFO block at the end
-  if (in_info_block) {
-    formatted_lines <- c(
-      formatted_lines,
-      paste0(
-        "<span style='color: #1e90ff; font-weight: bold; white-space: pre-line;'>",
-        paste(info_block, collapse = "\n"),
-        "</span>"
-      )
+  formatted <- character()
+  add <- function(class, text) {
+    formatted <<- c(
+      formatted,
+      sprintf('<div class="%s">%s</div>', class, text)
     )
   }
 
-  return(paste(formatted_lines, collapse = ""))
+  info <- character()
+  flush_info <- function() {
+    if (length(info)) {
+      add("log-info", paste(info, collapse = "\n"))
+      info <<- character()
+    }
+  }
+
+  for (line in strsplit(log_text, "\n")[[1]]) {
+    if (grepl("^\\[INFO\\]", line)) {
+      flush_info()
+      info <- line
+      next
+    }
+    if (length(info) && line != "") {
+      info <- c(info, line)
+      next
+    }
+    flush_info()
+
+    if (grepl("^={10,}$", line)) {
+      formatted <- c(formatted, "<hr>")
+    } else if (grepl(metadata, line)) {
+      add("fst-italic", line)
+    } else if (grepl(warning, line)) {
+      # "Warning: text" and "[WARN] text" both as "[WARNING] Text"
+      add("log-warn", sub(warning, "[WARNING] \\U\\2", line, perl = TRUE))
+    } else if (grepl("^\\[ERROR\\]", line)) {
+      add("log-err", line)
+    } else if (grepl("^NOTE: Elapsed Time:", line)) {
+      add("small text-muted mb-3", line)
+    } else if (grepl("^NOTE: Log Print Time:", line)) {
+      add("text-success", line)
+    } else {
+      formatted <- c(formatted, paste0("<div>", line, "</div>"))
+    }
+  }
+  flush_info()
+
+  paste(formatted, collapse = "")
 }

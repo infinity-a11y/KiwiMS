@@ -1,0 +1,371 @@
+// The frame of the app: navbar, sidebars, main area, tabs and cards, edge to
+// edge. The heights come from bslib's fillable layouts.
+
+// Shows through the navbar, which is translucent
+.bslib-page-fill {
+  background: var(--kiwi-gradient);
+}
+
+// Navbar ----
+// Sized in px: it stays as it is on every screen
+
+.bslib-page-navbar > .navbar {
+  z-index: 1000;
+  padding: 8px 10.5px;
+  background: var(--kiwi-gradient-navbar);
+  box-shadow: inset 0 0 20px 1px #ffffff63;
+
+  .container-fluid {
+    padding-inline: 12px;
+  }
+
+  .navbar-header {
+    height: 32px;
+    margin: -5px 64px 0 0;
+  }
+
+  .navbar-brand {
+    padding: 5px 0;
+    margin: 0;
+    font-size: 20px;
+    word-spacing: -6px; // the gap of the text font, not the monospace one
+  }
+
+  .navbar-nav {
+    gap: 16px;
+  }
+
+  // Tabs, buttons and links alike
+  .navbar-nav > li > :is(a, .nav-link) {
+    min-width: 100px;
+    padding: 8px 5px 16px;
+    margin-bottom: -7px;
+    border-width: 0 0 2px;
+    border-radius: 0;
+    font-size: 14px;
+    text-align: center;
+    color: #000;
+    cursor: pointer;
+
+    &:is(:hover, :focus, :active) {
+      background: none;
+      box-shadow: none;
+    }
+
+    &.active {
+      font-weight: 600;
+    }
+  }
+
+  // Not a link: the output around the update button
+  .navbar-nav > li > .shiny-html-output {
+    padding-inline: 0;
+  }
+}
+
+.brand {
+  font: 21px monospace;
+
+  img {
+    height: 42px;
+    margin: -2px 5px 0 0;
+  }
+}
+
+#unidec-tag img {
+  position: relative;
+  top: -1px;
+  height: 18px;
+}
+
+// Workspace: sidebar and main area ----
+
+.bslib-sidebar-layout {
+  --bslib-sidebar-bg: var(--kiwi-sage);
+  --bslib-sidebar-fg: var(--kiwi-ink);
+  --bslib-sidebar-main-fg: #fff;
+  --bslib-sidebar-vert-border: var(--kiwi-edge);
+  --bslib-sidebar-resize-indicator-color-active: var(--kiwi-violet);
+
+  border-top: var(--kiwi-edge) !important; // bslib: none, also !important
+
+  // The main area keeps the larger part
+  &:not(.sidebar-collapsed) {
+    grid-template-columns: min(45%, var(--_sidebar-width)) minmax(0, 1fr);
+  }
+
+  // Away while a deconvolution and its results are shown (the class of the
+  // page is set by deconvolution_main.R)
+  body.decon-run &:has(> .deconvolution-sidebar) {
+    grid-template-columns: 0 minmax(0, 1fr);
+
+    > .sidebar,
+    > .collapse-toggle {
+      display: none;
+    }
+  }
+
+  // Plots and tables are drawn anew once, when the sidebar is let go
+  // (--main-width: static/js/hidden_outputs.js)
+  &.sidebar-resizing > .main > * {
+    width: var(--main-width);
+  }
+
+  > .main {
+    overflow: hidden;
+    background: linear-gradient(
+        135deg,
+        rgb(20 21 31 / 40%),
+        rgb(20 21 31 / 62%)
+      ),
+      var(--kiwi-gradient);
+  }
+
+  > .collapse-toggle {
+    top: calc((var(--kiwi-bar-height) - 2rem) / 2);
+    right: 0.5rem;
+  }
+
+  // The toggle moves to the start of the bar that heads the main area
+  &.sidebar-collapsed
+    > .main
+    :is(
+      .card-header:has(> .card-header-tabs),
+      .result-interface-panel--active
+        > .shiny-html-output
+        > .toolbar:first-child,
+      .main-card > .card-header
+    ) {
+    padding-left: 3rem;
+  }
+}
+
+// The top edge continues across the tabs
+.bslib-page-navbar > .navbar + div {
+  border-top: none;
+}
+
+.sidebar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0 1rem 1rem;
+  border-bottom: 1px solid rgb(53 53 122 / 45%);
+}
+
+.sidebar-section-title {
+  display: flex;
+  align-items: center;
+  min-height: var(--kiwi-bar-height);
+  margin-inline: -1rem;
+  padding: 0.25rem 1rem;
+  border-bottom: 1px solid rgb(53 53 122 / 25%);
+  background: var(--kiwi-mint);
+  font-size: 1rem;
+  font-weight: 600;
+
+  // Clear of the collapse toggle
+  .sidebar-content > :first-child & {
+    padding-right: 3rem;
+  }
+}
+
+// Cards ----
+
+.workspace .bslib-card {
+  --bs-card-bg: transparent;
+  --bs-card-border-width: 0;
+  --bs-card-border-radius: 0;
+  --bs-card-inner-border-radius: 0;
+  --bs-card-cap-bg: var(--kiwi-shade);
+  --bs-card-cap-padding-x: 0.75rem;
+  --bs-card-cap-padding-y: 0.3rem;
+  --bs-card-box-shadow: none;
+
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  box-shadow: none;
+
+  > .card-header {
+    flex-shrink: 0;
+    min-height: var(--kiwi-bar-height);
+    border-bottom: 1px solid var(--kiwi-line);
+  }
+
+  .card-body {
+    position: relative;
+    min-height: 0;
+  }
+}
+
+// Tabset card: the tabs stand on the line below them
+.workspace .card-header:has(> .card-header-tabs) {
+  align-items: stretch;
+  padding-block: 0.4rem 0;
+
+  .card-header-tabs {
+    --bs-nav-tabs-link-active-bg: var(--kiwi-mint);
+    --bs-nav-tabs-link-active-color: var(--kiwi-ink);
+    --bs-nav-tabs-border-color: var(--kiwi-line);
+    --bs-nav-link-color: rgb(255 255 255 / 85%);
+    --bs-nav-link-hover-color: #fff;
+    --bs-nav-link-padding-x: 0.9rem;
+    --bs-nav-link-padding-y: 0.3rem;
+
+    align-items: stretch;
+    gap: 0.15rem;
+    margin: 0;
+  }
+
+  .card-header-tabs > li > a {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    margin: 0;
+    white-space: nowrap;
+
+    &.active {
+      background: var(--kiwi-mint);
+      border-color: var(--kiwi-mint);
+      font-weight: 600;
+    }
+  }
+}
+
+.workspace .tab-tools {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  min-width: 0;
+  padding-bottom: 0.4rem;
+  white-space: nowrap;
+
+  .shiny-input-container {
+    flex: none;
+    width: 10rem;
+
+    &:has(.form-switch) {
+      width: auto;
+    }
+  }
+
+  // Low enough for the bar to keep its height
+  .form-control,
+  .selectize-input,
+  .bootstrap-select > .dropdown-toggle.btn {
+    min-height: 1.9rem;
+    padding-block: 0.15rem;
+  }
+
+  .status-line {
+    min-width: 0;
+    white-space: normal;
+  }
+}
+
+.workspace .main-card > .card-header {
+  font-size: 1.05rem;
+}
+
+.card-grid {
+  --bslib-grid--row-heights: minmax(0, 1fr); // unless the grid sets its own
+
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+
+  > .bslib-grid-item {
+    min-width: 0;
+    min-height: 0;
+  }
+}
+
+// The lines between the cards lie in the 1px gaps of the grid
+.workspace .result-card,
+.panel {
+  box-shadow: 0 0 0 1px var(--kiwi-line);
+}
+
+.workspace .result-card {
+  --bs-card-bg: var(--kiwi-surface);
+  --bs-card-color: var(--kiwi-ink);
+  --bs-card-cap-color: var(--kiwi-ink);
+  --bs-card-cap-bg: rgb(209 223 211 / 82%);
+
+  height: 100%;
+
+  > .card-header {
+    min-height: 2.1rem;
+    border-bottom-color: rgb(20 21 31 / 22%);
+    font-weight: 500;
+    white-space: nowrap;
+
+    > :first-child {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  // Nothing but the overlay behind it: no longer translucent
+  &[data-full-screen="true"] {
+    --bs-card-bg: var(--kiwi-surface-solid);
+    --bs-card-cap-bg: var(--kiwi-mint);
+
+    height: auto;
+  }
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  height: 100%;
+  padding: 0.6rem 0.75rem;
+  background: var(--kiwi-surface);
+}
+
+.card-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+// Outputs ----
+
+// The spinner's wrapper steps aside, so an output fills its card directly
+.shiny-spinner-output-container {
+  display: contents;
+}
+
+.load-container {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.shiny-output-error-validation {
+  margin: auto;
+  padding: 1rem;
+  text-align: center;
+  color: inherit;
+}
+
+.stat-card > .card-body {
+  container-type: size;
+}
+
+.stat {
+  display: block; // an output has no box of its own
+  margin: auto;
+  max-width: 100%;
+  text-align: center;
+  font-size: clamp(0.85rem, min(34cqh, 9cqi), 2rem);
+  line-height: 1.2;
+}

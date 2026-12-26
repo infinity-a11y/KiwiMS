@@ -8,7 +8,7 @@
 # every other action writes to it.
 
 box::use(
-  bslib[sidebar, tooltip],
+  bslib[layout_column_wrap, tooltip],
   shiny[
     actionButton,
     checkboxInput,
@@ -20,6 +20,7 @@ box::use(
     NS,
     numericInput,
     observeEvent,
+    p,
     radioButtons,
     reactive,
     reactiveVal,
@@ -33,12 +34,10 @@ box::use(
     removeModal,
     span,
     tagList,
-    tags,
     textInput,
     textAreaInput,
     uiOutput,
   ],
-  shinyjs[disable, enable],
   shinyWidgets[show_toast],
 )
 
@@ -62,6 +61,7 @@ box::use(
   app / logic / conversion_functions[hit_preference_choices],
   app / logic / folder_picker[folder_picker],
   app / logic / logging[write_log],
+  app / logic / ui_components[sidebar_section, status_line, workspace_sidebar],
   app / logic / user_settings[read_user_settings],
 )
 
@@ -69,46 +69,27 @@ box::use(
 ui <- function(id) {
   ns <- NS(id)
 
-  sidebar(
-    class = "deconvolution-sidebar",
-    width = "18%",
-    div(
-      class = "deconvolution-sidebar-ui campaign-sidebar",
-      div(
-        class = "sidebar-section",
-        div(
-          class = "sidebar-title custom-sidebar-title campaign-file-title",
-          span("File"),
-          # What a campaign is belongs on hover, not in three lines of prose
-          # above every control. The sidebar is 270px wide; prose here costs
-          # more than it tells someone who has already opened the tab.
-          tooltip(
-            div(
-              class = "tooltip-bttn",
-              tags$button(
-                type = "button",
-                class = "btn",
-                `aria-label` = "What a campaign is",
-                icon("circle-info")
-              )
-            ),
-            paste(
-              "A campaign is one file holding its target, compounds, plates",
-              "and every experiment registered against it."
-            ),
-            placement = "right"
-          )
+  workspace_sidebar(
+    sidebar_section(
+      # What a campaign is belongs on hover, not in three lines of prose
+      # above every control.
+      tooltip(
+        span(class = "settings-label-tooltip", "Campaign File"),
+        paste(
+          "A campaign is one file holding its target, compounds, plates",
+          "and every experiment registered against it."
         ),
-        div(
-          class = "campaign-file-actions",
-          file_action(ns("new_campaign"), "plus", "New campaign"),
-          file_action(ns("open_campaign"), "folder-open", "Open campaign"),
-          file_action(ns("close_campaign"), "xmark", "Close campaign")
-        ),
-        uiOutput(ns("campaign_state"))
+        placement = "right"
       ),
-      uiOutput(ns("campaign_nav"))
-    )
+      div(
+        class = "table-buttons",
+        file_action(ns("new_campaign"), "plus", "New campaign"),
+        file_action(ns("open_campaign"), "folder-open", "Open campaign"),
+        file_action(ns("close_campaign"), "xmark", "Close campaign")
+      ),
+      uiOutput(ns("campaign_state"))
+    ),
+    uiOutput(ns("campaign_nav"))
   )
 }
 
@@ -241,22 +222,21 @@ server <- function(id) {
         div(
           textInput(
             ns("new_name"), "Campaign name",
-            placeholder = "RACA covalent fragment screen",
-            width = "100%"
+            placeholder = "RACA covalent fragment screen"
           ),
           textAreaInput(
             ns("new_objective"), "Objective (optional)",
             placeholder = paste(
               "What this campaign is meant to establish, e.g.",
               "identify covalent binders of RACA Cys253."
-            ),
-            width = "100%", height = "70px"
+            ), height = "70px"
           ),
           div(
-            class = "campaign-folder-row",
+            class = "d-flex align-items-center gap-3 mb-3",
             actionButton(
               ns("pick_new_folder"), "Choose folder",
-              icon = icon("folder-open")
+              icon = icon("folder-open"),
+              class = "flex-shrink-0"
             ),
             uiOutput(ns("new_folder_display"))
           ),
@@ -268,8 +248,8 @@ server <- function(id) {
           # No rule above this: the dialog's body scrolls at 800px tall, and
           # the 30px a rule and its margins cost are exactly what pushes the
           # checkbox below the fold, where nobody finds it.
-          div(
-            class = "campaign-settings-row",
+          layout_column_wrap(
+            width = "150px",
             numericInput(
               ns("new_peak_tolerance"), setting_label("peak_tolerance"),
               value = seed$peak_tolerance, min = 0.1, step = 0.1
@@ -300,7 +280,7 @@ server <- function(id) {
     output$new_folder_display <- renderUI({
       folder <- new_folder()
       if (!nzchar(folder)) {
-        return(span(class = "sidebar-desc-label", "No folder chosen yet."))
+        return(span(class = "small text-muted", "No folder chosen yet."))
       }
       name <- trimws(input$new_name %||% "")
       file <- if (nzchar(name)) {
@@ -308,7 +288,7 @@ server <- function(id) {
       } else {
         folder
       }
-      span(class = "campaign-path-preview", file)
+      span(class = "small font-monospace text-break", file)
     })
 
     observeEvent(input$create_campaign, {
@@ -402,28 +382,20 @@ server <- function(id) {
       refresh()
       path <- campaign_path()
       if (!nzchar(path)) {
-        return(div(
-          class = "campaign-state empty",
-          span("No campaign open")
-        ))
+        return(p(class = "small text-muted mb-0", "No campaign open"))
       }
       # The file can go away while it is open -- a network share, a tidy-up.
       # Say so rather than letting every panel error in turn.
       if (!file.exists(path)) {
-        return(div(
-          class = "campaign-state missing",
-          span("The campaign file is no longer there.")
-        ))
+        return(status_line("err", "The campaign file is no longer there."))
       }
 
       info <- campaign_info(path)
       div(
-        class = "campaign-state open",
-        div(class = "campaign-name", info$name),
-        if (isTruthy(info$objective)) {
-          div(class = "campaign-objective", info$objective)
-        },
-        div(class = "campaign-file", basename(path))
+        class = "text-break",
+        div(class = "fw-bold", info$name),
+        if (isTruthy(info$objective)) div(class = "small", info$objective),
+        div(class = "small font-monospace text-muted", basename(path))
       )
     })
 
@@ -442,10 +414,10 @@ server <- function(id) {
       if (!nzchar(path)) {
         return(NULL)
       }
-      div(
-        class = "sidebar-section",
+      sidebar_section(
+        "Campaign Areas",
         div(
-          class = "result-interface-selector-ui campaign-nav",
+          class = "interface-select",
           radioButtons(
             inputId = ns("area"),
             label = NULL,
@@ -477,15 +449,12 @@ CAMPAIGN_AREAS <- c(
   Settings = "settings"
 )
 
-# One of the three file actions: an icon, with its label on hover. Three
-# labelled buttons stacked took a third of the sidebar; the words are worth
-# less here than the space, because the icons are the universal three and
-# the label is one hover away.
+# One of the three file actions: an icon, with its label on hover. The icons
+# are the universal three, so the words are worth less than the space.
 file_action <- function(id, icon_name, label) {
   tooltip(
-    div(
-      class = "campaign-file-action",
-      actionButton(id, label = NULL, icon = icon(icon_name))
+    actionButton(
+      id, label = NULL, icon = icon(icon_name), `aria-label` = label
     ),
     label,
     placement = "bottom"

@@ -476,6 +476,10 @@ namespace KiwiMS
             catch (Exception ex)
             {
                 LaunchLog("CRITICAL ERROR: " + ex.Message);
+                // Before the logs are packed and Enter is waited for: R left
+                // running would hold its port and files, and nothing would
+                // show the user that it still runs
+                StopTree(rProcess);
                 Host("");
                 Host("FAILED TO START", ConsoleColor.Red);
                 Host("Error: " + ex.Message);
@@ -490,6 +494,32 @@ namespace KiwiMS
             {
                 if (outWriter != null) outWriter.Dispose();
                 if (errWriter != null) errWriter.Dispose();
+            }
+        }
+
+        // Stops R and everything it started: Rscript.exe runs R in a child
+        // process, so killing the one we hold alone would leave R running.
+        // taskkill /T takes the tree, as setup\warmup.ps1 does. Only for a
+        // start that failed - one that is merely slow keeps its R (Run()).
+        internal static void StopTree(Process p)
+        {
+            if (p == null) return;
+            try
+            {
+                // Throws when the process never started
+                if (p.HasExited) return;
+                ProcessStartInfo psi = new ProcessStartInfo(
+                    Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
+                    "/PID " + p.Id + " /T /F");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                using (Process kill = Process.Start(psi)) kill.WaitForExit(10000);
+                if (!p.WaitForExit(5000)) p.Kill();
+                LaunchLog("INFO: R process stopped (PID " + p.Id + ")");
+            }
+            catch (Exception ex)
+            {
+                LaunchLog("WARN: R process not stopped: " + ex.Message);
             }
         }
 
@@ -570,8 +600,8 @@ namespace KiwiMS
         // support package cannot be made: this start's session folder, the
         // shared launch log and the installer's log. R may still be running
         // and writing its console logs, so each file is copied with
-        // read-write sharing into a staging folder first. Returns the ZIP's
-        // path, or null.
+        // read-write sharing into a staging folder first, the account and
+        // computer name masked. Returns the ZIP's path, or null.
         static string NewSupportPackage()
         {
             string staging = Path.Combine(Path.GetTempPath(),
@@ -594,9 +624,12 @@ namespace KiwiMS
                 {
                     using (FileStream input = new FileStream(src, FileMode.Open, FileAccess.Read,
                         FileShare.ReadWrite | FileShare.Delete))
-                    using (FileStream output = File.Create(Path.Combine(staging, Path.GetFileName(src))))
+                    using (StreamReader reader = new StreamReader(input, Utf8, true))
+                    using (StreamWriter output = new StreamWriter(
+                        Path.Combine(staging, Path.GetFileName(src)), false, Utf8))
                     {
-                        input.CopyTo(output);
+                        string line;
+                        while ((line = reader.ReadLine()) != null) output.WriteLine(MaskIdentity(line));
                     }
                 }
 
@@ -618,12 +651,36 @@ namespace KiwiMS
             }
         }
 
+        // The same masking as the app's support package (mask_identity() in
+        // app\logic\support_bundle.R): the profile folder in paths, then the
+        // names as words of their own.
+        internal static string MaskIdentity(string line)
+        {
+            line = Regex.Replace(line, @"([\\/]Users[\\/]+)[^\\/:*?""<>|]+(?=[\\/])",
+                "$1<account>", RegexOptions.IgnoreCase);
+            string[,] names =
+            {
+                { Environment.UserName, "<account>" },
+                { Environment.MachineName, "<computer>" },
+                { Environment.UserDomainName, "<domain>" }
+            };
+            for (int i = 0; i < names.GetLength(0); i++)
+            {
+                if (names[i, 0].Length < 3) continue;
+                line = Regex.Replace(line, @"(?<![\p{L}\p{N}])" + Regex.Escape(names[i, 0]) +
+                    @"(?![\p{L}\p{N}])", names[i, 1], RegexOptions.IgnoreCase);
+            }
+            return line;
+        }
+
         static void ShowSupportPackage(string zip)
         {
             if (zip == null) return;
             Host("");
             Host("Please send this file along with your report:", ConsoleColor.Yellow);
             Host("  " + zip, ConsoleColor.Gray);
+            Host("It holds the logs of this start and of the installation. They name folders on", ConsoleColor.DarkGray);
+            Host("this computer; your account and computer name are replaced by placeholders.", ConsoleColor.DarkGray);
         }
 
         // launch.log is shared by every instance, so lines are appended and

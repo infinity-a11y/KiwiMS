@@ -12,7 +12,7 @@
 
 box::use(
   app / logic / campaign_db[campaign_query, create_campaign_db],
-  app / logic / campaign_import[import_library, prepare_library],
+  app / logic / campaign_import[add_target, import_library, prepare_library],
   app / logic / campaign_settings[
     campaign_auto_apply,
     campaign_set_auto_apply,
@@ -548,4 +548,45 @@ test_that("a campaign still opens when its settings cannot be applied", {
       expect_equal(session$returned$path(), db)
     })
   })
+})
+
+test_that("the scores of a structure are saved to the sites", {
+  # A straight chain with the residues of the sequence, one CA each and the
+  # thiols the score is about
+  sequence <- "MKTCCAYK"
+  res3 <- c("MET", "LYS", "THR", "CYS", "CYS", "ALA", "TYR", "LYS")
+  atom <- function(serial, name, res, i, y, element) {
+    sprintf(
+      "ATOM  %5d  %-3s %3s A%4d    %8.3f%8.3f%8.3f  1.00 20.00          %2s",
+      serial, name, res, i, 3.8 * i, y, 0, element
+    )
+  }
+  pdb <- c(
+    vapply(1:8, function(i) atom(i, "CA", res3[i], i, 0, "C"), ""),
+    atom(9L, "SG", "CYS", 4L, 2.8, "S"),
+    atom(10L, "SG", "CYS", 5L, -2.8, "S"),
+    "END"
+  )
+  db <- new_campaign_file("Score test")
+  add_target(
+    db, name = "RACA", sequence = sequence,
+    structure = charToRaw(paste(pdb, collapse = "\n")),
+    structure_format = "pdb", structure_source = "raca.pdb"
+  )
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for(db, "target")),
+    {
+      session$flushReact()
+      session$setInputs(ligandability_target = "1")
+      session$setInputs(score_cysteines = 1)
+      session$setInputs(save_scores = 1)
+
+      scored <- campaign_query(
+        db, "SELECT position FROM target_residue WHERE score IS NOT NULL"
+      )
+      expect_equal(sort(scored$position), c(4L, 5L))
+    }
+  )
 })

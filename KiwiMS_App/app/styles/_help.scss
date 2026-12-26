@@ -1,0 +1,239 @@
+// Help pages (app/logic/help_modal.R)
+// The dialog is shaped like an upright page of the current window: its width
+// follows the window height, it is as tall as its content and never taller
+// than the window minus a margin. Longer content scrolls inside the body
+// while title and footer stay in place.
+
+.help-modal {
+  --help-modal-margin: max(1rem, 3vh);
+  --help-modal-max-height: calc(100vh - 2 * var(--help-modal-margin));
+  --help-math-font: "Cambria Math", "STIX Two Math", "Latin Modern Math",
+    "Times New Roman", serif;
+
+  .modal-dialog {
+    width: min(
+      54rem,
+      calc(100vw - 2rem),
+      max(28rem, calc(var(--help-modal-max-height) * 0.86))
+    );
+    max-width: none;
+    min-height: var(--help-modal-max-height);
+    margin: var(--help-modal-margin) auto;
+    display: flex;
+    align-items: center;
+  }
+
+  .modal-content {
+    max-height: var(--help-modal-max-height);
+    overflow: hidden;
+  }
+
+  .modal-content .modal-body {
+    max-height: none;
+    overflow-y: auto;
+    padding: 1.25rem 1.75rem 1.5rem;
+  }
+}
+
+/* The Experiment Configuration dialog uses the window height the same way, but
+   holds tables rather than prose: it takes the full width at any height, and
+   the config table gets the height the rest of the dialog leaves. */
+.config-modal {
+  .modal-dialog {
+    width: min(64rem, calc(100vw - 2rem));
+  }
+
+  .modal-body:has(.config-table-scroll),
+  .modal-body:has(.config-table-scroll) #app-config_modal_body,
+  .modal-body:has(.config-table-scroll) .config-modal-body {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .config-modal-body > * {
+    flex-shrink: 0;
+  }
+
+  .config-modal-body > .config-table-scroll {
+    flex: 0 1 auto;
+    min-height: 100px;
+  }
+}
+
+.help-modal-body {
+  container: help-body / inline-size;
+  font-size: 1rem;
+  line-height: 1.55;
+
+  > :first-child {
+    margin-top: 0;
+  }
+
+  > :last-child {
+    margin-bottom: 0;
+  }
+
+  p {
+    margin: 0 0 0.75rem;
+  }
+
+  ul {
+    margin: 0 0 0.75rem;
+    padding-left: 1.25rem;
+  }
+
+  li {
+    margin-bottom: 0.25rem;
+  }
+}
+
+.help-section {
+  margin: 1.5rem 0 0.75rem;
+}
+
+.help-heading {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin: 0 0 0.6rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid rgb(0 0 0 / 12%);
+}
+
+/* Term / description lists. The term column fits its terms but never takes
+   more than about a quarter of the width: longer terms ("Select Samples /
+   Compounds / Columns") wrap instead of squeezing the descriptions into a
+   narrow, tall column. In a narrow modal the terms go above their
+   descriptions. */
+.help-defs {
+  display: grid;
+  grid-template-columns: fit-content(26%) 1fr;
+  gap: 0.55rem 1.1rem;
+  margin: 0 0 0.75rem;
+
+  dt {
+    font-weight: 600;
+    line-height: 1.35;
+    padding-top: 0.1em;
+  }
+
+  dd {
+    margin: 0;
+  }
+
+  @container help-body (max-width: 32rem) {
+    grid-template-columns: 1fr;
+    row-gap: 0.1rem;
+
+    dd {
+      margin-bottom: 0.5rem;
+    }
+  }
+}
+
+.help-note {
+  margin: 1rem 0 0.75rem;
+  padding: 0.65rem 0.9rem;
+  border-left: 3px solid var(--kiwi-violet);
+  border-radius: 0 6px 6px 0;
+  background: rgb(119 119 249 / 8%);
+}
+
+.help-link {
+  margin-top: 1rem;
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: none;
+  }
+}
+
+.help-figure {
+  margin: 1.25rem 0 0;
+  text-align: center;
+
+  img {
+    max-width: 100%;
+    height: auto;
+    border: 1px solid rgb(0 0 0 / 12%);
+    border-radius: 6px;
+  }
+}
+
+// Formulas: plain HTML typeset like math (help_formula(), frac(), ...)
+.help-formula {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 1.25rem 0 1.5rem;
+  padding: 1.1rem 1rem;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 3.5%);
+  font-size: 1.2rem;
+  overflow-x: auto;
+}
+
+.math {
+  font-family: var(--help-math-font);
+  white-space: nowrap;
+}
+
+.math-var {
+  white-space: nowrap;
+
+  i {
+    font-family: var(--help-math-font);
+    font-size: 1.1em;
+    font-style: italic;
+  }
+
+  // Italic correction: keeps the slanted symbol off its sub/superscript
+  sub,
+  sup {
+    margin-left: 0.4em;
+    font-style: normal;
+  }
+}
+
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0 0.2em;
+  vertical-align: middle;
+  text-align: center;
+
+  .math-num {
+    padding: 0 0.35em 0.15em;
+    border-bottom: 1px solid currentcolor;
+  }
+
+  .math-den {
+    padding: 0.15em 0.35em 0;
+  }
+}
+
+.math-op {
+  margin: 0 0.3em;
+}
+
+.math-rxn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0 0.6em;
+  vertical-align: middle;
+  line-height: 1.1;
+
+  .math-rxn-label {
+    font-size: 0.75em;
+  }
+
+  .math-rxn-arrow {
+    font-size: 1.35em;
+    line-height: 1;
+  }
+}

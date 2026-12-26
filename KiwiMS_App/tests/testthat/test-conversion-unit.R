@@ -11,6 +11,11 @@ box::use(
     clean_prot_comp_table,
     close_log_block,
     complex_hits,
+    complex_kinetics,
+    get_conversion_factor,
+    make_unit_view,
+    process_uploaded_table,
+    unit_symbol,
     compound_mass_entries,
     ensure_trace,
     format_scientific,
@@ -53,7 +58,9 @@ box::use(
     read_uploaded_file,
     render_hits_table,
     render_hits_view,
+    render_table_view,
     select_complex_kinetics,
+    add_proteoform_fit,
     stats_boxplot,
     stats_histogram,
     stats_scatter,
@@ -1211,6 +1218,29 @@ test_that("the kinetics shown are those of the picked complex", {
   expect_equal(picked$kinetics_complex$reason, "no fit")
 })
 
+test_that("a proteoform fit of the run stays with its complex", {
+  result_list <- select_complex_kinetics(list(kinetics = list(
+    "P + A" = list(binding_kobs_result = "kobs", proteoform_fit = "fit"),
+    "P + B" = list(binding_kobs_result = "kobs")
+  )))
+  expect_equal(result_list$proteoform_fit, "fit")
+  expect_null(select_complex_kinetics(result_list, "P + B")$proteoform_fit)
+
+  # Nothing to fit, and a fit that fails, leave the run as it is
+  none <- list(binding_kobs_result = NULL)
+  expect_identical(add_proteoform_fit(none, "c", "u"), none)
+  broken <- select_complex_kinetics(list(kinetics = list(
+    "P + A" = list(
+      binding_kobs_result = list(kobs_result_table = data.frame(a = 1)),
+      hits = "no table"
+    )
+  )))
+  units <- c(Concentration = "µM", Time = "min")
+  expect_null(
+    add_proteoform_fit(broken, c("Conc.", "Time"), units)$proteoform_fit
+  )
+})
+
 test_that("the kinetics log of a complex closes its branches", {
   # Prerequisites failed: the k_obs step is the last one of the block
   skipped <- close_log_block(c(
@@ -1847,21 +1877,16 @@ test_that("the Overview distribution keeps the samples and compounds without a h
   both <- built("P", c("A", "B"))
   expect_equal(both$layout$xaxis$ticktext, c("A", "B"))
   bars <- Filter(function(t) identical(t$type, "bar"), both$data)
-  expect_equal(sum(vapply(bars, function(t) t$x[[1]] == 1, logical(1))), 2)
-  expect_true(all(vapply(
-    Filter(function(t) t$x[[1]] == 1, bars),
-    function(t) t$y[[1]] == 0,
-    logical(1)
-  )))
+  expect_length(bars, 1)
+  bar_x <- unlist(bars[[1]]$x)
+  of_b <- round(bar_x) == 1
+  expect_equal(sum(of_b), 2)
+  expect_true(all(unlist(bars[[1]]$y)[of_b] == 0))
   markers <- unmatched_trace(both)
   expect_length(markers, 1)
   expect_length(markers[[1]]$y, 5)
   # A marker sits over its own bar, not at the compound's centre
-  expect_setequal(round(unlist(markers[[1]]$x), 6), round(vapply(
-    Filter(function(t) !is.na(t$y[[1]]), bars),
-    function(t) t$x[[1]] + t$offset[[1]] + t$width[[1]] / 2,
-    numeric(1)
-  ), 6))
+  expect_setequal(round(unlist(markers[[1]]$x), 6), round(bar_x, 6))
 
   # A compound found nowhere is plotted on its own as well
   only_b <- built("P", "B")
@@ -1901,6 +1926,30 @@ test_that("the Overview distribution keeps the samples and compounds without a h
     expect_equal(fig$layout$yaxis$title$text, "Binding [%]")
   }
   expect_false(isTRUE(um_axis(both)$matches == "y"))
+})
+
+test_that("the Overview distribution draws all bars as one trace", {
+  view <- overview_run()$view
+  for (cmps in list("A", c("A", "B"))) {
+    for (variable in c("Samples", "Compounds")) {
+      data <- plotly::plotly_build(overview_compound_distribution(
+        view, "P", cmps,
+        color_variable = variable,
+        truncate_names = FALSE,
+        distribution_scale = "Maximum"
+      ))$x$data
+      bars <- Filter(function(t) identical(t$type, "bar"), data)
+      expect_length(bars, 1)
+      # Everything of a bar comes with it, one value each
+      n <- length(bars[[1]]$x)
+      for (part in list(
+        bars[[1]]$y, bars[[1]]$text, bars[[1]]$hovertemplate,
+        bars[[1]]$customdata, bars[[1]]$marker$color
+      )) {
+        expect_length(part, n)
+      }
+    }
+  }
 })
 
 test_that("the Overview distribution's Maximum range follows the bars alone", {
@@ -2544,4 +2593,256 @@ test_that("uM works wherever a concentration unit is read, in csv and xlsx", {
       expect_equal(config_units(res)$conc, "\u03bcM")
     }
   }
+})
+
+test_that("the spectra of several samples share one focus range", {
+  spectrum <- function(at) {
+    mass <- data.frame(mass = seq(10000, 60000, 5), intensity = 0.5)
+    mass$intensity[mass$mass == at] <- 100
+    list(mass = mass, highlight_peaks = mass[mass$mass == at, ])
+  }
+  data <- list(A = spectrum(20000), B = spectrum(21000))
+  figure <- function(cubic, fit) {
+    multiple_spectra(
+      NULL,
+      names(data),
+      cubic = cubic,
+      color_cmp = c(A = "#111111", B = "#222222"),
+      color_variable = "Samples",
+      plot_data = data,
+      fit_range = fit
+    )$x$layout
+  }
+  focus <- c(19750, 21250)
+
+  expect_equal(figure(FALSE, TRUE)$xaxis$range, focus)
+  expect_null(figure(FALSE, FALSE)$xaxis$range)
+  expect_equal(figure(TRUE, TRUE)$scene$xaxis$range, focus)
+  cubic <- figure(TRUE, FALSE)
+  expect_null(cubic$scene$xaxis$range)
+  expect_equal(cubic$meta$x_views$fit$scene.xaxis.range, focus)
+  # The labels of the sample axis are still found there
+  expect_length(cubic$meta$sample_labels, 2)
+})
+
+# Uploaded protein/compound tables ----
+upload <- function(lines, type = "Protein", ext = "csv") {
+  file <- withr::local_tempfile(
+    fileext = paste0(".", ext),
+    .local_envir = parent.frame()
+  )
+  writeLines(lines, file)
+  suppressMessages(process_uploaded_table(read_uploaded_file(file, ext), type))
+}
+
+test_that("an uploaded table takes a header row and uneven mass counts", {
+  header <- "Protein,Mass 1,Mass 2"
+
+  # The four combinations of a header row and uneven mass counts
+  uneven <- c("A,1000,1100", "B,2000,")
+  even <- c("A,1000,1100", "B,2000,2200")
+  for (body in list(uneven, even)) {
+    for (lines in list(c(header, body), body)) {
+      tab <- upload(lines)
+      expect_s3_class(tab, "data.frame")
+      expect_equal(tab$`Mass 1`, c(1000, 2000))
+    }
+  }
+  expect_true(is.na(upload(c(header, uneven))$`Mass 2`[2]))
+
+  # A mass that is not a number is still refused
+  expect_equal(
+    upload(c(header, "A,1000,", "B,heavy,")),
+    "Mass fields require numeric values."
+  )
+})
+
+test_that("a mass written with its unit is scaled, not stripped", {
+  expect_equal(
+    upload(c("Protein,Mass 1", "A,23.5 kDa"))$`Mass 1`,
+    23500
+  )
+  # Every mass of the first row carrying a unit does not make it a header
+  expect_equal(upload(c("A,23.5kDa", "B,1000 Da"))$`Mass 1`, c(23500, 1000))
+  expect_equal(upload(c("A,1e3 da", "B,2000"))$`Mass 1`, c(1000, 2000))
+
+  # A unit the app cannot apply is refused, never silently dropped
+  expect_match(upload("A,23.5 mg"), "Unknown mass unit")
+})
+
+test_that("masses with a decimal comma are read as such or refused", {
+  tab <- upload(c("A;23123,5", "B;1000"))
+  expect_equal(tab$Protein, c("A", "B"))
+  expect_equal(tab$`Mass 1`, c(23123.5, 1000))
+
+  # Uneven mass counts, a unit, and a comma within a name
+  tab <- upload(c("Protein;Mass 1;Mass 2", "1,2-diol;23,5 kDa;24000", "B;1000;"))
+  expect_equal(tab$Protein, c("1,2-diol", "B"))
+  expect_equal(tab$`Mass 1`, c(23500, 1000))
+  expect_equal(tab$`Mass 2`, c(24000, NA))
+
+  for (ext in c("tsv", "txt")) {
+    tab <- upload(c("A\t23123,5", "B\t1000"), ext = ext)
+    expect_equal(tab$`Mass 1`, c(23123.5, 1000))
+    # 23.123 or 23 thousand; and the first row is no header for it
+    expect_match(upload(c("A\t23,123", "B\t1000"), ext = ext), "decimal point")
+  }
+  expect_match(upload(c("A;1.234,5", "B;1000")), "decimal point")
+  expect_match(upload(c('A,"23,123"', "B,1000")), "decimal point")
+
+  # Still separated by commas
+  expect_equal(upload(c('"A;x",1000.5', "B,2000"))$Protein, c("A;x", "B"))
+  # And semicolons with decimal points
+  expect_equal(upload(c("A;1000.5", "B;2000"))$`Mass 1`, c(1000.5, 2000))
+})
+
+test_that("a mass unit in the header holds for the cells below it", {
+  tab <- upload(c("Protein,Mass 1 [kDa],Mass 2", "A,23.5,1000", "B,10 Da,"))
+  expect_equal(tab$`Mass 1`, c(23500, 10))
+  expect_equal(tab$`Mass 2`, c(1000, NA))
+  expect_equal(upload(c("Protein,MW (Da)", "A,23.5"))$`Mass 1`, 23.5)
+  expect_equal(upload(c("Name,Dalton mass", "A,23.5"))$`Mass 1`, 23.5)
+  expect_match(upload(c("Protein,Mass [MDa]", "A,2")), "Unknown mass unit: MDa")
+})
+
+test_that("the table view shows names from the user's files as text", {
+  name <- "<img src=x onerror=alert(1)>"
+  table <- data.frame(
+    `Sample ID` = name,
+    `Cmp Name` = name,
+    `Mass Shift` = "[100]&#8321;",
+    `Theor. Prot. [Da]` = "1000",
+    `Theor. Cmp [Da]` = "100",
+    `Bind. Stoich.` = "1",
+    `Binding [%]` = 50,
+    `Total %` = 50,
+    trunc_label = name,
+    label_color = "black",
+    col_var = name,
+    check.names = FALSE
+  )
+  widget <- render_table_view(
+    table,
+    colors = stats::setNames("#112233", name),
+    tab = "Concentration",
+    inputs = list(color_variable = "Samples", truncate_names = FALSE),
+    units = NULL
+  )
+  # Escaped where DT hands the data to the browser
+  cells <- unlist(widget$preRenderHook(widget)$x$data)
+  expect_false(any(grepl("<img", cells, fixed = TRUE)))
+  # Built by the app, and still HTML
+  expect_true("[100]&#8321;" %in% cells)
+  # The row colour is looked up by the escaped cell
+  expect_match(as.character(widget$x$options$rowCallback), "&lt;img", fixed = TRUE)
+})
+
+test_that("a declaration table fills its container", {
+  tab <- data.frame(
+    Protein = c("A", "B", "C"),
+    `Mass 1` = c(1000, 2000, 3000),
+    check.names = FALSE
+  )
+  # No height of its own, see fill_height_js
+  expect_null(prot_comp_handsontable(tab, tolerance = 3)$height)
+})
+
+test_that("predicting peaks for a protein without masses gives no rows", {
+  pred <- predict_peaks(
+    character(0),
+    data.frame(Compound = "C", `Mass 1` = 100, check.names = FALSE),
+    max_multiples = 2
+  )
+  expect_equal(nrow(pred), 0)
+  expect_equal(names(pred), c(
+    "mass", "species", "type", "compound", "shift", "cmp_mass", "multiple"
+  ))
+})
+
+test_that("a column label without a unit yields NA, and says so", {
+  expect_equal(unit_symbol("Conc. [M]"), "M")
+  expect_true(is.na(unit_symbol("Concentration")))
+
+  expect_error(
+    make_unit_view(c(Concentration = "Concentration", Time = "Time [min]")),
+    "No unit in brackets"
+  )
+})
+
+test_that("the micro sign is read like Greek mu", {
+  expect_equal(get_conversion_factor("\u00b5M", "nM"), 1000)
+  expect_equal(get_conversion_factor("mM", "\u00b5M"), 1000)
+  expect_error(get_conversion_factor("mg", "M"), "Invalid unit")
+})
+
+test_that("a concentration held as text is summarized in numeric order", {
+  result <- make_result("S1", c(1000, 1100), c(50, 50))
+  result$deconvolution <- c(
+    result$deconvolution,
+    make_result("S2", c(1000, 1100), c(50, 50))$deconvolution
+  )
+  result$deconvolution$S1$hits <- data.frame(
+    Sample = "S1",
+    `Total % Binding` = 0.5,
+    check.names = FALSE
+  )
+  result$deconvolution$S2$hits <- data.frame(
+    Sample = "S2",
+    `Total % Binding` = 0.5,
+    check.names = FALSE
+  )
+  sample_table <- data.frame(
+    Sample = c("S1", "S2"),
+    Concentration = c("10", "2"),
+    Time = c("5", "5"),
+    check.names = FALSE
+  )
+
+  hits <- suppressMessages(summarize_hits(result, sample_table = sample_table))
+  expect_equal(hits$Sample, c("S2", "S1"))
+})
+
+test_that("k_obs fits are found again when the concentration reads 2.50", {
+  conc_col <- "Concentration [\u03bcM]"
+  time_col <- "Time [min]"
+  times <- c(0, 5, 10, 20, 40)
+  # Textbook kinetics, so the fit converges: kobs = kinact * c / (KI + c)
+  rows <- do.call(rbind, lapply(c("0", "2.50", "5", "10"), function(conc) {
+    kobs <- 0.1 * as.numeric(conc) / (5 + as.numeric(conc))
+    binding <- 90 * (1 - exp(-kobs * times))
+    row <- data.frame(
+      Sample = sprintf("S_%s_%s", sub(".", "p", conc, fixed = TRUE), times),
+      Protein = "P",
+      Compound = "C",
+      cmp_mass = 100,
+      Preferred = TRUE,
+      share = binding / 100,
+      total = binding / 100,
+      binding = binding,
+      conc = conc,
+      time = times,
+      Replicate = "R1",
+      stringsAsFactors = FALSE
+    )
+    names(row) <- c(
+      "Sample", "Protein", "Compound", "Compound Mw [Da]", "Preferred",
+      "% Binding", "Total % Binding", "binding", conc_col, time_col,
+      "Replicate"
+    )
+    row
+  }))
+  sample_table <- rows[, c("Sample", "Protein", conc_col, time_col)]
+  sample_table$`Compound 1` <- "C"
+
+  kinetics <- suppressMessages(complex_kinetics(
+    rows,
+    sample_table,
+    conc_time = c(conc_col, time_col),
+    units = c(Concentration = "\u03bcM", Time = "min")
+  ))
+
+  fit <- kinetics[["P + C"]]$kinact_ki_result
+  expect_false(is.null(fit))
+  expect_equal(unname(fit$Params["kinact", "Estimate"]), 0.1, tolerance = 1e-3)
+  expect_equal(unname(fit$Params["KI", "Estimate"]), 5, tolerance = 1e-3)
 })

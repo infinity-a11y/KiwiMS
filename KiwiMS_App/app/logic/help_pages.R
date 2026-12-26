@@ -416,11 +416,11 @@ peak_parameters_page <- function() {
       "Peak Normalization",
       shiny::p(
         "How the intensities of the reported peaks are scaled: ",
-        shiny::strong("No normalization"),
+        shiny::strong("None"),
         " keeps the scale of the deconvoluted spectrum, ",
-        shiny::strong("Max Normalization"),
+        shiny::strong("Maximum"),
         " sets the tallest peak to 100, ",
-        shiny::strong("Normalization to Sum"),
+        shiny::strong("Sum"),
         " makes all peaks add up to 100."
       ),
       shiny::p(
@@ -493,6 +493,12 @@ decon_spectrum_page <- function() {
         "against m/z, with the charge-state envelope of the protein."
       ),
       help_def("Annotate Mass", "Labels the peaks with their mass."),
+      help_def(
+        "Fit Mass Range",
+        "Limits the mass axis to the detected peaks and all other signal of ",
+        "at least 5 % of the maximum. Off, it shows the whole Mass Range of ",
+        "the deconvolution. Without effect on Raw m/z."
+      ),
       help_def(
         "Show Symbols",
         "Marks the detected peaks with a symbol. Off to begin with for ",
@@ -968,7 +974,8 @@ proteins_declaration_page <- function() {
       "The proteins screened for: one row per protein with its name in the ",
       "first column and its mass in Da in the next. Fill the table by typing, ",
       "by pasting from a spreadsheet, or by uploading a table (.csv, .tsv, ",
-      ".txt, .xlsx, .xls); headers are optional. An experiment configuration ",
+      ".txt, .xlsx, .xls); headers are optional, and an uploaded mass may ",
+      "carry its unit (\"23.5 kDa\"). An experiment configuration ",
       "with a Protein_Mass column fills the table through Magic Fill in the ",
       "sidebar: it adds the proteins it does not find in the table yet and ",
       "leaves the rows you have already filled in untouched."
@@ -1003,7 +1010,8 @@ compounds_declaration_page <- function() {
       "The compounds screened for: one row per compound with its name in the ",
       "first column and up to nine mass shifts in Da (Mass 1 – Mass 9). Fill ",
       "the table by typing, by pasting from a spreadsheet, or by uploading a ",
-      "table (.csv, .tsv, .txt, .xlsx, .xls); headers are optional. An ",
+      "table (.csv, .tsv, .txt, .xlsx, .xls); headers are optional, and an ",
+      "uploaded mass may carry its unit (\"120 Da\"). An ",
       "experiment configuration with Compound_1_Mass – Compound_5_Mass ",
       "columns fills the table through Magic Fill in the sidebar, adding only ",
       "the compounds the table does not hold yet."
@@ -1244,6 +1252,12 @@ annotated_spectrum_page <- function() {
       "The deconvoluted spectrum with the assigned peaks marked: diamonds for ",
       "unbound protein species, circles for complexes, coloured like the ",
       "other plots."
+    ),
+    shiny::p(
+      shiny::strong("Fit Mass Range"),
+      " limits the mass axis to the detected peaks and all other signal of at ",
+      "least 5 % of the maximum. Off, it shows the whole mass range of the ",
+      "deconvolution."
     ),
     help_section(
       "Sample View",
@@ -2234,6 +2248,12 @@ conc_spectra_page <- function() {
         "Cubic / Planar",
         "(Settings) Spectra staggered one behind the other in 3D, or overlaid ",
         "in one plane."
+      ),
+      help_def(
+        "Fit Mass Range",
+        "(Settings) Limits the mass axis to the detected peaks and all other ",
+        "signal of at least 5 % of the maximum. Off, it shows the whole mass ",
+        "range of the deconvolution."
       )
     )
   )
