@@ -3,7 +3,6 @@
 box::use(
   ggplot2,
   grid[gpar, grid.text, unit],
-  httr[add_headers, content, GET, status_code, timeout],
   minpack.lm[nlsLM],
   plyr[ddply, rename],
   openxlsx[
@@ -17,7 +16,7 @@ box::use(
     writeData
   ],
   readxl[read_excel],
-  shiny[div, HTML, icon, NS, span],
+  shiny[div, icon, NS, span],
   stringr[str_split_fixed],
 )
 
@@ -44,82 +43,6 @@ get_kiwims_version <- function(
     version = unname(values["version"]),
     date = unname(values["release_date"]),
     url = unname(values["zip_url"])
-  )
-}
-
-# Both version checks below run synchronously in the server function, so the
-# user stares at the loading screen until they return. curl has no connect
-# timeout by default: on a machine that is offline behind a firewall that
-# drops packets rather than refusing them, that is minutes of dead wait. Cap
-# it - a failed check just means the update banner is skipped.
-
-#' @export
-check_github_version <- function(
-  repo_url = "https://raw.githubusercontent.com/infinity-a11y/KiwiMS/master/KiwiMS_App/resources/version.txt"
-) {
-  tryCatch(
-    {
-      # Fetch the version.txt file from the GitHub repository
-      response <- GET(repo_url, timeout(5))
-
-      # Check if the request was successful
-      if (status_code(response) != 200) {
-        stop(
-          "Failed to fetch version.txt. HTTP status code: ",
-          status_code(response)
-        )
-      }
-
-      # Read the content of the file
-      content <- content(response, as = "text", encoding = "UTF-8")
-
-      # Split content into lines and extract the first line
-      lines <- strsplit(content, "\n")[[1]]
-      if (length(lines) == 0 || nchar(trimws(lines[1])) == 0) {
-        stop("version.txt is empty or has no valid version number.")
-      }
-
-      # Return the version number (first line, trimmed)
-      return(trimws(lines[1]))
-    },
-    error = function(e) {
-      message("Error fetching version: ", e$message)
-      return(NULL)
-    }
-  )
-}
-
-#' @export
-get_latest_release_url <- function(repo = "infinity-a11y/KiwiMS") {
-  tryCatch(
-    {
-      # Construct the GitHub URL for the latest release
-      api_url <- paste0(
-        "https://github.com/",
-        repo,
-        "/releases/latest"
-      )
-
-      # Fetch the latest release data
-      response <- httr::GET(
-        api_url,
-        httr::timeout(5)
-      )
-
-      # Check if the request was successful
-      if (httr::status_code(response) != 200) {
-        stop(
-          "Failed to fetch latest release. HTTP status code: ",
-          httr::status_code(response)
-        )
-      } else {
-        return(api_url)
-      }
-    },
-    error = function(e) {
-      message("Error fetching latest release URL: ", e$message)
-      return(NULL)
-    }
   )
 }
 
@@ -1376,19 +1299,18 @@ match_declared_in_sample <- function(sample_name, declared) {
   hits[!vapply(seq_along(hits), covered, logical(1))]
 }
 
+# Tags, not pasted HTML: the body quotes the file it reports on (names, wells,
+# units, the file name), which shiny escapes this way.
 #' @export
 config_badge <- function(type, label, body = NULL) {
   bg <- if (type == "ok") "#7CB342" else "#D17050"
-  badge <- paste0(
-    '<span class="config-badge-pill" style="background:', bg, ';">', label, "</span>"
+  div(
+    class = "config-badge-wrapper",
+    span(class = "config-badge-pill", style = paste0("background:", bg, ";"), label),
+    if (!is.null(body)) {
+      span(class = "config-badge-detail", paste0(body, collapse = " \u00b7 "))
+    }
   )
-  detail <- if (!is.null(body)) {
-    paste0(
-      '<span class="config-badge-detail">',
-      paste0(body, collapse = " \u00b7 "), "</span>"
-    )
-  } else ""
-  div(class = "config-badge-wrapper", HTML(paste0(badge, detail)))
 }
 
 # Experiment config glyph — the same icon everywhere the config appears so it

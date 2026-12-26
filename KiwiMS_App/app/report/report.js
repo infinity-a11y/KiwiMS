@@ -1,4 +1,5 @@
-// Embedded in every report (app/logic/report.R), after plotly.js
+// Embedded in every report (app/logic/report.R), after plotly.js, which is only
+// there if the report has a figure
 (function () {
   var FONT = getComputedStyle(document.body).fontFamily;
   var plots = Array.prototype.slice.call(document.querySelectorAll('.kplot'));
@@ -10,7 +11,9 @@
   function draw(el, size) {
     if (el._drawn) return el._drawn;
     if (!el._fig) {
-      el._fig = JSON.parse(el.nextElementSibling.textContent);
+      // A hair space keeps a subscript off the letter before it, as the margin
+      // does in the text around the figures
+      el._fig = JSON.parse(el.nextElementSibling.textContent.replace(/<sub>\s*/g, '<sub>\u200a'));
       el._fig.layout.font = Object.assign({}, el._fig.layout.font, { family: FONT });
       fit(el._fig, size ? size.width : el.offsetWidth, size ? size.height : el.offsetHeight);
       if (size) Object.assign(el._fig.layout, size);
@@ -348,11 +351,15 @@
   }
   async function prepare() {
     fitTables();
+    // In batches of a tenth of a second: the page stays responsive and shows how
+    // far it is, whatever a figure costs
+    var pause = 0;
     for (var i = 0; i < plots.length; i++) {
       var el = plots[i];
-      if (i % 10 === 0) {
+      if (performance.now() > pause) {
         button.textContent = 'Preparing figure ' + (i + 1) + ' of ' + plots.length + ' ...';
         await new Promise(function (r) { setTimeout(r); });
+        pause = performance.now() + 100;
       }
       var half = el.closest('.grid2');
       var size = { width: half ? HALF_DRAWN : PAGE, height: el.offsetHeight };
@@ -407,14 +414,39 @@
   document.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); print(); }
   });
-  // Printed from the browser's menu: there is no time to wait here, but
-  // plotly draws a 2D figure before it returns
+  // Printed from the browser's menu: the browser waits for this function and
+  // for nothing after it. plotly draws a 2D figure before it returns, so those
+  // not seen yet are drawn as long as that takes a few seconds. What is left,
+  // and 3D figures, which take longer than the browser waits, say how to get
+  // them instead of being blank.
+  var BUDGET = 3000;
+  function is3dText(el) { return /"type":"(scatter3d|surface)"/.test(el.nextElementSibling.textContent); }
   window.addEventListener('beforeprint', function () {
     if (printing) return;
     fitTables();
-    plots.forEach(function (el) { draw(el); });
+    // Drawn at the width of the screen, which is scaled down to the page
+    var widths = plots.map(function (el) { return el.offsetWidth; });
+    var until = performance.now() + BUDGET;
+    plots.forEach(function (el) {
+      if (el._drawn) return;
+      if (performance.now() < until && !is3dText(el)) return draw(el);
+      el.classList.add('undrawn');
+      el.textContent = 'Figure not drawn. "Print / Save as PDF" at the top of the report prints all figures.';
+    });
+    plots.forEach(function (el, i) {
+      var page = el.closest('.grid2') ? HALF : PAGE;
+      if (el._drawn && widths[i] > page) el.style.zoom = page / widths[i];
+    });
   });
   window.addEventListener('afterprint', function () {
-    if (!printing) freeTables();
+    if (printing) return;
+    freeTables();
+    plots.forEach(function (el) { el.style.zoom = ''; });
+    document.querySelectorAll('.undrawn').forEach(function (el) {
+      el.classList.remove('undrawn');
+      el.textContent = '';
+      near.unobserve(el);
+      near.observe(el);
+    });
   });
 })();

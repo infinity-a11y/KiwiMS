@@ -13,9 +13,7 @@ box::use(
   app /
     logic /
     main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
-  app /
-    logic /
-    main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
+  app / logic / update_check[fetch_remote_version, update_state],
   app / view / conversion_main,
   app / view / conversion_sidebar,
   app / view / deconvolution_main,
@@ -55,12 +53,10 @@ box::use(
   app /
     logic /
     helper_functions[
-      check_github_version,
       config_badge,
       config_icon,
       example_config,
       get_kiwims_version,
-      get_latest_release_url,
       normalize_colnames,
       normalize_config_units,
       read_config_file,
@@ -2138,8 +2134,8 @@ server <- function(id) {
             "Report a problem",
             shiny$p(
               "Describe what you did and what happened, and send the support",
-              "package along: one file with the logs of a session, the versions",
-              "of KiwiMS and its components, and your KiwiMS settings."
+              "package along: one ZIP file, made on this computer and sent by",
+              "nobody but you."
             ),
             shiny$selectInput(
               ns("support_session"),
@@ -2158,9 +2154,28 @@ server <- function(id) {
               "that session has ended. Each start of KiwiMS is a session;",
               "sessions that logged errors are marked."
             ),
+            shiny$p("The package contains:"),
+            shiny$tags$ul(
+              shiny$tags$li(
+                "the logs of the session, the launcher and the last",
+                "installation. They name files, folders with their full path,",
+                "and samples, and can name proteins and compounds"
+              ),
+              shiny$tags$li(
+                "the versions of KiwiMS, Windows, R and its packages, the",
+                "browser, the time zone and the installation folder"
+              ),
+              shiny$tags$li(
+                "the KiwiMS settings of every profile, with default folders,",
+                "and the base UniDec configuration if one is set"
+              )
+            ),
             help_note(
-              "The logs name files, folders and samples. No analysis data is",
-              "included: no declaration tables, results or measurements."
+              "Your Windows account name, computer name and domain are replaced",
+              "by placeholders, and the author name for reports is left out. A",
+              "name within another word is not recognised, so look through the",
+              "files before you send them: all are plain text. No analysis data",
+              "is included: no declaration tables, results or measurements."
             )
           ),
           footer = shiny$tagList(
@@ -2222,11 +2237,15 @@ server <- function(id) {
     settings_dir <- file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings")
     dest_settings_file <- file.path(settings_dir, "default_dest_path.rds")
     dest_settings <- shiny$reactiveVal(
-      if (file.exists(dest_settings_file)) {
-        readRDS(dest_settings_file)
-      } else {
-        list(path = "", enabled = FALSE)
-      }
+      # A damaged file must not keep KiwiMS from starting
+      tryCatch(
+        {
+          stored <- readRDS(dest_settings_file)
+          stopifnot(is.character(stored$path), length(stored$path) == 1L)
+          list(path = stored$path, enabled = isTRUE(stored$enabled))
+        },
+        condition = function(e) list(path = "", enabled = FALSE)
+      )
     )
 
     # Reusable function to open the settings modal
@@ -3818,7 +3837,12 @@ server <- function(id) {
 
       shiny$removeModal()
       shinyWidgets::show_toast(
-        paste0("Settings saved to profile ", active_settings_profile(), "."),
+        # Shown as HTML
+        paste0(
+          "Settings saved to profile ",
+          htmltools::htmlEscape(active_settings_profile()),
+          "."
+        ),
         text = NULL,
         type = "success",
         timer = 3000,
@@ -3944,53 +3968,23 @@ server <- function(id) {
 
     local_version <- unname(version_info["version"])
     release <- unname(version_info["date"])
-    url <- unname(version_info["url"])
-    remote_version <- sub(".*=", "", check_github_version())
-
-    if (identical(local_version, remote_version)) {
-      # Variables for modal
-      message <- "KiwiMS is up-to-date"
-      hint <- "No action needed."
-      release_url <- get_latest_release_url()
-      link <- ifelse(
-        is.null(release_url),
-        "https://github.com/infinity-a11y/KiwiMS/tree/master",
-        release_url
-      )
-
-      # Variables for button
-      icon <- shiny$icon("circle-info")
-      label <- "Version"
-
-      write_log(paste("KiWiFlow Version", local_version, "-", message))
-    } else {
-      # Variables for modal
-      message <- "Update available"
-      hint <- paste(
-        "Download the latest version <strong>",
-        remote_version,
-        "</strong>from the release page:"
-      )
-      release_url <- get_latest_release_url()
-      link <- ifelse(
-        is.null(release_url),
-        "https://github.com/infinity-a11y/KiwiMS/tree/master",
-        release_url
-      )
-
-      # Variables for button
-      icon <- shiny$icon("circle-exclamation")
-      label <- "Update"
-
-      write_log(paste("KiWiFlow Version", local_version, "-", message))
-    }
+    # No update known until GitHub answered, which the page does not wait for
+    update <- shiny$reactiveVal(update_state(local_version))
+    fetch_remote_version(function(remote) {
+      # The page may be gone by now (a reload). Its reactives with it: touching
+      # one would be an error outside any session, which stops KiwiMS.
+      if (session$isClosed()) {
+        return()
+      }
+      state <- update_state(local_version, remote)
+      write_log(paste("KiwiMS version", local_version, "-", state$message))
+      update(state)
+    })
 
     output$update_button <- shiny$renderUI({
-      shiny$req(icon, label)
-
       shiny::tags$a(
-        icon,
-        label
+        shiny$icon(update()$icon),
+        update()$label
       )
 
       # shiny$actionButton(
@@ -4278,8 +4272,15 @@ server <- function(id) {
     output$licence_modal_body <- shiny$renderUI(licence_modal_body())
     output$unidec_modal_body <- shiny$renderUI(unidec_modal_body())
     output$update_modal_body <- shiny$renderUI({
-      shiny$req(local_version, release, message, link, hint)
-      update_modal_body(local_version, release, message, link, hint)
+      shiny$req(local_version, release)
+      state <- update()
+      update_modal_body(
+        local_version,
+        release,
+        state$message,
+        state$link,
+        state$hint
+      )
     })
 
     # Eagerly render all modal outputs even before the modal is opened
@@ -4313,11 +4314,10 @@ server <- function(id) {
       df
     }
 
-    # Pending config table — Sys.sleep drives the spinner for 1 second
+    # Pending config table
     output$config_table <- shiny$renderTable(
       {
         shiny$req(pending_config())
-        Sys.sleep(1)
         config_table_df(pending_config())
       },
       striped = TRUE,
@@ -4340,7 +4340,7 @@ server <- function(id) {
       na = ""
     )
 
-    # Validate on upload — 1-second spinner buffer before showing preview page
+    # Validate on upload, then show the preview page
     shiny$observeEvent(input$experiment_config, {
       shiny$req(input$experiment_config)
 

@@ -59,6 +59,11 @@ box::use(
 get_conversion_factor <- function(from, to) {
   scales <- c("M" = 0, "mM" = -3, "μM" = -6, "nM" = -9, "pM" = -12)
 
+  # Windows and Excel write micromolar with the micro sign (U+00B5), while the
+  # table is keyed on Greek mu — the same normalisation canonical_unit() does
+  from <- gsub("\u00b5", "\u03bc", from)
+  to <- gsub("\u00b5", "\u03bc", to)
+
   if (!all(from %in% names(scales)) || !all(to %in% names(scales))) {
     stop(
       "Invalid unit. Supported units: ",
@@ -84,10 +89,16 @@ get_time_factor <- function(from, to) {
   unname(scales[from] / scales[to])
 }
 
-# Extract the bare unit out of a column label such as "Conc. [M]"
+# Extract the bare unit out of a column label such as "Conc. [M]". A label
+# without a bracketed unit yields NA rather than the label itself, which would
+# travel on into a unit lookup and fail there, two steps from its cause.
 #' @export
 unit_symbol <- function(label) {
-  gsub(".*\\[(.+)\\].*", "\\1", label)
+  ifelse(
+    grepl("\\[.+\\]", label),
+    gsub(".*\\[(.+)\\].*", "\\1", label),
+    NA_character_
+  )
 }
 
 # Replace the unit inside a column label, keeping the label prefix
@@ -103,6 +114,18 @@ swap_unit_symbol <- function(label, unit) {
 make_unit_view <- function(units, conc_unit = NULL, time_unit = NULL) {
   source_conc <- unit_symbol(units[["Concentration"]])
   source_time <- unit_symbol(units[["Time"]])
+
+  # Say which label carries no unit, instead of letting NA reach the unit
+  # lookup below and come back as "Invalid unit"
+  missing_unit <- units[c("Concentration", "Time")][
+    is.na(c(source_conc, source_time))
+  ]
+  if (length(missing_unit)) {
+    stop(
+      "No unit in brackets in column label: ",
+      paste(missing_unit, collapse = ", ")
+    )
+  }
 
   if (is.null(conc_unit) || !nzchar(conc_unit)) {
     conc_unit <- source_conc
@@ -432,6 +455,66 @@ empty_prot_comp_tbl <- function(type) {
   }
 }
 
+# Mass cells of an uploaded table as numbers. A cell may carry its unit
+# ("23.5 kDa"), which is applied, not stripped — stripping it accepted a mass
+# off by a factor of a thousand. A file read with header = FALSE arrives as
+# character, so an empty cell is "" rather than NA; both mean "no mass here",
+# the ordinary case for a name declared with fewer masses than its neighbours.
+# Returns the values alongside the cells that are no mass at all and the units
+# that cannot be applied, so the caller can say which of the two it is.
+# `default` is the factor of each cell without a unit of its own.
+mass_unit_factors <- c("da" = 1, "kda" = 1000)
+
+parse_mass_cells <- function(x, default = rep(1, length(x))) {
+  cells <- trimws(as.character(x))
+  cells[is.na(cells) | cells == ""] <- NA_character_
+
+  pattern <- "^([-+]?[0-9]*\\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\\s*([A-Za-z]*)$"
+  parsed <- regmatches(cells, regexec(pattern, cells))
+  values <- rep(NA_real_, length(cells))
+  bad_units <- character(0)
+  non_numeric <- character(0)
+
+  for (i in which(!is.na(cells))) {
+    m <- parsed[[i]]
+    if (length(m) != 3) {
+      non_numeric <- c(non_numeric, cells[i])
+      next
+    }
+    factor <- if (nzchar(m[3])) {
+      unname(mass_unit_factors[tolower(m[3])])
+    } else {
+      default[i]
+    }
+    if (is.na(factor)) {
+      bad_units <- c(bad_units, m[3])
+      next
+    }
+    values[i] <- as.numeric(m[2]) * factor
+  }
+
+  list(values = values, bad_units = bad_units, non_numeric = non_numeric)
+}
+
+# The mass unit each header cell names ("Mass [kDa]", "MW (Da)", "mass kDa"),
+# "" for a header without one
+header_mass_units <- function(header) {
+  header[is.na(header)] <- ""
+  found <- regmatches(
+    header,
+    regexec("(?:^|[^A-Za-z])([A-Za-z]?da)(?:[^A-Za-z]|$)", header, ignore.case = TRUE)
+  )
+  vapply(found, function(m) if (length(m)) m[2] else "", character(1))
+}
+
+unknown_mass_unit <- function(units) {
+  paste0(
+    "Unknown mass unit: ",
+    paste(unique(units), collapse = ", "),
+    ". Use Da or kDa, or leave the unit out."
+  )
+}
+
 # Helper function to process uploaded table
 #' @export
 process_uploaded_table <- function(df, type) {
@@ -440,12 +523,29 @@ process_uploaded_table <- function(df, type) {
     return("First column (name) must contain values.")
   }
 
-  # Skip header row if first row is non-numeric
-  if (all(is.na(suppressWarnings(as.numeric(as.character(df[1, ])))))) {
+  # Skip header row if its mass cells hold no mass. "23.5 kDa" is one, so the
+  # row of a protein whose masses all carry their unit is not mistaken for a
+  # header and dropped. Nor is one with a mass that cannot be read, which has
+  # to be refused.
+  first_cells <- as.character(unlist(df[1, -1], use.names = FALSE))
+  first_row <- parse_mass_cells(first_cells)
+  # A unit in the header holds for the cells below it that name none
+  col_factors <- rep(1, 9)
+  if (
+    all(is.na(first_row$values)) &&
+      !length(first_row$bad_units) &&
+      !any(grepl("^[-+]?[.,]?[0-9]", first_row$non_numeric))
+  ) {
     message(
       "Table appears to contain header text. Skipping first row conversion."
     )
     df <- df[-1, , drop = FALSE]
+    units <- utils::head(header_mass_units(first_cells), 9)
+    named <- which(nzchar(units))
+    col_factors[named] <- mass_unit_factors[tolower(units[named])]
+    if (anyNA(col_factors)) {
+      return(unknown_mass_unit(units[is.na(col_factors[seq_along(units)])]))
+    }
   }
 
   # Check if table has at least two columns (name and mass)
@@ -473,19 +573,25 @@ process_uploaded_table <- function(df, type) {
     }
   }
 
-  # Convert mass columns to numeric (strip trailing unit suffixes like " Da", " kDa")
-  converted_df <- suppressWarnings(dplyr::mutate_all(df[, -1], function(x) {
-    x_stripped <- gsub("\\s+[A-Za-z].*$", "", trimws(as.character(x)))
-    as.numeric(x_stripped)
-  }))
+  # Convert the mass columns
+  masses <- parse_mass_cells(
+    unlist(df[, -1], use.names = FALSE),
+    default = rep(col_factors, each = nrow(df))
+  )
 
-  # Check if conversion resulted in NAs only where original had NAs
-  if (identical(which(is.na(df[, -1])), which(is.na(converted_df)))) {
-    df[, -1] <- converted_df
-  } else {
-    # If there are NAs in converted_df that were not NAs in original df, return error
-    return("Mass fields require numeric values.")
+  if (length(masses$bad_units)) {
+    return(unknown_mass_unit(masses$bad_units))
   }
+  if (length(masses$non_numeric)) {
+    return(paste0(
+      "Mass fields require numeric values.",
+      if (any(grepl("[0-9],[0-9]", masses$non_numeric))) {
+        " Write them with a decimal point and without thousands separators."
+      }
+    ))
+  }
+
+  df[, -1] <- as.data.frame(matrix(masses$values, nrow = nrow(df)))
 
   return(df)
 }
@@ -710,30 +816,37 @@ read_uploaded_file <- function(file_path, ext) {
     })
   }
 
+  # Whether a comma in a mass can be a decimal comma, as Excel writes it with
+  # e.g. German regional settings
+  decimal_comma <- "no"
+
   if (ext %in% c("csv")) {
+    # Where the comma is the decimal separator, a CSV is separated by
+    # semicolons: "A;23,5" read at the comma is protein "A;23" of mass 5.
+    # A semicolon within a quoted name does not count.
+    first_line <- readLines(file_path, n = 1, warn = FALSE)
+    first_line <- gsub('"[^"]*"', "", first_line, useBytes = TRUE)
+    semicolon <- any(grepl(";", first_line, fixed = TRUE, useBytes = TRUE))
+    if (semicolon) {
+      decimal_comma <- "yes"
+    }
     df <- muffle_final_line(utils::read.csv(
       file_path,
       stringsAsFactors = FALSE,
-      sep = ",",
+      sep = if (semicolon) ";" else ",",
       header = FALSE
     ))
-
-    # If only one column read, try semicolon separator
-    if (ncol(df) == 1) {
-      df <- muffle_final_line(utils::read.csv(
-        file_path,
-        stringsAsFactors = FALSE,
-        sep = ";",
-        header = FALSE
-      ))
-    }
   } else if (ext == "tsv") {
     df <- suppressMessages(readr::read_tsv(
       file_path,
-      show_col_types = FALSE,
+      # As text: readr would take the comma of "23123,5" for a thousands
+      # separator and read 231235
+      col_types = readr::cols(.default = "c"),
       col_names = FALSE
     ))
+    decimal_comma <- "unsure"
   } else if (ext == "txt") {
+    decimal_comma <- "unsure"
     df <- muffle_final_line(utils::read.delim(
       file_path,
       stringsAsFactors = FALSE,
@@ -743,6 +856,22 @@ read_uploaded_file <- function(file_path, ext) {
     df <- suppressMessages(readxl::read_excel(file_path, col_names = FALSE))
   } else {
     stop("Unsupported file format")
+  }
+
+  # Decimal commas of the masses to points. In a tab-separated file "23,123"
+  # may as well be 23 thousand; it stays as it is and is refused later.
+  if (decimal_comma != "no") {
+    for (i in seq_along(df)[-1]) {
+      if (is.character(df[[i]])) {
+        unsure <- decimal_comma == "unsure" &
+          grepl("^\\s*[-+]?[0-9]{1,3},[0-9]{3}(\\s*[A-Za-z]+)?\\s*$", df[[i]])
+        df[[i]][!unsure] <- sub(
+          "^(\\s*[-+]?[0-9]+),([0-9]+(\\s*[A-Za-z]+)?\\s*)$",
+          "\\1.\\2",
+          df[[i]][!unsure]
+        )
+      }
+    }
   }
 
   # Ensure column names are trimmed of whitespace
@@ -864,7 +993,7 @@ prot_comp_handsontable <- function(
   table <- rhandsontable::rhandsontable(
     tab,
     rowHeaders = NULL,
-    height = 28 + 23 * ifelse(nrow(tab > 14), 14, nrow(tab)),
+    height = 28 + 23 * min(nrow(tab), 14),
     stretchH = ifelse(disabled, "none", "all")
   ) |>
     rhandsontable::hot_cols(fixedColumnsLeft = 1, renderer = renderer_js) |>
@@ -1044,7 +1173,7 @@ sample_handsontable <- function(
     display_tab,
     rowHeaders = NULL,
     allowed_per_col = allowed_per_col,
-    height = 28 + 23 * ifelse(nrow(tab > 15), 15, nrow(tab)),
+    height = 28 + 23 * min(nrow(tab), 15),
     stretchH = "all"
   ) |>
     rhandsontable::hot_cols(
@@ -1342,7 +1471,7 @@ clean_prot_comp_table <- function(tab, table, full = FALSE) {
 
   # Rebuild data frame with consecutive values
   df <- data.frame()
-  for (i in 1:nrow(table)) {
+  for (i in seq_len(nrow(table))) {
     # Extract vector from input table
     row_noNA <- unlist(table[i, ])[!is.na(unlist(table[i, ]))]
 
@@ -2157,7 +2286,7 @@ get_peaks <- function(peak_file = NULL, result_sample, results) {
     # Read peaks.dat file
     tryCatch(
       {
-        peaks <- read.delim(peak_file, header = F, sep = " ")
+        peaks <- read.delim(peak_file, header = FALSE, sep = " ")
       },
       error = function(e) {
         warning("Error reading peaks file: ", e$message)
@@ -2350,14 +2479,18 @@ predict_peaks <- function(prot_masses, compound_mw, max_multiples) {
   prot_masses <- suppressWarnings(as.numeric(prot_masses))
   prot_masses <- unique(prot_masses[!is.na(prot_masses)])
 
+  # Every column is built to the length of prot_masses, so a protein row
+  # without a usable mass gives an empty frame of the right shape rather than
+  # "arguments imply differing number of rows: 0, 1"
+  n <- length(prot_masses)
   unbound <- data.frame(
     mass = prot_masses,
     species = prot_masses,
-    type = rep("unbound", length(prot_masses)),
-    compound = NA_character_,
-    shift = NA_integer_,
-    cmp_mass = NA_real_,
-    multiple = 0L
+    type = rep("unbound", n),
+    compound = rep(NA_character_, n),
+    shift = rep(NA_integer_, n),
+    cmp_mass = rep(NA_real_, n),
+    multiple = rep(0L, n)
   )
 
   max_multiples <- suppressWarnings(as.integer(max_multiples))
@@ -5515,6 +5648,19 @@ summarize_hits <- function(result_list, sample_table) {
   if (length(conc_time) == 2) {
     sample_table_join <- sample_table[, c("Sample", conc_time)]
     sample_table_join$Sample <- ms_sample_base(sample_table_join$Sample)
+    # The Samples handsontable keeps these columns as text for display; sorted
+    # as text, 10 would come before 2 with the values themselves still right
+    sample_table_join[conc_time] <- lapply(
+      sample_table_join[conc_time],
+      function(x) {
+        if (!is.character(x)) {
+          return(x)
+        }
+        num <- suppressWarnings(as.numeric(x))
+        # A column that is not numbers after all stays as it is
+        if (any(is.na(num) & !is.na(x))) x else num
+      }
+    )
     hits_summarized$Sample <- ms_sample_base(hits_summarized$Sample)
 
     hits_summarized <- hits_summarized |>
@@ -8668,6 +8814,11 @@ compute_kobs <- function(hits, units) {
   conc <- names(hits)[grep("Concentration", names(hits))]
   names(hits)[grep("Time", names(hits))] <- "time"
 
+  # The per-concentration fits are keyed by the concentration as text, and
+  # compute_kinact_ki() looks them up by as.character() of the numeric value.
+  # Keying on numbers keeps the two spellings of e.g. "2.50" and 2.5 together.
+  hits[[conc]] <- suppressWarnings(as.numeric(hits[[conc]]))
+
   max_time <- max(hits$time, na.rm = TRUE)
   time_grid <- seq(0, max_time, length.out = kinetics_settings$curve_points + 1)
 
@@ -9274,7 +9425,7 @@ classic_two_step <- function(kobs_result) {
 
 compute_kinact_ki <- function(
   kobs_result,
-  units = units,
+  units,
   settings = resolve_kinetics_settings()
 ) {
   conc_names <- setdiff(
@@ -11926,7 +12077,9 @@ render_table_view <- function(table, colors, tab, inputs, units) {
 
   DT::datatable(
     data = table,
-    escape = FALSE,
+    # Names come from the user's files; only the mass shift is built as HTML.
+    # styleEqual() below escapes the colours' levels to match.
+    escape = setdiff(names(table), "Mass Shift"),
     extensions = "RowGroup",
     rownames = FALSE,
     class = "order-column",

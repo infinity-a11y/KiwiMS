@@ -21,7 +21,7 @@ box::use(
       overview_compound_picker_options,
     ],
   app / logic / ms_formats[ms_sample_base],
-  app / logic / report[report_server],
+  app / logic / report[once_per_flush, report_server],
   app /
     logic /
     report_conversion[
@@ -30,7 +30,8 @@ box::use(
       conv_report_unavailable,
       conv_kinetic_complexes,
       conv_decon_params,
-      conv_report_view
+      conv_report_view,
+      log_html
     ],
   app /
     logic /
@@ -1112,8 +1113,12 @@ server <- function(
         # Moved out of the upload folder, which Shiny deletes when the session
         # ends: a page reloaded after a dropped connection keeps the results
         # (session_restore.R), and the conversion reads them from here
-        kept_dir <- file.path(tempdir(), "kiwims_uploads")
-        dir.create(kept_dir, showWarnings = FALSE)
+        # One folder per session, as tempdir() is per R process and shared by
+        # every tab. Not the session folder the run files use: that one is
+        # removed when the session ends, and these results have to outlive it
+        # for the reload above.
+        kept_dir <- file.path(tempdir(), "kiwims_uploads", session$token)
+        dir.create(kept_dir, showWarnings = FALSE, recursive = TRUE)
         kept_path <- file.path(
           kept_dir,
           paste0(basename(tempfile("result_")), ".", file_ext)
@@ -2434,17 +2439,11 @@ server <- function(
       if (is.null(conversion_vars$modified_results)) {
         result_list <- kinetics_result_list()
       } else {
-        # Block UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "block";'
-        ))
-
-        Sys.sleep(1)
-
+        # No overlay here: putting it up and sleeping a second to let it
+        # appear blocked the same process, so it could never be sent. The
+        # release stays, for an overlay a button's onclick put up.
         result_list <- conversion_vars$modified_results
 
-        # Unblock UI
         unblock_ui()
       }
 
@@ -3272,7 +3271,7 @@ server <- function(
                 sample_info_rows(
                   c("Name", "Mw", "Signal", "Binding"),
                   c(
-                    paste(protein, collapse = ", "),
+                    htmltools::htmlEscape(paste(protein, collapse = ", ")),
                     collapse_species(paste0(
                       fmt_mw(theor_protein_mw),
                       "&nbsp;Da"
@@ -4806,7 +4805,7 @@ server <- function(
                       seq_len(nrow(res$Series)),
                       function(i) {
                         paste(
-                          res$Series$series[i],
+                          htmltools::htmlEscape(res$Series$series[i]),
                           fmt_num(res$Series$ratio[i])
                         )
                       },
@@ -5885,7 +5884,8 @@ server <- function(
               shiny::req(!is.null(snapshot))
               shiny::tags$pre(
                 id = ns("protocol_log"),
-                shiny::HTML(snapshot)
+                # Its messages hold sample and compound names as they are
+                shiny::HTML(log_html(snapshot))
               )
             })
 
@@ -7687,7 +7687,7 @@ server <- function(
     # Everything the report reads, taken from the result and from the view
     # the results are shown in. The result interfaces need not have been
     # opened: what they would set is derived here as they derive it.
-    conv_report_context <- function() {
+    conv_report_context <- once_per_flush(session, function() {
       result_list <- conversion_sidebar_vars$result_list()
       hits <- conversion_vars$hits_summary
       units <- conversion_vars$units
@@ -7750,7 +7750,7 @@ server <- function(
           tryCatch(iface_state$proteoform_fit(), error = function(e) NULL)
         }
       )
-    }
+    })
 
     conv_report_ui <- report_server(
       input,

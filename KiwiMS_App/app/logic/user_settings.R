@@ -112,8 +112,8 @@ resolve_kinetics_settings <- function(s = read_user_settings()) {
 # still sitting untouched in the file would override the new one; it is
 # dropped so the new default applies. A value the operator changed is kept --
 # though one that happens to equal the old default can't be told apart.
-# settings_version comes in from the defaults on the next save, so each step
-# runs only against files written before it.
+# The profile comes back stamped with the current settings_version, so each
+# step runs only against settings written before it.
 #   1. 0.7.5: the elution window takes effect. The never-applied 0.5-1.5 min
 #      default is dropped (blank = the whole acquisition, as before).
 #   2. Max charge 50 -> 100, peak threshold 0.07 -> 0.05.
@@ -150,13 +150,15 @@ migrate_settings <- function(stored) {
   stored$deconv_time_window_applied <- NULL
   # The log folder is no longer a setting (logging.R)
   stored$log_dir <- NULL
-  # The steps above have run, so the file is current. Dropping the stored
-  # version lets get_default_user_settings() supply the one of this release,
-  # which the next save persists. Kept, the old version would win on merging
-  # and the file would never advance: every step would run again on every
-  # read, reverting for good a value the operator deliberately set back to an
-  # old default (a max charge of 50, say).
-  stored$settings_version <- NULL
+  # The steps above have run, so the profile is current and has to say so
+  # itself. A save writes every profile of the store back, the ones not being
+  # saved exactly as migrated here: without the version, or with the old one,
+  # the steps would run again on the next read and revert a value the operator
+  # deliberately set back to an old default (a max charge of 50, say).
+  stored$settings_version <- max(
+    version,
+    get_default_user_settings()$settings_version
+  )
   stored
 }
 
@@ -193,18 +195,66 @@ bump_active_profile <- function() {
   active_profile_revision(isolate(active_profile_revision()) + 1L)
 }
 
-read_settings_store <- function() {
+# The settings file as saved before the current one, see write_settings_store()
+settings_backup_path <- function() {
+  paste0(settings_path(), ".bak")
+}
+
+# read_settings_file(): What a settings file holds, NULL when it is no use ----
+# NULL for a file that is missing or truncated, and for one that parses but
+# holds something else than settings.
+read_settings_file <- function(path) {
   # Guard with file.exists(): readRDS() emits a "cannot open compressed file"
-  # warning before it errors, and tryCatch(error=) swallows only the error - the
-  # warning still reaches the log. The file is absent by definition until the
+  # warning before it errors, and the file is absent by definition until the
   # first setting is saved, so a fresh install would log it on every read.
-  path <- settings_path()
-  raw <- if (file.exists(path)) {
-    tryCatch(readRDS(path), error = function(e) list())
-  } else {
-    list()
+  if (!file.exists(path)) {
+    return(NULL)
   }
-  store <- if (is.list(raw$profiles) && length(raw$profiles)) {
+  raw <- tryCatch(suppressWarnings(readRDS(path)), error = function(e) NULL)
+  is_named_list <- function(x) {
+    is.list(x) && (!length(x) || (!is.null(names(x)) && all(nzchar(names(x)))))
+  }
+  if (!is_named_list(raw)) {
+    return(NULL)
+  }
+  if ("profiles" %in% names(raw)) {
+    profiles <- raw$profiles
+    usable <- length(profiles) > 0L &&
+      is_named_list(profiles) &&
+      all(vapply(profiles, is_named_list, logical(1L)))
+    if (!usable) {
+      return(NULL)
+    }
+  }
+  raw
+}
+
+# Set once an unreadable settings file has been reported: the store is read
+# many times over a session, and one line in the log is enough
+settings_file_reported <- new.env()
+settings_file_reported$done <- FALSE
+
+read_settings_store <- function() {
+  path <- settings_path()
+  raw <- read_settings_file(path)
+  if (is.null(raw) && file.exists(path)) {
+    raw <- read_settings_file(settings_backup_path())
+    if (!settings_file_reported$done) {
+      settings_file_reported$done <- TRUE
+      message(
+        "The settings file cannot be read; ",
+        if (is.null(raw)) {
+          "KiwiMS uses its default settings."
+        } else {
+          "KiwiMS uses the settings saved before it."
+        }
+      )
+    }
+  }
+  if (is.null(raw)) {
+    raw <- list()
+  }
+  store <- if ("profiles" %in% names(raw)) {
     raw
   } else {
     p <- list(raw)
@@ -222,12 +272,55 @@ read_settings_store <- function() {
   store
 }
 
+# Written to a file of its own and renamed over the settings file, so a crash
+# or a full disk while saving leaves the last settings as they were. The file
+# replaced is kept as one previous copy - unless it is the damaged one, which
+# would take the place of the good copy read_settings_store() fell back to.
+#
+# R's file.rename() itself retries for some seconds while another program (a
+# virus scanner) holds the file. If it stays held, overwriting it in place can
+# still work, and the previous copy is there should that be cut short.
 write_settings_store <- function(store) {
   path <- settings_path()
   if (!dir.exists(dirname(path))) {
     dir.create(dirname(path), recursive = TRUE)
   }
-  saveRDS(store, path)
+  tmp <- tempfile("user_settings_", tmpdir = dirname(path), fileext = ".tmp")
+  on.exit(unlink(tmp), add = TRUE)
+  saveRDS(store, tmp)
+  # A full disk can cut the file short without an error, so it is read back
+  if (is.null(read_settings_file(tmp))) {
+    settings_not_saved("is the disk full?")
+  }
+  if (!is.null(read_settings_file(path))) {
+    file.copy(path, settings_backup_path(), overwrite = TRUE)
+  }
+  if (
+    !suppressWarnings(file.rename(tmp, path)) &&
+      !suppressWarnings(file.copy(tmp, path, overwrite = TRUE))
+  ) {
+    settings_not_saved(path, " cannot be replaced.")
+  }
+  invisible(NULL)
+}
+
+# Within the app a failed save is told to the user and stops only the observer
+# that saves, silently: an error leaving it would end the session, and with it
+# the work on the page.
+settings_not_saved <- function(...) {
+  text <- paste0("The settings could not be saved: ", ...)
+  if (is.null(shiny::getDefaultReactiveDomain())) {
+    stop(text, call. = FALSE)
+  }
+  message(text)
+  shinyWidgets::show_toast(
+    title = "Settings not saved",
+    text = text,
+    type = "error",
+    timer = 8000,
+    timerProgressBar = TRUE
+  )
+  shiny::req(FALSE)
 }
 
 #' @export
@@ -435,7 +528,15 @@ sanitize_unidec_conf <- function(lines) {
 # unidec_conf_file(): Path of the active base configuration, "" if none ----
 #' @export
 unidec_conf_file <- function() {
-  f <- list.files(unidec_conf_dir(), full.names = TRUE)
+  # all.files: an uploaded file may be named with a leading dot, which
+  # list.files() leaves out by default - the run would then use UniDec's
+  # defaults while the Settings modal reported the file as applied
+  f <- list.files(
+    unidec_conf_dir(),
+    all.files = TRUE,
+    no.. = TRUE,
+    full.names = TRUE
+  )
   if (length(f)) f[1] else ""
 }
 
@@ -470,9 +571,11 @@ save_unidec_conf <- function(src, name = basename(src)) {
 # A run reads the file per sample, in a detached process, while the Settings
 # modal stays open -- and an upload or Clear there deletes the stored file.
 # Copying it into the run's own folder keeps the run on the configuration it
-# started with. Returns "" when there is none.
+# started with. `run_dir` has to be the caller's own: tempdir() is shared by
+# every browser tab of the R process, so runs started from two tabs would
+# overwrite each other's copy there. Returns "" when there is none.
 #' @export
-conf_run_copy <- function(src, run_dir) {
+conf_run_copy <- function(src, run_dir = tempdir()) {
   if (!length(src) || !nzchar(src) || !file.exists(src)) {
     return("")
   }

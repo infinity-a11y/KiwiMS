@@ -85,6 +85,9 @@ startShiny <- function() {
   Sys.setenv(
     RETICULATE_PYTHON = dev_python,
     PYTHONNOUSERSITE = "1", # prevent roaming user site-packages leaking in
+    # As the launcher does: renv otherwise scans the project folder before the
+    # deconvolution subprocess runs its first line
+    RENV_CONFIG_SYNCHRONIZED_CHECK = "FALSE",
     KIWIMS_RSCRIPT = dev_rscript
   )
 

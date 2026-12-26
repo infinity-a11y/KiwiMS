@@ -35,6 +35,14 @@ box::use(
     ],
 )
 
+# The unit of a column label ("Conc. [M]" -> "M") for the interface: a label
+# without a bracketed unit leaves the control at its own default rather than
+# showing NA (unit_symbol() returns NA for it).
+label_unit <- function(label) {
+  unit <- unit_symbol(label)
+  if (length(unit) == 1 && !is.na(unit)) unit
+}
+
 # Concentrations tab of the kinact/KI results interface: one concentration at a
 # time, picked like a sample in the Samples View of the Relative Binding
 # interface. `concentrations` are the fitted concentration keys in the declared
@@ -307,10 +315,9 @@ kinact_ki_results_ui <- function(
   paired_limits = FALSE,
   selected_conc = NULL
 ) {
-  # Declared concentration unit, e.g. "µM" from "Concentration [µM]"
-  conc_unit <- if (!is.null(units[["Concentration"]])) {
-    gsub(".*\\[(.+)\\].*", "\\1", units[["Concentration"]])
-  }
+  # Declared concentration unit, e.g. "μM" from "Concentration [μM]"; a label
+  # without a bracketed unit gives NA, and is shown without a unit
+  conc_unit <- label_unit(units[["Concentration"]])
 
   if (!length(selected_conc) || !selected_conc[1] %in% concentrations) {
     selected_conc <- NULL
@@ -790,15 +797,13 @@ kinact_ki_results_ui <- function(
               ns,
               id = "conc_unit_results",
               label = FALSE,
-              selected = if (!is.null(units)) {
-                unit_symbol(units[["Concentration"]])
-              }
+              selected = label_unit(units[["Concentration"]])
             ),
             time_unit_input_ui(
               ns,
               id = "time_unit_results",
               label = FALSE,
-              selected = if (!is.null(units)) unit_symbol(units[["Time"]])
+              selected = label_unit(units[["Time"]])
             )
           )
         )

@@ -3,7 +3,11 @@
 
 box::use(
   app/logic/deconvolution_functions[
+    analysis_name_problem,
     cleanup_wal,
+    decon_clear_previous,
+    decon_exit_failed,
+    decon_log_reader,
     db_with_retry,
     decon_failed_samples,
     decon_failure_detail,
@@ -895,4 +899,279 @@ test_that("downsampling leaves most points to the focus range", {
   expect_true(20500 %in% thin$mass)
   expect_false(is.unsorted(thin$mass))
   expect_equal(range(thin$mass), c(10000, 60000))
+})
+
+# Analysis name ----
+
+test_that("only names Windows accepts as a file name are analysis names", {
+  for (ok in c("run", "KiwiMS_2026-04-03_id1234", "a.b c+d (2)", "Console",
+               "COM10", "M\u00fcller")) {
+    expect_null(analysis_name_problem(ok), label = ok)
+  }
+  bad <- c(
+    "", "  ", "sub\\run", "sub/run", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b",
+    "a|b", "a\tb", "..", "run.", "run ", "CON", "nul", "NUL.x", "com1", "LPT9.a"
+  )
+  for (name in bad) {
+    expect_type(analysis_name_problem(name), "character")
+  }
+  expect_type(analysis_name_problem(NULL), "character")
+  expect_type(analysis_name_problem(NA_character_), "character")
+})
+
+# End of the process ----
+
+test_that("a run without the sentinel failed, whatever its exit status", {
+  expect_false(decon_exit_failed(0L, TRUE))
+  expect_true(decon_exit_failed(0L, FALSE))
+  expect_true(decon_exit_failed(1L, FALSE))
+  expect_true(decon_exit_failed(1L, TRUE))
+  expect_false(decon_exit_failed(NA_integer_, TRUE))
+  expect_true(decon_exit_failed(NULL, FALSE))
+})
+
+# Database handles ----
+
+test_that("clearing the previous run touches the queued samples alone", {
+  db <- make_status_db(
+    withr::local_tempfile(fileext = ".db"),
+    rbind(status_row("a", "done"), status_row("b", "done"))
+  )
+  generate_decon_rslt(log = "l", output = "o", db_path = db)
+  decon_clear_previous(db, "a")
+  expect_false(decon_is_complete(db))
+  expect_equal(kiwims_db_query(db, "SELECT sample FROM status")$sample, "b")
+  # No database yet: nothing to clear, and none is created
+  missing <- withr::local_tempfile(fileext = ".db")
+  expect_null(decon_clear_previous(missing, "a"))
+  expect_false(file.exists(missing))
+})
+
+test_that("a locked database leaves no connection open", {
+  skip_on_os(c("mac", "linux")) # an open file can be deleted there
+  for (fn in list(function(db) decon_clear_previous(db, "a"), cleanup_wal)) {
+    db <- make_status_db(
+      withr::local_tempfile(fileext = ".db"),
+      status_row("a", "done")
+    )
+    generate_decon_rslt(log = "l", output = "o", db_path = db)
+    lock <- DBI::dbConnect(RSQLite::SQLite(), db)
+    DBI::dbExecute(lock, "BEGIN EXCLUSIVE")
+    try(suppressWarnings(fn(db)), silent = TRUE)
+    DBI::dbExecute(lock, "ROLLBACK")
+    DBI::dbDisconnect(lock)
+    # Windows refuses to delete a file still open
+    expect_equal(unlink(db), 0L)
+    expect_false(file.exists(db))
+  }
+})
+
+# Log of the running process ----
+
+append_bytes <- function(path, bytes, mode = "ab") {
+  con <- file(path, mode)
+  on.exit(close(con))
+  writeBin(if (is.character(bytes)) charToRaw(bytes) else bytes, con)
+}
+
+test_that("the log is read on from where the last poll ended", {
+  log <- withr::local_tempfile()
+  append_bytes(log, "one\r\ntwo", "wb")
+  read <- decon_log_reader()
+  first <- read(log)
+  expect_equal(first$text, "one\ntwo") # unfinished last line included
+  expect_true(first$changed)
+  expect_false(read(log)$changed)
+  expect_equal(read(log)$text, "one\ntwo")
+
+  # The unfinished line is completed rather than repeated
+  append_bytes(log, " more\r\nthree\n")
+  expect_equal(read(log)$text, "one\ntwo more\nthree\n")
+
+  # What was read is not read again: only the last bytes are compared, so a
+  # change further back goes unseen
+  append_bytes(log, strrep("x", 1000))
+  read(log)
+  bytes <- readBin(log, "raw", 1e5)
+  bytes[1] <- charToRaw("O")
+  append_bytes(log, bytes, "wb")
+  append_bytes(log, "\nend\n")
+  text <- read(log)$text
+  expect_match(text, "^one\n")
+  expect_match(text, "x\nend\n$")
+})
+
+test_that("a character split between two polls comes out whole", {
+  log <- withr::local_tempfile()
+  euro <- charToRaw(enc2utf8("\u20ac"))
+  append_bytes(log, c(charToRaw("5 "), euro[1:2]), "wb")
+  read <- decon_log_reader()
+  expect_equal(read(log)$text, "5 ")
+  append_bytes(log, c(euro[3], charToRaw("\n")))
+  expect_equal(read(log)$text, "5 \u20ac\n")
+  # Bytes that are no UTF-8 at all are shown, not an error
+  append_bytes(log, as.raw(c(0xe4, 0x00, 0x0a)))
+  expect_equal(read(log)$text, "5 \u20ac\n<e4>\n")
+})
+
+test_that("a truncated, replaced or other log is read from its start", {
+  log <- withr::local_tempfile()
+  append_bytes(log, "a long first run\n", "wb")
+  read <- decon_log_reader()
+  read(log)
+  append_bytes(log, "short\n", "wb")
+  expect_equal(read(log)$text, "short\n")
+  # Longer than what was read of the old one
+  append_bytes(log, "another and much longer run\n", "wb")
+  expect_equal(read(log)$text, "another and much longer run\n")
+  append_bytes(log, raw(0), "wb")
+  expect_equal(read(log)[c("text", "changed")], list(text = "", changed = TRUE))
+
+  other <- withr::local_tempfile()
+  append_bytes(other, "other\n", "wb")
+  expect_equal(read(other)$text, "other\n")
+})
+
+# The module's server ----
+
+# with_decon_server(): Runs `expr` inside the deconvolution module ----
+with_decon_server <- function(expr, dir, config = data.frame()) {
+  box::use(app / view / deconvolution_main)
+  shiny::testServer(
+    deconvolution_main$server,
+    args = list(
+      deconvolution_sidebar_vars = list(
+        dir = shiny::reactive(dir),
+        targetpath = shiny::reactive(dir),
+        selected = shiny::reactive("folder"),
+        use_config = shiny::reactive(nrow(config) > 0),
+        magic_fill_clicked = shiny::reactive(0)
+      ),
+      conversion_main_vars = list(cancel_continuation = shiny::reactive(0)),
+      reset_button = shiny::reactiveVal(0),
+      config_file = shiny::reactiveVal(config)
+    ),
+    expr = {{ expr }}
+  )
+}
+
+fake_process <- function(alive = FALSE, status = 0L) {
+  list(is_alive = function() alive, get_exit_status = function() status)
+}
+
+test_that("Start needs a valid analysis name, and shows the one it will use", {
+  root <- withr::local_tempdir()
+  writeLines("x", file.path(root, "A.mzML"))
+  with_decon_server(dir = root, {
+    session$setInputs(analysis_name = "")
+    expect_match(deconv_validation_msg(), "Enter an analysis name")
+    session$setInputs(analysis_name = "a:b")
+    expect_match(deconv_validation_msg(), "must not contain")
+    # Refused also when Continue is pressed all the same
+    session$setInputs(target_selector = "A.mzML", deconvolute_start_conf = 1)
+    expect_null(run_name())
+    session$setInputs(analysis_name = " my run ")
+    expect_null(deconv_validation_msg())
+    expect_match(
+      as.character(output$analysis_name_feedback$html),
+      "/my run.db",
+      fixed = TRUE
+    )
+    expect_equal(analysis_name(), "my run")
+  })
+})
+
+test_that("each session has a run folder of its own, kept while a run needs it", {
+  root <- withr::local_tempdir()
+  folders <- vapply(c(FALSE, TRUE), function(alive) {
+    folder <- NULL
+    with_decon_server(dir = root, {
+      expect_false(dir.exists(temp))
+      dir.create(temp)
+      folder <<- temp
+      decon_process_data(fake_process(alive))
+      session$close()
+    })
+    expect_equal(dir.exists(folder), alive)
+    unlink(folder, recursive = TRUE)
+    folder
+  }, character(1))
+  expect_match(basename(folders), "^session_.")
+  expect_false(anyDuplicated(folders) > 0)
+})
+
+test_that("a process gone without the sentinel ends the run as failed", {
+  root <- withr::local_tempdir()
+  db <- make_status_db(file.path(root, "run.db"), status_row("A", "done"))
+  start <- function(status) {
+    bquote({
+      analysis_dest(root)
+      run_name("run")
+      reactVars$is_running <- TRUE
+      reactVars$expected_files <- 1
+      reactVars$sample_names <- "A"
+      reactVars$started_at <- Sys.time()
+      decon_process_data(fake_process(status = .(status)))
+      attach_run("A.mzML", "single")
+      session$flushReact()
+    })
+  }
+  with_decon_server(dir = root, {
+    eval(start(0L))
+    # One look may have been a failed read
+    expect_true(reactVars$is_running)
+    session$elapse(2100)
+    expect_false(reactVars$is_running)
+    expect_equal(reactVars$final_state$icon, "processing_error")
+  })
+
+  # A crash too: a page reloaded after it draws the run before that
+  with_decon_server(dir = root, {
+    eval(start(1L))
+    expect_true(reactVars$is_running)
+    session$elapse(2100)
+    expect_false(reactVars$is_running)
+    expect_equal(reactVars$final_state$icon, "processing_error")
+  })
+
+  # Finished in between: left to the progress poll, not reported as failed
+  generate_decon_rslt(log = "l", output = "o", db_path = db)
+  with_decon_server(dir = root, {
+    eval(start(0L))
+    session$elapse(2100)
+    expect_equal(reactVars$final_state$icon %||% "none", "processing_fin")
+  })
+})
+
+test_that("names from a config are text in the start dialog, not markup", {
+  root <- withr::local_tempdir()
+  writeLines("x", file.path(root, "A.mzML"))
+  config <- data.frame(Sample = c("A", "<img src=x onerror=alert(1)>"))
+  with_decon_server(dir = root, config = config, {
+    session$setInputs(deconvolute_start = 1)
+    html <- as.character(output$message_ui$html)
+    expect_match(html, "&lt;img src=x", fixed = TRUE)
+    expect_false(grepl("<img", html, fixed = TRUE))
+  })
+})
+
+test_that("the spectra of Show All are let go when the view is left", {
+  root <- withr::local_tempdir()
+  with_decon_server(dir = root, {
+    analysis_dest(root)
+    run_name("run")
+    result_files_sel(show_all_value)
+    show_run_results(data.frame())
+    session$flushReact()
+    show_all_store$data <- list(a = 1)
+    session$flushReact()
+    expect_false(is.null(show_all_store$data))
+    result_files_sel("a")
+    session$flushReact()
+    expect_null(show_all_store$data)
+
+    show_all_store$data <- list(a = 1)
+    reset_progress()
+    expect_null(show_all_store$data)
+  })
 })

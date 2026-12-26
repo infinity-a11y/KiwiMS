@@ -1160,6 +1160,35 @@ decon_planned_samples <- function(queried, db_path = NULL) {
   list(new = length(queried), total = length(union(queried, done)))
 }
 
+# analysis_name_problem(): Why a name cannot be the result database's file ----
+# NULL for a usable name, else one plain-text line for the start interface. The
+# name becomes <output path>/<name>.db, so it has to be a file name Windows
+# accepts: "a:b" would write to a stream of a file "a", "sub/run" into another
+# folder, and "" to the hidden file ".db".
+#' @export
+analysis_name_problem <- function(name) {
+  if (length(name) != 1L || is.na(name) || !nzchar(trimws(name))) {
+    return("Enter an analysis name ...")
+  }
+  if (grepl('[<>:"/\\\\|?*[:cntrl:]]', name)) {
+    return('Analysis name must not contain < > : " / \\ | ? * ...')
+  }
+  if (grepl("[. ]$", name)) {
+    return("Analysis name must not end with a dot or a space ...")
+  }
+  # Device names stay reserved with an extension ("NUL.db", "nul.x.db")
+  if (
+    grepl(
+      "^(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|(COM|LPT)[0-9\u00b9\u00b2\u00b3]) *(\\.|$)",
+      name,
+      ignore.case = TRUE
+    )
+  ) {
+    return("Analysis name is reserved by Windows ...")
+  }
+  NULL
+}
+
 # decon_sample_cap_message(): Start-dialog line for a run over the cap ----
 # NULL while the planned samples fit.
 #' @export
@@ -3127,6 +3156,114 @@ decon_is_complete <- function(db_path) {
   )
 }
 
+# decon_exit_failed(): Whether a run whose process has ended counts as failed ----
+# `complete` is the sentinel read after the exit. An exit status of 0 alone does
+# not mean a finished run, and an unknown one (NA, NULL) not a failed one: there
+# the sentinel decides.
+#' @export
+decon_exit_failed <- function(exit_status, complete) {
+  known <- length(exit_status) == 1L && !is.na(exit_status)
+  (known && exit_status != 0) || !isTRUE(complete)
+}
+
+# decon_clear_previous(): Make a database read as "not started" for a new run ----
+# Drops the completion sentinel and the status rows of the samples about to be
+# processed. The run's process does the same, but only once it is up; until
+# then the progress poll would read the previous run as this one's result.
+#' @export
+decon_clear_previous <- function(db_path, samples) {
+  if (!file.exists(db_path)) {
+    return(invisible(NULL))
+  }
+  con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  if (DBI::dbExistsTable(con, "completed")) {
+    DBI::dbExecute(con, "DROP TABLE completed")
+  }
+  if (DBI::dbExistsTable(con, "status")) {
+    for (s in samples) {
+      DBI::dbExecute(
+        con,
+        "DELETE FROM status WHERE sample = ?",
+        params = list(s)
+      )
+    }
+  }
+  invisible(NULL)
+}
+
+# decon_log_reader(): Follow a growing log file ----
+# Returns a function(path) giving list(text, changed): the whole log so far,
+# reading only what was appended since the previous call. The last bytes already
+# read are read again with it: when they are no longer what they were, the file
+# was truncated or replaced (even by a longer one) and is read from its start.
+#' @export
+decon_log_reader <- function() {
+  seen <- NULL # path followed
+  offset <- 0
+  tail_bytes <- raw() # what precedes `offset` in the file
+  text <- "" # complete lines, decoded
+  partial <- raw() # the unfinished last line, undecoded
+
+  decode <- function(bytes, sub) {
+    out <- rawToChar(bytes[bytes != as.raw(0)])
+    out <- iconv(out, "UTF-8", "UTF-8", sub = sub)
+    gsub("\r\n?", "\n", out)
+  }
+
+  function(path) {
+    changed <- !identical(path, seen)
+    restart <- function() {
+      offset <<- 0
+      tail_bytes <<- raw()
+      text <<- ""
+      partial <<- raw()
+      changed <<- TRUE
+    }
+    if (changed) {
+      restart()
+      seen <<- path
+    }
+
+    con <- file(path, "rb")
+    on.exit(close(con), add = TRUE)
+    if (offset > 0) {
+      seek(con, offset - length(tail_bytes))
+      if (!identical(readBin(con, "raw", length(tail_bytes)), tail_bytes)) {
+        restart()
+        seek(con, 0)
+      }
+    }
+
+    # To the end as the file is now, whatever its size said a moment ago
+    chunks <- list()
+    repeat {
+      chunk <- readBin(con, "raw", 1048576L)
+      if (!length(chunk)) {
+        break
+      }
+      chunks[[length(chunks) + 1L]] <- chunk
+    }
+    added <- do.call(c, chunks)
+
+    if (length(added)) {
+      changed <- TRUE
+      offset <<- offset + length(added)
+      tail_bytes <<- utils::tail(c(tail_bytes, added), 256L)
+      # Cut after the last newline, which no multi-byte character spans
+      buffer <- c(partial, added)
+      cut <- max(0L, which(buffer == as.raw(10L)))
+      if (cut > 0) {
+        text <<- paste0(text, decode(buffer[seq_len(cut)], "byte"))
+      }
+      partial <<- buffer[seq_along(buffer) > cut]
+    }
+
+    # sub = "": the first half of a character still being written is left out
+    list(text = paste0(text, decode(partial, "")), changed = changed)
+  }
+}
+
 # decon_poll_status(): Everything the progress poll reads, in one connection ----
 # The UI polls a running deconvolution every second. Reading the failed
 # samples, the done count, the start-up and the completion sentinels through
@@ -3888,10 +4025,16 @@ cleanup_wal <- function(db_path) {
   tryCatch(
     {
       con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
-      DBI::dbExecute(con, "PRAGMA busy_timeout=8000")
-      DBI::dbExecute(con, "PRAGMA wal_checkpoint(TRUNCATE)")
-      DBI::dbExecute(con, "PRAGMA journal_mode=DELETE")
-      DBI::dbDisconnect(con)
+      # Closed here rather than on.exit(): the sidecars below can only be
+      # removed once it is, and a locked database must not leave it open
+      tryCatch(
+        {
+          DBI::dbExecute(con, "PRAGMA busy_timeout=8000")
+          DBI::dbExecute(con, "PRAGMA wal_checkpoint(TRUNCATE)")
+          DBI::dbExecute(con, "PRAGMA journal_mode=DELETE")
+        },
+        finally = DBI::dbDisconnect(con)
+      )
     },
     error = function(e) NULL
   )
