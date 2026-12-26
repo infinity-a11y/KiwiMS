@@ -26,11 +26,17 @@ Rscript -e "testthat::test_file('tests/testthat/test-edge-replicates.R')"
 
 In PowerShell, set the variable first: `$env:KIWIMS_SKIP_DECON_RUN = "1"`.
 
+The tests need every package of `renv.lock`, `logr` among them:
+`renv::restore()` installs them. The run stops with a list of what is missing,
+as testthat would otherwise skip the files that need it and pass. They also
+need a UTF-8 locale; in another one (`LC_ALL=C`) they switch to one themselves,
+or stop when the system has none.
+
 ## What runs where
 
 | Layer | Files | Needs | Time |
 |---|---|---|---|
-| Unit | `test-conversion-unit.R`, `test-deconvolution-unit.R`, `test-ms-formats.R`, `test-palette.R`, `test-sample-inclusion.R`, `test-user-settings.R` | nothing | < 1 min |
+| Unit | `test-conversion-unit.R`, `test-deconvolution-unit.R`, `test-logging.R`, `test-ms-formats.R`, `test-palette.R`, `test-sample-inclusion.R`, `test-support-bundle.R`, `test-update-check.R`, `test-user-settings.R` | nothing | < 1 min |
 | Edge cases | `test-edge-*.R` ([edge_cases](edge_cases/README.md)) | nothing: they run on the committed MLKL peak list | < 1 min |
 | Reference datasets | `test-reference-data.R` ([reference_data](reference_data/README.md)) | the datasets, Python with UniDec | ~1 min |
 | Deconvolution pipeline | `test-deconvolution-run.R`, `test-ms-vendor-formats.R` | kinact_MLKL_3, Python with UniDec | ~3.5 min |
