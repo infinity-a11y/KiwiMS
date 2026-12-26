@@ -181,8 +181,10 @@ server <- function(
     # Define log location
     log_path <- get_log()
 
-    # Make temp dir for session
-    temp <- tempdir()
+    # Folder of this session's run configuration (config.rds and the base
+    # UniDec configuration), created when a run starts. tempdir() itself is
+    # shared by every tab of KiwiMS, so two tabs would overwrite each other's.
+    temp <- file.path(tempdir(), paste0("session_", session$token))
 
     # deconv-pre-init is removed from inside renderUI so the JS fires in the
     # same WebSocket message as the rendered HTML — by the time the class is
@@ -517,22 +519,24 @@ server <- function(
         level = "WARN"
       )
     }
-    # What a run was started with - list(raw_dirs, run_selected, run_params) -
-    # for a page reloaded during or after it; NULL without a run
+    # What a run was started with - list(raw_dirs, run_selected, run_params,
+    # config_dir) - for a page reloaded during or after it; NULL without a run
     run_record <- shiny$reactiveVal(NULL)
 
     # A run outlives its page: a page reloaded after a dropped connection, or
     # F5, takes it up again (session_restore.R), and it ends when KiwiMS stops
-    # (stop_active_runs()). Here the database of an ended run is tidied.
+    # (stop_active_runs()). Here the database of an ended run is tidied, and
+    # its configuration folder removed. A run still going reads that folder for
+    # every sample, so it is left to the session that takes the run up (it is
+    # part of run_record()), or to the end of KiwiMS, which clears tempdir().
     session$onSessionEnded(function() {
       shiny$isolate({
         proc <- decon_process_data()
-        if (
-          !is.null(analysis_dest()) &&
-            !is.null(run_name()) &&
-            (is.null(proc) || !proc$is_alive())
-        ) {
-          cleanup_wal(run_db_file())
+        if (is.null(proc) || !proc$is_alive()) {
+          if (!is.null(analysis_dest()) && !is.null(run_name())) {
+            cleanup_wal(run_db_file())
+          }
+          unlink(c(temp, run_record()$config_dir), recursive = TRUE)
         }
       })
     })
@@ -2925,6 +2929,7 @@ server <- function(
       #### Start computation ----
 
       # save config parameter
+      dir.create(temp, showWarnings = FALSE, recursive = TRUE)
       config <- list(
         params = data.frame(
           startz = input$startz,
@@ -3117,7 +3122,8 @@ server <- function(
       run_record(list(
         raw_dirs = raw_dirs,
         run_selected = run_selected,
-        run_params = run_params
+        run_params = run_params,
+        config_dir = temp
       ))
       register_active_run(rx_process, run_db_file())
 
