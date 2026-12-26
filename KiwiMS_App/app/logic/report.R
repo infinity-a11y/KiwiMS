@@ -165,7 +165,7 @@ figure_json <- function(x) {
 }
 
 # Seven significant digits hold a mass to 0.01 Da. "</" would end the script
-# element the JSON sits in.
+# element the JSON sits in, and "<!--" would keep it from ending.
 to_json <- function(x) {
   json <- toJSON(
     x,
@@ -175,7 +175,8 @@ to_json <- function(x) {
     na = "null",
     force = TRUE
   )
-  gsub("</", "<\\/", json, fixed = TRUE)
+  json <- gsub("</", "<\\/", json, fixed = TRUE)
+  gsub("<!", "\\u003c!", json, fixed = TRUE)
 }
 
 # A table of a data frame. Numeric columns are rounded to `digits` decimals (one
@@ -392,12 +393,15 @@ write_report <- function(file, kind, title, description, meta, sections) {
     "</main></div><footer>Created with KiwiMS ", version, "</footer>\n<script>"
   )
   # As raw bytes: any string operation on these 3.5 MB takes longer than the
-  # rest of the file
-  bundle <- file.path(
-    find.package("plotly"),
-    "htmlwidgets", "lib", "plotlyjs", "plotly-latest.min.js"
-  )
-  writeBin(readBin(bundle, "raw", file.size(bundle)), con)
+  # rest of the file. A report of tables only does without them.
+  has_figure <- function(s) any(grepl('class="kplot"', s$html, fixed = TRUE))
+  if (any(vapply(sections, has_figure, NA))) {
+    bundle <- file.path(
+      find.package("plotly"),
+      "htmlwidgets", "lib", "plotlyjs", "plotly-latest.min.js"
+    )
+    writeBin(readBin(bundle, "raw", file.size(bundle)), con)
+  }
   put("</script>\n<script>", asset("report.js"), "</script></body></html>")
   invisible(file)
 }
@@ -457,6 +461,68 @@ report_toggle <- function(ns, id) {
   )
 }
 
+# report_parts(): Which selected elements ended up without content ----
+# The steps of a report pass what they built for an element through part(),
+# which hands it on; `where` names the protein or complex it belongs to, if the
+# report has several. missing() then gives the labels (HTML) of the selected
+# elements that have nothing to show, whether they came out empty or no step
+# built them.
+#' @export
+report_parts <- function(elements, selected) {
+  built <- character(0)
+  empty <- character(0)
+  label <- function(id) elements$label[match(id, elements$id)]
+  list(
+    part = function(id, html, where = NULL) {
+      html <- paste(html, collapse = "\n")
+      built <<- c(built, id)
+      if (!nzchar(html) && id %in% selected) {
+        empty <<- c(
+          empty,
+          paste0(label(id), if (length(where)) paste0(" (", esc(where), ")"))
+        )
+      }
+      html
+    },
+    missing = function() unique(c(empty, label(setdiff(selected, built))))
+  )
+}
+
+# The note on them, so an omission does not read as a result
+#' @export
+missing_note <- function(missing) {
+  if (!length(missing)) {
+    return("")
+  }
+  write_log(
+    paste(
+      "Selected report elements without content:",
+      gsub("<[^>]+>", "", paste(missing, collapse = ", "))
+    ),
+    level = "WARN"
+  )
+  report_notes(
+    paste0(paste(missing, collapse = ", "), "."),
+    "Selected for this report, but without content",
+    "warn"
+  )
+}
+
+# once_per_flush(): Compute a value once per interaction ----
+# A click asks for the same context several times within one flush of the
+# session; the value is dropped when that flush ends.
+#' @export
+once_per_flush <- function(session, compute) {
+  value <- NULL
+  function() {
+    if (is.null(value)) {
+      value <<- compute()
+      session$onFlushed(function() value <<- NULL)
+    }
+    value
+  }
+}
+
 # report_server(): The report dialog of a module ----
 # Called inside the server function of a module, whose namespace its inputs use.
 #
@@ -465,8 +531,9 @@ report_toggle <- function(ns, id) {
 #              complexes: named list(<name> = list(label, choices, default)).
 #              `default` are the choices included unless marked otherwise.
 # unavailable: function returning named reasons why elements cannot be included.
-# build:       function(selected, picked) returning list(kind, meta, steps); each
-#              step is list(section, title, label, run) and run() returns HTML.
+# build:       function(selected, picked) returning list(kind, meta, steps,
+#              missing); each step is list(section, title, label, run) and run()
+#              returns HTML; missing is that of report_parts().
 #              Called once as the report starts, so it takes what it needs from
 #              the reactives then: the steps run later, outside any observer.
 # title:       function returning the suggested title.
@@ -662,7 +729,12 @@ report_server <- function(
     )
     picks_changed(picks_changed() + 1)
     is_on <- vapply(elements$id, function(id) isTRUE(marks[[ns(id)]]), logical(1))
-    selected <- setdiff(elements$id[is_on], names(unavailable()))
+    reasons <- unavailable()
+    selected <- setdiff(elements$id[is_on], names(reasons))
+    # Marked in a card header, as they are not by default, but impossible here
+    dropped <- elements[
+      is_on & !elements$default & elements$id %in% names(reasons),
+    ]
 
     if (!length(selected) && !length(unlist(picked))) {
       show_toast(
@@ -675,7 +747,8 @@ report_server <- function(
 
     author <- trimws(input$report_author %||% "")
     if (!identical(author, read_user_settings()$report_author %||% "")) {
-      update_user_setting("report_author", author)
+      # Remembered for the next report; this one is made without it as well
+      try(update_user_setting("report_author", author), silent = TRUE)
     }
     report_title <- trimws(input$report_title %||% "")
     if (!nzchar(report_title)) {
@@ -702,8 +775,18 @@ report_server <- function(
       return()
     }
 
+    # Known once the other steps ran; shown with the first section
+    first <- report$steps[[1]]
+    first$label <- "Checking the report"
+    first$run <- function() {
+      missing_note(c(
+        report$missing(),
+        if (nrow(dropped)) sprintf("%s (%s)", dropped$label, reasons[dropped$id])
+      ))
+    }
+
     run_steps(
-      report$steps,
+      c(report$steps, list(first)),
       active = function() {
         identical(current$token, token) && !session$isClosed()
       },

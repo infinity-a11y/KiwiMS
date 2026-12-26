@@ -12,24 +12,26 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
+# Logs why a step failed and exits with 1, which the installer reports
+# (setup_script.iss, CurStepChanged). Not Write-Error: under "Stop" that ends
+# the script by itself, before a line after it runs. Nor may Stop-Transcript
+# end it, which fails when the transcript never started.
+function Stop-WithError([string] $Message) {
+    Write-Host "ERROR: $Message"
+    try { Stop-Transcript | Out-Null } catch { }
+    exit 1
+}
+
 #-----------------------------#
 # Start Logging
 #-----------------------------#
 try {
-    if (Test-Path $logFile) { 
-        Remove-Item $logFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $logFile) {
+        Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue
     }
-    
-    Start-Transcript -Path $logFile -Force | Out-Null
-    Write-Output "### Starting fresh log at $(Get-Date)"
-}
-catch {
-    Write-Error "Failed to initialize logging: "
-    Stop-Transcript
-    exit 1
-}
 
-try {
+    Start-Transcript -LiteralPath $logFile -Force | Out-Null
+    Write-Output "### Starting fresh log at $(Get-Date)"
     Write-Output "### Configuring setup (config.ps1)"
     Write-Output "basePath:     $basePath"
     Write-Output "userDataPath: $userDataPath"
@@ -38,9 +40,7 @@ try {
     Write-Output "installScope: $installScope"
 }
 catch {
-    Write-Error "Failed to initialize logging: "
-    Stop-Transcript
-    exit 1
+    Stop-WithError "Failed to initialize logging: $($_.Exception.Message)"
 }
 
 #-----------------------------#
@@ -51,9 +51,7 @@ try {
 
     if ($installScope -eq "allusers") {
         if (-not $isElevated) {
-            Write-Output "ERROR: System-wide installation requires administrator rights."
-            Stop-Transcript
-            exit 1
+            Stop-WithError "System-wide installation requires administrator rights."
         }
         Write-Output "Running elevated → system-wide mode OK"
     }
@@ -62,33 +60,28 @@ try {
     }
 }
 catch {
-    Write-Output "Privilege check failed: "
-    Stop-Transcript
-    exit 1
+    Stop-WithError "Privilege check failed: $($_.Exception.Message)"
 }
 
 #-----------------------------#
 # Create User Data Directory
 #-----------------------------#
 try {
-    if (-not (Test-Path $userDataPath)) {
+    if (-not (Test-Path -LiteralPath $userDataPath)) {
         New-Item -ItemType Directory -Path $userDataPath -Force | Out-Null
         Write-Output "Created KiwiMS directory: $userDataPath"
     }
+    # A file of that name passes both of the above
+    if (-not (Test-Path -LiteralPath $userDataPath -PathType Container)) {
+        throw "$userDataPath is not a folder"
+    }
 }
 catch {
-    Write-Output "Creating User Data directory failed: "
-    Stop-Transcript
-    exit 1
+    Stop-WithError "Creating User Data directory failed: $($_.Exception.Message)"
 }
 
 #-----------------------------#
 # Finalize Configuration
 #-----------------------------#
-try {
-    Write-Output "Config complete"
-    exit 0
-}
-catch {
-    exit 0
-}
+Write-Output "Config complete"
+exit 0

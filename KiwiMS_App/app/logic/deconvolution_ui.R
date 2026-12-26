@@ -999,9 +999,6 @@ deconvolution_status_controls <- function(ns, state = NULL) {
 # deconvolution_status_controls()
 #' @export
 deconvolution_results_ui <- function(ns, state = NULL) {
-  # Deliberate delay to show spinner
-  Sys.sleep(1)
-
   spectrum_card <- shiny::div(
     class = "deconvolution-spectrum-card card-custom",
     bslib::card(

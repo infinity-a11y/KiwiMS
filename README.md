@@ -14,6 +14,17 @@ Built on UniDec, it processes whole microplates in parallel and outputs interact
 Developed at Furtwangen University. Funded by Federal Ministry of Research, Technologies and Space.
 
 <br><br>
+## Reporting a problem
+**Help** in the navigation bar creates a support package: one ZIP file to send along with your report. KiwiMS never sends it by itself. It contains
+
+- the logs of the session you choose, of the launcher and of the last installation. They name files, folders with their full path, and samples, and can name proteins and compounds
+- the versions of KiwiMS, Windows, R and its packages, the browser, the time zone and the installation folder
+- the KiwiMS settings of every profile, with default folders, and the base UniDec configuration if one is set
+
+Your Windows account name, computer name and domain are replaced by placeholders, and the author name for reports is left out. A name within another word is not recognised, so look through the files before you send them; all are plain text. Declaration tables, results and measurements are not included. If KiwiMS does not start at all, its window names a ZIP file with the logs of that start and of the installation, masked the same way.
+
+Logs older than 90 days, or beyond 500 MB in total, are deleted when KiwiMS starts.
+<br><br>
 ## Current Version
 <b>KiwiMS 0.8.2-1</b> <br> <https://github.com/infinity-a11y/KiwiMS/releases/tag/0.8.2-1>
 <br><br>

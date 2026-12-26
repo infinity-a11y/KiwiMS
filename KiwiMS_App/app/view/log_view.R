@@ -13,18 +13,22 @@ box::use(
     reactiveVal,
     renderUI,
     tagList,
+    tags,
     uiOutput,
   ],
   clipr[write_clip],
 )
 
 box::use(
-  app / logic / logging[get_log, get_session_dir, format_log]
+  app / logic / logging[get_log, get_session_dir, format_log, tail_lines]
 )
 
-# Lines of a log shown at most; longer ones show their end (Show File opens
-# the whole file). The console logs grow with every deconvolution.
-log_lines_max <- 5000
+# Lines of a log shown at first, its last ones, and how many "Load more" adds
+# (Show File opens the whole file). The console logs grow with every
+# deconvolution, and every log of the session is on the page.
+log_lines_step <- 500
+# Lines the Clipboard button copies at least
+log_lines_copy <- 5000
 
 #' @export
 ui <- function(id) {
@@ -80,11 +84,12 @@ session_log_files <- function() {
   rbind(fixed, decon)
 }
 
-# A log's lines for display, at most log_lines_max of them, the last
-read_log <- function(path) {
+# A log's last `n` lines for display, and whether there are more
+#' @export
+read_log <- function(path, n = log_lines_step) {
   if (!file.exists(path)) {
     if (identical(path, get_log())) {
-      return(list(lines = "No logs yet.", cut = 0))
+      return(list(lines = "No logs yet.", more = FALSE))
     }
     return(list(
       lines = paste(
@@ -92,31 +97,41 @@ read_log <- function(path) {
         "session was not started with it (its console output is in the R",
         "console)."
       ),
-      cut = 0
+      more = FALSE
     ))
   }
-  lines <- tryCatch(
-    readLines(path, warn = FALSE, encoding = "UTF-8"),
-    error = function(e) "Log not readable."
-  )
-  if (!length(lines)) {
-    lines <- "Nothing written yet."
+  log <- tail_lines(path, n)
+  if (is.null(log)) {
+    return(list(lines = "Log not readable.", more = FALSE))
   }
-  cut <- max(0, length(lines) - log_lines_max)
-  list(lines = utils::tail(lines, log_lines_max), cut = cut)
+  if (!length(log$lines)) {
+    log$lines <- "Nothing written yet."
+  }
+  log
 }
 
-log_panel_body <- function(entry) {
-  log <- read_log(entry$path)
+# `more_id` is the input "Load more" sets, to the tab it was clicked in
+log_panel_body <- function(entry, n, more_id) {
+  log <- read_log(entry$path, n)
   text <- paste(log$lines, collapse = "\n")
   div(
     class = "log-file-output",
-    if (log$cut > 0) {
+    if (log$more) {
       div(
         class = "log-file-cut",
         sprintf(
-          "The first %d lines are not shown - Show File opens the whole log.",
-          log$cut
+          "The last %d lines are shown - Show File opens the whole log. ",
+          length(log$lines)
+        ),
+        tags$button(
+          type = "button",
+          class = "btn btn-default btn-sm",
+          onclick = sprintf(
+            "Shiny.setInputValue('%s', '%s', {priority: 'event'});",
+            more_id,
+            entry$value
+          ),
+          "Load more"
         )
       )
     },
@@ -125,16 +140,16 @@ log_panel_body <- function(entry) {
     } else {
       div(class = "log-file-text", text)
     },
-    extra_log(entry$extra)
+    extra_log(entry$extra, n)
   )
 }
 
 # A second log shown below the first, when it has anything in it
-extra_log <- function(path) {
+extra_log <- function(path, n) {
   if (is.na(path) || !file.exists(path)) {
     return(NULL)
   }
-  log <- read_log(path)
+  log <- read_log(path, n)
   # The launcher creates the file with a byte order mark alone
   written <- nzchar(trimws(sub("^﻿", "", log$lines)))
   if (!any(written) || identical(log$lines, "Nothing written yet.")) {
@@ -155,6 +170,14 @@ server <- function(id, active_tab_reactive, log_buttons) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
     files <- reactiveVal(NULL)
+    # Lines shown of each log, by its tab; log_lines_step where not set
+    shown <- new.env()
+    lines_shown <- function(value) {
+      if (is.null(shown[[value]])) log_lines_step else shown[[value]]
+    }
+    panel_body <- function(entry) {
+      log_panel_body(entry, lines_shown(entry$value), ns("load_more"))
+    }
 
     # The logs as they are now, while the Logs tab is open or on Refresh. A
     # failure is shown in place of the logs: the view that helps with a
@@ -183,7 +206,7 @@ server <- function(id, active_tab_reactive, log_buttons) {
         selected <- "session"
       }
       panels <- lapply(seq_len(nrow(entries))[is.na(entries$run)], function(i) {
-        nav_panel(entries$label[i], log_panel_body(entries[i, ]), value = entries$value[i])
+        nav_panel(entries$label[i], panel_body(entries[i, ]), value = entries$value[i])
       })
       runs <- entries[!is.na(entries$run), ]
       menu <- if (nrow(runs)) {
@@ -194,7 +217,7 @@ server <- function(id, active_tab_reactive, log_buttons) {
             lapply(seq_len(nrow(runs)), function(i) {
               nav_panel(
                 paste(runs$run[i], "·", runs$label[i]),
-                log_panel_body(runs[i, ]),
+                panel_body(runs[i, ]),
                 value = runs$value[i]
               )
             })
@@ -225,6 +248,15 @@ server <- function(id, active_tab_reactive, log_buttons) {
       }
     })
 
+    observeEvent(input$load_more, {
+      value <- input$load_more
+      # Only a log listed: the value comes from the browser
+      if (length(value) == 1 && value %in% files()$value) {
+        shown[[value]] <- lines_shown(value) + log_lines_step
+        refresh()
+      }
+    })
+
     # The log of the tab shown
     shown_path <- function() {
       entries <- files()
@@ -238,7 +270,24 @@ server <- function(id, active_tab_reactive, log_buttons) {
     # Neither may end the session either (no clipboard, no program for .log)
     observeEvent(log_buttons$copy(), {
       try(
-        write_clip(read_log(shown_path())$lines, allow_non_interactive = TRUE),
+        {
+          log <- read_log(
+            shown_path(),
+            max(log_lines_copy, unlist(as.list(shown)))
+          )
+          write_clip(
+            c(
+              if (log$more) {
+                paste(
+                  "Last", length(log$lines), "lines of", shown_path(),
+                  "(earlier lines left out)"
+                )
+              },
+              log$lines
+            ),
+            allow_non_interactive = TRUE
+          )
+        },
         silent = TRUE
       )
     })
