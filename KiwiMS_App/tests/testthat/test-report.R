@@ -6,9 +6,15 @@ box::use(
     add_hits, color_key, kinetic_symbols_html, label_smart_clean,
     convert_kinact_ki_units, make_unit_view, parse_log_lines, sort_hits_table, summarize_hits, transform_hits
   ],
-  app/logic/report[one_break, report_table],
+  app/logic/helper_functions[config_badge],
+  app/logic/report[
+    figure_json, once_per_flush, one_break, report_elements, report_server,
+    report_table, write_report
+  ],
   app/logic/report_conversion,
-  app/logic/report_deconvolution[decon_report, decon_report_elements],
+  app/logic/report_deconvolution[
+    decon_metrics, decon_report, decon_report_elements, decon_results, decon_tiles
+  ],
   app/logic/deconvolution_functions[plate_layout, summarise_decon_metrics],
 )
 
@@ -156,6 +162,8 @@ test_that("the deconvolution report links samples, averages metrics and marks no
   # KIWI-136: the missing value is left out of the mean
   metrics <- paste(unlist(html[sections == "metrics"]), collapse = "")
   expect_match(metrics, "2.00 ± 1.41", fixed = TRUE)
+  # KIWI-167: and out of the number of samples
+  expect_match(metrics, "Mean ± SD of 2 of 3 samples", fixed = TRUE)
 
   # One sample has no spread
   expect_no_match(paste(unlist(summarise_decon_metrics(db, "s2")), collapse = ""), "±")
@@ -235,7 +243,7 @@ test_that("the deconvolution report follows the plot settings of the app", {
 })
 
 # What conversion_main.R hands to the report, of three samples without kinetics
-conversion_ctx <- function(input = list()) {
+conversion_ctx <- function(input = list(), protein = "P") {
   spectrum <- function(mass, intensity) {
     x <- seq(19500, 21500, 5)
     y <- rep(0.5, length(x))
@@ -251,10 +259,10 @@ conversion_ctx <- function(input = list()) {
     S3 = spectrum(20000, 100)
   ))
   samples <- data.frame(
-    Sample = names(result$deconvolution), Protein = "P",
+    Sample = names(result$deconvolution), Protein = protein,
     `Compound 1` = c("KI-123", "B", "B"), check.names = FALSE
   )
-  proteins <- data.frame(Protein = "P", `Mass 1` = 20000, check.names = FALSE)
+  proteins <- data.frame(Protein = protein, `Mass 1` = 20000, check.names = FALSE)
   compounds <- data.frame(
     Compound = c("KI-123", "B"), `Mass 1` = c(300, 400), check.names = FALSE
   )
@@ -324,4 +332,225 @@ test_that("the conversion report has all protocol figures and the deconvolution"
     # KIWI-143: no escaped subscript
     expect_no_match(all, "&lt;/?su[bp]")
   }
+})
+
+# A copy of a module's function that sees `values` before the module's own
+with_mocked_env <- function(f, values) {
+  environment(f) <- list2env(values, parent = environment(f))
+  f
+}
+
+# ---- KIWI-157: text of opened files -----------------------------------------
+
+test_that("markup in a unit or a protein name does not reach the conversion report", {
+  unit <- "Concentration [<img src=x onerror=alert('unit')>]"
+  ctx <- conversion_ctx(protein = "P<img src=x onerror=alert('group')>")
+  # As an opened result with such a column has it
+  ctx$result_list$hits_summary[[unit]] <- 1
+  ctx$view$stats[c("scatter_group", "violin_group")] <- unit
+  rep <- report_conversion$conv_report(
+    ctx,
+    setdiff(
+      report_conversion$conv_report_elements$id,
+      names(report_conversion$conv_report_unavailable(ctx))
+    ),
+    samples = "S2"
+  )
+  html <- paste(unlist(lapply(rep$steps, function(s) s$run())), collapse = "")
+  # The figures' data is JSON, which nothing parses as HTML
+  html <- gsub('(?s)<script type="application/json">.*?</script>', "", html, perl = TRUE)
+  expect_match(html, "by concentration [&lt;img src=x", fixed = TRUE)
+  expect_match(html, "P&lt;img src=x", fixed = TRUE)
+  expect_no_match(html, "<img", fixed = TRUE)
+  expect_no_match(html, "&amp;lt;", fixed = TRUE)
+})
+
+test_that("the units of the kinetics are escaped in tables and tiles", {
+  kinetics <- environment(report_conversion$conv_report)$conv_kinetics
+  unit <- "<img src=x>"
+  units <- c(Concentration = paste0("Concentration [", unit, "]"), Time = "Time [min]")
+  table <- data.frame(kobs = 0.1, kobs_se = 0.01, plateau = 90, row.names = "2")
+  kin <- with_mocked_env(kinetics, list(
+    proteoform_binding = function(...) NULL,
+    key_colors = function(...) c("2" = "#000000"),
+    key_symbols = function(...) c("2" = "circle")
+  ))(
+    list(
+      result_list = list(kinetics = list("P + A" = list(
+        binding_kobs_result = list(kobs_result_table = table)
+      ))),
+      unit_view = list(
+        source_units = units, units = units, conc_unit = unit, time_unit = "min",
+        conc_factor = 1, time_factor = 1, identity = TRUE
+      )
+    ),
+    "P + A"
+  )
+  html <- environment(report_conversion$conv_report)$conv_kobs_table(kin)
+  # A long header is split over two spans
+  html <- gsub("</span><wbr><span>", "", html, fixed = TRUE)
+  expect_match(html, "Conc. [&lt;img src=x&gt;]", fixed = TRUE)
+  expect_no_match(html, "<img", fixed = TRUE)
+  # The figures keep the plain label
+  expect_equal(kin$units, units)
+})
+
+test_that("a figure's data cannot keep its script element open", {
+  json <- figure_json(list(data = list(list(name = "<!--<script></script>")), layout = list()))
+  expect_no_match(json, "<!--|</script")
+  expect_equal(jsonlite::fromJSON(json)$data$name, "<!--<script></script>")
+})
+
+test_that("the config badge shows the text of a file as text", {
+  html <- as.character(config_badge(
+    "err", "1 issue(s)", c("'Sample': <img src=x onerror=alert(1)>", "b & c")
+  ))
+  expect_no_match(html, "<img", fixed = TRUE)
+  expect_match(html, "&lt;img src=x onerror=alert(1)&gt; \u00b7 b &amp; c", fixed = TRUE)
+  expect_no_match(as.character(config_badge("ok", "Active")), "config-badge-detail")
+})
+
+# ---- KIWI-167, KIWI-168: samples without values ------------------------------
+
+test_that("the average metrics count the samples each mean is made of", {
+  fit <- data.frame(
+    sample = rep(c("a", "b", "c"), each = 2),
+    Value = c(1, 10, 3, NA, NA, NA)
+  )
+  html <- decon_metrics(fit, 4)
+  expect_match(html, "Mean ± SD of 1 to 2 of 4 samples", fixed = TRUE)
+  expect_match(html, "(n = 2)</dt><dd>2.00 ± 1.41", fixed = TRUE)
+  expect_match(html, "(n = 1)</dt><dd>10.00<", fixed = TRUE)
+  html <- decon_metrics(data.frame(sample = c("a", "b"), Value = c(1, 3)), 2)
+  expect_match(html, "Mean ± SD of 2 samples", fixed = TRUE)
+  expect_no_match(html, "(n = ", fixed = TRUE)
+  expect_equal(decon_metrics(fit[0, ], 3), "")
+})
+
+test_that("a run with missing tables or rows is still reported", {
+  report_of <- function(change) {
+    db <- withr::local_tempfile(fileext = ".db")
+    samples <- run_db(db)
+    con <- DBI::dbConnect(RSQLite::SQLite(), db)
+    for (sql in change) DBI::dbExecute(con, sql)
+    DBI::dbDisconnect(con)
+    rep <- decon_report(
+      db, samples, plate_layout(samples, NULL), params = NULL,
+      selected = c("summary", "results", "metrics", "peaks", "plate"),
+      individual = samples
+    )
+    list(
+      table = decon_results(db, samples)$table,
+      html = paste(unlist(lapply(rep$steps, function(s) s$run())), collapse = ""),
+      missing = rep$missing()
+    )
+  }
+
+  # One sample without its rows: listed, the others with their results
+  one <- report_of(c(
+    "DELETE FROM peaks WHERE sample = 's2'",
+    "DELETE FROM error WHERE sample = 's2'",
+    "DELETE FROM mass_data WHERE sample = 's2'"
+  ))
+  expect_equal(one$table$n_peaks, c(1, NA, 1, NA))
+  expect_match(one$html, "Samples with incomplete results", fixed = TRUE)
+  expect_match(one$html, 'No peak list: <b class="name">s2</b>', fixed = TRUE)
+  # A spectrum without peaks is a result
+  none <- report_of("DELETE FROM peaks WHERE sample = 's2'")
+  expect_equal(none$table$n_peaks, c(1, 0, 1, NA))
+  expect_no_match(none$html, "incomplete results")
+
+  tables <- report_of(c("DROP TABLE peaks", "DROP TABLE error"))
+  expect_match(tables$html, "No fit statistics: none of the samples", fixed = TRUE)
+  expect_match(tables$html, "Deconvoluted samples", fixed = TRUE)
+  # KIWI-169
+  expect_equal(tables$missing, c("Peak list", "Average metrics"))
+
+  nothing <- report_of(c("DROP TABLE peaks", "DROP TABLE error", "DELETE FROM status"))
+  expect_match(nothing$html, "No sample of the run has been deconvoluted", fixed = TRUE)
+})
+
+test_that("the key figures of no deconvoluted sample are a message", {
+  tab <- data.frame(status = "Failed", n_peaks = NA_integer_, uniscore = NA_real_)
+  expect_match(decon_tiles(tab), "No sample")
+  tab <- data.frame(status = "Done", n_peaks = NA_integer_, uniscore = NA_real_)
+  expect_no_match(decon_tiles(tab), "Peaks per sample|Inf|NA")
+})
+
+# ---- KIWI-169: elements without content --------------------------------------
+
+test_that("the conversion report names selected elements it has nothing for", {
+  ctx <- conversion_ctx()
+  rep <- report_conversion$conv_report(
+    ctx, c("summary", "stats_histogram", "kobs", "batch_heatmap_time")
+  )
+  for (s in rep$steps) s$run()
+  expect_equal(rep$missing(), c("k<sub>obs</sub> curve", "Time"))
+})
+
+# Creates a report through the dialog's server and returns its file as text
+created_report <- function(elements, build, unavailable = function() character(0), marks = NULL) {
+  # The dialog stores the author and reads the report's assets by relative path
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  withr::local_dir(kiwims_app_root())
+  file <- NULL
+  shiny::testServer(
+    function(input, output, session) {
+      report_server(
+        input, output, session, elements,
+        unavailable = unavailable, build = build,
+        title = function() "T", filename = function() "r.html"
+      )
+    },
+    {
+      for (id in marks) {
+        session$setInputs(report_mark = list(id = session$ns(id), on = TRUE))
+      }
+      session$setInputs(report_generate = 1)
+      for (i in 1:20) later::run_now(0.05)
+      file <<- paste(readLines(output$report_download, encoding = "UTF-8"), collapse = "\n")
+    }
+  )
+  file
+}
+
+test_that("a created report lists the elements it lacks, and has plotly only with a figure", {
+  elements <- report_elements(
+    list("a", "G", "Element A", NA, TRUE),
+    list("b", "G", "Element B", NA, TRUE),
+    list("c", "G", "Element C", NA, FALSE),
+    list("d", "G", "Element D", NA, TRUE)
+  )
+  build <- function(html) {
+    function(selected, picked) {
+      expect_equal(selected, c("a", "b"))
+      list(
+        kind = "K", meta = c(x = "1"),
+        steps = list(list(section = "s", title = "S", label = "L", run = function() html)),
+        missing = function() "Element B"
+      )
+    }
+  }
+  # C was switched on in its card, D is on by default: only C was asked for
+  reasons <- function() c(c = "No wells", d = "No data")
+  html <- created_report(elements, build("<p>text</p>"), reasons, marks = "c")
+  expect_match(html, "<p>Element B, Element C (No wells).</p>", fixed = TRUE)
+
+  # KIWI-188
+  expect_lt(nchar(html), 1e5)
+  expect_match(html, "getElementById('print')", fixed = TRUE)
+  html <- created_report(elements, build('<div class="kplot"></div>'), reasons)
+  expect_gt(nchar(html), 3e6)
+})
+
+test_that("a value is computed once per flush of the session", {
+  ended <- NULL
+  n <- 0
+  get <- once_per_flush(
+    list(onFlushed = function(f) ended <<- f),
+    function() n <<- n + 1
+  )
+  expect_equal(c(get(), get(), get()), c(1, 1, 1))
+  ended()
+  expect_equal(get(), 2)
 })
