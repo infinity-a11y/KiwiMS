@@ -23,6 +23,8 @@ h1, h2, h3, p, dl, dd, ol, figure { margin: 0; }
 h2 { font-size: 24px; line-height: 1.3; color: var(--brand); }
 h3 { font-size: 16px; line-height: 1.4; }
 a { color: inherit; }
+/* Clear of the letter before it, which it touches otherwise */
+sub { margin-left: .08em; }
 
 .cover {
   padding: 28px max(32px, calc((100vw - 1500px) / 2));
@@ -111,6 +113,7 @@ h3.group { padding-top: 14px; border-top: 1px solid var(--line); font-size: 19px
 .fig:target h3 { color: var(--accent); }
 .fig figcaption p, .table-block > p { margin-top: 2px; color: var(--muted); font-size: 14px; }
 .kplot { position: relative; margin-top: 8px; }
+.kplot.undrawn { height: auto !important; padding: 14px 18px; background: #fdf3e3; }
 .kplot img { width: 100%; height: 100%; object-fit: contain; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 32px; }
 .grid2 h3 { font-size: 13px; }
