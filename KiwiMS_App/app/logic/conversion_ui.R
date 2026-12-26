@@ -230,7 +230,7 @@ kinetics_panel <- function(ns, proteoforms) {
     "Kinetics",
     card_grid(
       col_widths = c(6, 6),
-      row_heights = c(7, 3),
+      row_heights = c(13, 7),
       plot_card(
         ns,
         "Binding Curve",
@@ -940,7 +940,7 @@ hits_results_ui <- function(ns, hits_summary, units, key = NULL) {
       class = "toolbar",
       shiny::radioButtons(
         ns("hits_per_adduct"),
-        "Display",
+        NULL,
         c("Adduct View", "Sample View")
       ),
       # Every variable the rows can differ in; opens on the experiment's main

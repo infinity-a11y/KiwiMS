@@ -80,7 +80,11 @@ code {
   }
 }
 
-// Choices as a row of buttons (radioGroupButtons)
+// Choices as a row of buttons (radioGroupButtons), all of one width
+.btn-group-justified > .btn {
+  flex: 1 1 0 !important; // over Bootstrap's .flex-fill
+}
+
 .btn-group .radiobtn,
 .bs-actionsbox .btn {
   --bs-btn-color: var(--kiwi-ink);
@@ -222,6 +226,7 @@ code {
 // Never wider than the room it is given; the choice is cut instead
 .bootstrap-select {
   width: 100% !important; // bootstrap-select's own rules are !important too
+  min-height: 0; // the button inside is the field
 
   > .dropdown-toggle.btn:focus {
     outline: 0 !important;
@@ -447,6 +452,25 @@ code {
   > * {
     flex: 1;
     white-space: nowrap;
+  }
+
+  // Over a table: buttons that stand out from the pickers beside them
+  .toolbar & .btn {
+    --bs-btn-color: var(--kiwi-ink);
+    --bs-btn-bg: var(--kiwi-mint);
+    --bs-btn-border-color: var(--kiwi-mint);
+    --bs-btn-hover-bg: #fff;
+    --bs-btn-hover-border-color: #fff;
+    --bs-btn-disabled-color: var(--kiwi-ink);
+    --bs-btn-disabled-bg: var(--kiwi-mint);
+    --status-ok: var(--kiwi-ok-text);
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-width: 6rem;
+    font-weight: 500;
   }
 }
 

@@ -3,14 +3,15 @@
 
 // One icon, filled while the card is marked
 .report-toggle.btn {
-  opacity: 0.55;
+  &.icon-button {
+    opacity: 0.55;
+  }
 
-  &:hover,
-  &[aria-pressed="true"] {
+  &.icon-button:is(:hover, [aria-pressed="true"]) {
     opacity: 1;
   }
 
-  &[aria-pressed="true"] {
+  &[aria-pressed="true"] i {
     color: var(--status-ok);
   }
 

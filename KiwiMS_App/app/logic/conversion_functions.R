@@ -4230,7 +4230,7 @@ proteoform_kobs_plot <- function(entries, colors, units, theme = "light") {
         title = list(text = "Proteoform  ", font = list(color = font_color)),
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color)
+        font = list(size = 12, color = font_color)
       ),
       xaxis = c(
         list(
@@ -4704,7 +4704,7 @@ proteoform_paired_plot <- function(
         title = list(text = "Proteoform  ", font = list(color = font_color)),
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color)
+        font = list(size = 12, color = font_color)
       ),
       # x: the reference species, y: each other proteoform, in the same sample
       xaxis = axis(paste0("Binding of ", main_label, " (reference) [%]")),
@@ -6766,7 +6766,9 @@ make_binding_plot <- function(
         },
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color)
+        font = list(size = 12, color = font_color),
+        # Each concentration is a group of its own
+        tracegroupgap = 4
       ),
       xaxis = c(
         list(
@@ -7329,7 +7331,7 @@ make_kobs_plot <- function(
       legend = list(
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color),
+        font = list(size = 12, color = font_color),
         # Hiding single traces breaks the curve/point pairing of this plot
         itemclick = FALSE,
         itemdoubleclick = FALSE
@@ -7839,7 +7841,9 @@ kinetics_layout <- function(p, pal, units, xaxis, yaxis, legend = TRUE, ...) {
       ),
       bgcolor = "rgba(0,0,0,0)",
       bordercolor = "rgba(0,0,0,0)",
-      font = list(color = pal$font)
+      font = list(size = 12, color = pal$font),
+      # Each concentration is a group of its own
+      tracegroupgap = 4
     ),
     xaxis = xaxis,
     yaxis = yaxis,
@@ -15778,6 +15782,12 @@ stats_boxplot <- function(
     )
 }
 
+# Whether the entries of a legend go in a row below the plot: few and short
+# ones do. More would take the height of the plot, so they are listed beside it.
+legend_below <- function(entries) {
+  length(entries) <= 10 && sum(nchar(entries) + 6) <= 120
+}
+
 #' @export
 stats_scatter <- function(
   hits_summary,
@@ -15946,9 +15956,11 @@ stats_scatter <- function(
     "rgba(255,255,255,0.7)"
   }
 
-  # First-draw estimate of the labels plus legend; stat_margin_js measures
   legend_names <- c(groups, if (any(df$.unmeasured)) "No protein or complex peak")
-  stat_margin_guess <- 90 + 7 * max(nchar(legend_names), 1) + 40
+  below <- legend_below(legend_names)
+  # First-draw estimate of the labels plus the legend beside the plot;
+  # stat_margin_js measures
+  stat_margin_guess <- 90 + if (below) 0 else 7 * max(nchar(legend_names), 1) + 40
 
   # No groups left (e.g. no sample has a value for the metric)
   ensure_trace(p) |>
@@ -15957,18 +15969,33 @@ stats_scatter <- function(
       plot_bgcolor = "rgba(0,0,0,0)",
       font = list(size = 14, color = font_color),
       showlegend = TRUE,
-      # The legend sits at the figure's right edge, the Mean / SD labels in
-      # the gap between it and the plot area (margin sized by stat_margin_js)
-      legend = list(
-        title = list(
-          text = paste0(group_by, "  "),
-          font = list(color = font_color)
+      # The legend below the plot, or at the figure's right edge with the
+      # Mean / SD labels in the gap between it and the plot area (margin sized
+      # by stat_margin_js)
+      legend = c(
+        list(
+          title = list(
+            text = paste0(group_by, "  "),
+            # On the left plotly leaves it out when it wraps the row
+            side = if (below) "top",
+            font = list(color = font_color)
+          ),
+          bgcolor = "rgba(0,0,0,0)",
+          font = list(color = font_color, size = if (below) 12 else 14)
         ),
-        bgcolor = "rgba(0,0,0,0)",
-        font = list(color = font_color),
-        xref = "container",
-        x = 1,
-        xanchor = "right"
+        if (below) {
+          list(
+            orientation = "h",
+            xref = "container",
+            x = 0.5,
+            xanchor = "center",
+            yref = "container",
+            y = 0,
+            yanchor = "bottom"
+          )
+        } else {
+          list(xref = "container", x = 1, xanchor = "right")
+        }
       ),
       margin = list(r = stat_margin_guess),
       xaxis = list(
@@ -16072,14 +16099,15 @@ stats_scatter <- function(
 }
 
 # Sizes the right margin of stats_scatter() to hold the Mean / SD labels and
-# the legend side by side, measured once drawn (0 while the tab is hidden, so
+# a legend beside the plot, measured once drawn (0 while the tab is hidden, so
 # it waits for the next draw).
 stat_margin_js <- "
 function(el) {
   var fit = function() {
     var leg = el.querySelector('.legend');
     var notes = el.querySelectorAll('.annotation');
-    var lw = leg ? leg.getBBox().width : 0;
+    var below = (el.layout.legend || {}).orientation === 'h';
+    var lw = leg && !below ? leg.getBBox().width : 0;
     var aw = 0;
     notes.forEach(function(n) { aw = Math.max(aw, n.getBBox().width); });
     if (!aw) return;
@@ -16575,8 +16603,10 @@ batch_plate_heatmap <- function(
     cb_title <- variable
   }
 
-  # The well states go in a row of their own under the plate (legend2), so
-  # beside the plate only the levels or the colorbar take room
+  # The well states go in a row under the plate (legend2), after the levels
+  # when these are few. Beside the plate only many levels or the colorbar take
+  # room.
+  levels_below <- !is_numeric_var && legend_below(cat_levels)
   has_well_states <- length(no_prot_row_vals) > 0 ||
     length(no_hit_row_vals) > 0 ||
     has_empty_in_rect
@@ -16702,6 +16732,7 @@ batch_plate_heatmap <- function(
           ygap = tile_gap,
           name = cat_levels[i],
           legendgroup = group,
+          legend = if (levels_below) "legend2",
           showlegend = FALSE,
           hoverinfo = "skip",
           # A literal template would print on every cell of the trace, the
@@ -16728,11 +16759,12 @@ batch_plate_heatmap <- function(
           ),
           name = legend_names[i],
           legendgroup = group,
+          legend = if (levels_below) "legend2",
           showlegend = TRUE,
           inherit = FALSE,
           hoverinfo = "skip",
-          legendrank = 200 + i,
-          legendgrouptitle = if (i == 1) {
+          legendrank = i,
+          legendgrouptitle = if (i == 1 && !levels_below) {
             list(text = cb_title, font = list(color = font_color, size = 12))
           }
         )
@@ -16807,6 +16839,16 @@ batch_plate_heatmap <- function(
       legendgroup = legend_key_group(paste0("well_states-", rank))
     )
   }
+  # What the numbers of the levels are, as an entry without a mark: plotly
+  # leaves a title out when it wraps the row
+  if (levels_below && key_variable(variable) %in% c("concentration", "time")) {
+    p <- well_state_key(
+      p,
+      paste0(cb_title, ":"),
+      list(size = 1, color = "rgba(0,0,0,0)"),
+      rank = 0
+    )
+  }
   if (has_no_prot) {
     p <- well_state_key(
       p,
@@ -16877,7 +16919,7 @@ batch_plate_heatmap <- function(
   plate_margin <- list(
     l = if (big_plate) 22 else 26,
     t = 20,
-    b = if (has_well_states) 28 else 8
+    b = if (has_well_states || levels_below) 28 else 8
   )
 
   p_out <- p |>
@@ -16903,11 +16945,12 @@ batch_plate_heatmap <- function(
         orientation = "h",
         font = list(color = font_color, size = 11),
         bgcolor = "rgba(0,0,0,0)",
-        x = 0,
-        xanchor = "left",
+        x = if (levels_below) 0.5 else 0,
+        xanchor = if (levels_below) "center" else "left",
         y = 0,
         yanchor = "top",
-        itemwidth = 30
+        itemwidth = 30,
+        tracegroupgap = 2
       ),
       hoverlabel = list(
         bgcolor = "rgba(56, 56, 124, 0.86)",

@@ -1345,7 +1345,8 @@ conv_quality <- function(ctx, elements, part) {
             plotly::layout(
               legend = list(
                 orientation = "h", title = list(text = ""), xref = "paper",
-                x = 0, xanchor = "left", y = 1.02, yanchor = "bottom"
+                x = 0, xanchor = "left",
+                yref = "paper", y = 1.02, yanchor = "bottom"
               ),
               margin = list(r = 95)
             )

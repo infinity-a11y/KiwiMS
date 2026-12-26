@@ -440,7 +440,7 @@ report_elements <- function(...) {
 # The toggle of a card header that includes the card in the report. NULL when
 # the reports do not know the element.
 #' @export
-report_toggle <- function(ns, id) {
+report_toggle <- function(ns, id, label = NULL) {
   on <- mark_store()[[ns(id)]]
   if (is.null(on)) {
     return(NULL)
@@ -448,13 +448,17 @@ report_toggle <- function(ns, id) {
   bslib::tooltip(
     shiny$tags$button(
       type = "button",
-      class = "btn icon-button report-toggle",
+      class = paste(
+        "btn report-toggle",
+        if (is.null(label)) "icon-button" else "btn-default btn-sm"
+      ),
       `data-report` = ns(id),
       `data-ns` = ns(""),
       `aria-pressed` = tolower(on),
       `aria-label` = "Include in report",
       shiny$icon("file-circle-check"),
-      shiny$icon("file-circle-xmark")
+      shiny$icon("file-circle-xmark"),
+      label
     ),
     "Include in Report",
     placement = "top"

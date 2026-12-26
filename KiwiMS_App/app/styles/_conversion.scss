@@ -176,7 +176,8 @@
 }
 
 // Units of the samples: label and unit in one line
-.toolbar > .shiny-input-container:has(> .bootstrap-select) {
+.toolbar:has(> [id$="_table_info"])
+  > .shiny-input-container:has(> .bootstrap-select) {
   display: flex;
   flex: none;
   align-items: center;
@@ -304,15 +305,16 @@
 .stat-text {
   max-width: 100%;
   padding-inline: 0.5rem;
-  font-size: 0.85rem;
-  line-height: 1.35;
+  // Six lines fit: the rows of a sample with two proteoforms, wrapped
+  font-size: clamp(0.85rem, min(12cqh, 6cqi), 1.3rem);
+  line-height: 1.3;
 }
 
 // Labels and values of a sample; a value that wraps keeps the rows in line
 .info-rows {
   display: grid;
   grid-template-columns: auto auto;
-  gap: 0 1.5rem;
+  gap: 0 1rem;
   text-align: left;
 }
 

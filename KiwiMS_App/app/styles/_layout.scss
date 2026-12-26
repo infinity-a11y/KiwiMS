@@ -253,7 +253,7 @@
   }
 
   // Low enough for the bar to keep its height
-  .form-control,
+  .form-control:not(.bootstrap-select),
   .selectize-input,
   .bootstrap-select > .dropdown-toggle.btn {
     min-height: 1.9rem;
