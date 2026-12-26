@@ -21,7 +21,7 @@ box::use(
       overview_compound_picker_options,
     ],
   app / logic / ms_formats[ms_sample_base],
-  app / logic / report[report_server],
+  app / logic / report[once_per_flush, report_server],
   app /
     logic /
     report_conversion[
@@ -7685,7 +7685,7 @@ server <- function(
     # Everything the report reads, taken from the result and from the view
     # the results are shown in. The result interfaces need not have been
     # opened: what they would set is derived here as they derive it.
-    conv_report_context <- function() {
+    conv_report_context <- once_per_flush(session, function() {
       result_list <- conversion_sidebar_vars$result_list()
       hits <- conversion_vars$hits_summary
       units <- conversion_vars$units
@@ -7748,7 +7748,7 @@ server <- function(
           tryCatch(iface_state$proteoform_fit(), error = function(e) NULL)
         }
       )
-    }
+    })
 
     conv_report_ui <- report_server(
       input,

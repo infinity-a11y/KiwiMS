@@ -3,7 +3,6 @@
 box::use(
   ggplot2,
   grid[gpar, grid.text, unit],
-  httr[add_headers, content, GET, status_code, timeout],
   minpack.lm[nlsLM],
   plyr[ddply, rename],
   openxlsx[
@@ -44,82 +43,6 @@ get_kiwims_version <- function(
     version = unname(values["version"]),
     date = unname(values["release_date"]),
     url = unname(values["zip_url"])
-  )
-}
-
-# Both version checks below run synchronously in the server function, so the
-# user stares at the loading screen until they return. curl has no connect
-# timeout by default: on a machine that is offline behind a firewall that
-# drops packets rather than refusing them, that is minutes of dead wait. Cap
-# it - a failed check just means the update banner is skipped.
-
-#' @export
-check_github_version <- function(
-  repo_url = "https://raw.githubusercontent.com/infinity-a11y/KiwiMS/master/KiwiMS_App/resources/version.txt"
-) {
-  tryCatch(
-    {
-      # Fetch the version.txt file from the GitHub repository
-      response <- GET(repo_url, timeout(5))
-
-      # Check if the request was successful
-      if (status_code(response) != 200) {
-        stop(
-          "Failed to fetch version.txt. HTTP status code: ",
-          status_code(response)
-        )
-      }
-
-      # Read the content of the file
-      content <- content(response, as = "text", encoding = "UTF-8")
-
-      # Split content into lines and extract the first line
-      lines <- strsplit(content, "\n")[[1]]
-      if (length(lines) == 0 || nchar(trimws(lines[1])) == 0) {
-        stop("version.txt is empty or has no valid version number.")
-      }
-
-      # Return the version number (first line, trimmed)
-      return(trimws(lines[1]))
-    },
-    error = function(e) {
-      message("Error fetching version: ", e$message)
-      return(NULL)
-    }
-  )
-}
-
-#' @export
-get_latest_release_url <- function(repo = "infinity-a11y/KiwiMS") {
-  tryCatch(
-    {
-      # Construct the GitHub URL for the latest release
-      api_url <- paste0(
-        "https://github.com/",
-        repo,
-        "/releases/latest"
-      )
-
-      # Fetch the latest release data
-      response <- httr::GET(
-        api_url,
-        httr::timeout(5)
-      )
-
-      # Check if the request was successful
-      if (httr::status_code(response) != 200) {
-        stop(
-          "Failed to fetch latest release. HTTP status code: ",
-          httr::status_code(response)
-        )
-      } else {
-        return(api_url)
-      }
-    },
-    error = function(e) {
-      message("Error fetching latest release URL: ", e$message)
-      return(NULL)
-    }
   )
 }
 
