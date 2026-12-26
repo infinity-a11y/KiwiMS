@@ -243,7 +243,18 @@ rank_plot <- function(ranking, theme = "light", top_n = 30) {
   # plotly draws the first category at the bottom, so the strongest compound
   # ends up at the top only if the order is reversed here.
   fitted <- fitted[rev(seq_len(nrow(fitted))), , drop = FALSE]
-  fitted$label <- factor(fitted$compound, levels = fitted$compound)
+
+  # A ranking row is one compound against one target, so the same compound
+  # appears once per target it was screened against -- and in a campaign with
+  # more than one target it is normal for two of its rows to both reach the
+  # top. The bar labels are factor levels, and duplicated levels are an error
+  # rather than a merge, so a compound that is doing well on two targets would
+  # take the whole plot down with it. Name the target only where it is needed
+  # to tell two bars apart; a single-target campaign keeps bare compound names.
+  label <- fitted$compound
+  clash <- label %in% label[duplicated(label)]
+  label[clash] <- paste0(label[clash], " (", fitted$protein[clash], ")")
+  fitted$label <- factor(label, levels = label)
 
   lo <- ifelse(
     is.finite(fitted$ratio_min) & fitted$n_fits > 1L,

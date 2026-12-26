@@ -171,3 +171,32 @@ test_that("replicate_plot only draws compounds measured more than once", {
   single <- fits_frame()[fits_frame()$experiment == "Plate 01", ]
   expect_s3_class(replicate_plot(single), "plotly")
 })
+
+test_that("the ranking plot survives a compound screened against two targets", {
+  # Every other fixture here is one protein, which is the one shape that
+  # cannot produce this: the bar labels are factor levels, and a compound
+  # reaching the top against two targets gives the same level twice.
+  both <- rbind(fits_frame(), transform(fits_frame(), protein = "RACB"))
+
+  r <- campaign_ranking(both)
+  expect_equal(nrow(r), 8L)
+  expect_equal(sum(duplicated(r$compound)), 4L)
+
+  p <- rank_plot(r)
+  expect_s3_class(p, "plotly")
+
+  # A clashing name carries its target so the two bars can be told apart,
+  # and the labels stay unique, which is what the factor needs.
+  labels <- as.character(plotly::plotly_build(p)$x$data[[1]]$y)
+  expect_false(any(duplicated(labels)))
+  expect_true(any(grepl("Cmp1 (RACA)", labels, fixed = TRUE)))
+  expect_true(any(grepl("Cmp1 (RACB)", labels, fixed = TRUE)))
+})
+
+test_that("one target leaves the ranking plot's labels as bare names", {
+  p <- rank_plot(campaign_ranking(fits_frame()))
+  labels <- as.character(plotly::plotly_build(p)$x$data[[1]]$y)
+
+  expect_true(all(labels %in% c("Cmp1", "Cmp2", "Cmp3", "Cmp4")))
+  expect_false(any(grepl("(", labels, fixed = TRUE)))
+})
