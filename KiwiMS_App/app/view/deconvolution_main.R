@@ -1241,9 +1241,8 @@ server <- function(
     }
 
     #### enable_when_drawn ----
-    # Enables a button of the results interface once it is on the page. That
-    # interface is rendered with a deliberate delay (deconvolution_ui.R), so a
-    # run finishing while it is still drawn would enable nothing.
+    # Enables a button of the results interface once it is on the page: a run
+    # finishing while that interface is still drawn would enable nothing.
     enable_when_drawn <- function(id) {
       runjs(sprintf(
         paste0(
