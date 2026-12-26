@@ -251,7 +251,9 @@ read_tail <- function(path, bytes) {
       }
       raw <- readBin(con, "raw", n = bytes)
       text <- rawToChar(raw[raw != as.raw(0)])
-      lines <- strsplit(text, "\r?\n", useBytes = TRUE)[[1]]
+      # Fixed patterns, which are several times faster than a regular one
+      text <- gsub("\r\n", "\n", text, fixed = TRUE, useBytes = TRUE)
+      lines <- strsplit(text, "\n", fixed = TRUE, useBytes = TRUE)[[1]]
       if (skip > 0) {
         # Most likely the end of a line only
         lines <- lines[-1]

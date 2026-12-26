@@ -30,7 +30,8 @@ box::use(
       conv_report_unavailable,
       conv_kinetic_complexes,
       conv_decon_params,
-      conv_report_view
+      conv_report_view,
+      log_html
     ],
   app /
     logic /
@@ -3270,7 +3271,7 @@ server <- function(
                 sample_info_rows(
                   c("Name", "Mw", "Signal", "Binding"),
                   c(
-                    paste(protein, collapse = ", "),
+                    htmltools::htmlEscape(paste(protein, collapse = ", ")),
                     collapse_species(paste0(
                       fmt_mw(theor_protein_mw),
                       "&nbsp;Da"
@@ -4804,7 +4805,7 @@ server <- function(
                       seq_len(nrow(res$Series)),
                       function(i) {
                         paste(
-                          res$Series$series[i],
+                          htmltools::htmlEscape(res$Series$series[i]),
                           fmt_num(res$Series$ratio[i])
                         )
                       },
@@ -5883,7 +5884,8 @@ server <- function(
               shiny::req(!is.null(snapshot))
               shiny::tags$pre(
                 id = ns("protocol_log"),
-                shiny::HTML(snapshot)
+                # Its messages hold sample and compound names as they are
+                shiny::HTML(log_html(snapshot))
               )
             })
 

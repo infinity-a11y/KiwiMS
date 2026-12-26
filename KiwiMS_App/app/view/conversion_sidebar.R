@@ -634,7 +634,6 @@ server <- function(
 
           # Anything the run throws would otherwise escape the observer and
           # tear the session down, leaving the spinner turning on a dead page.
-          # Shiny's own silent errors (req(), validate()) must still pass.
           run_error <- NULL
 
           # Add hits
@@ -724,6 +723,17 @@ server <- function(
                     units = units
                   )
                 }
+
+                # Distinct protein - compound combinations/complexes, the
+                # declared ones without hits included (their kinetics show why
+                # they have no fit). Worked out here, so that all of the run
+                # that can fail does so before any of its result is shown.
+                if (!no_hits_found) {
+                  complex_df <- run_complexes(
+                    result_with_hits$hits_summary,
+                    sample_table = conversion_main_vars$input_list()$Samples_Table
+                  )
+                }
               },
               message = function(m) {
                 clean_msg <- gsub("\n", "<br>", m$message)
@@ -731,14 +741,18 @@ server <- function(
                 invokeRestart("muffleMessage")
               }
             ),
-            shiny.silent.error = function(e) stop(e),
-            error = function(e) run_error <<- conditionMessage(e)
+            error = function(e) run_error <<- e
           )
 
           if (!is.null(run_error)) {
+            # req() and validate() stop the run without a message to show
+            silent <- inherits(run_error, "shiny.silent.error")
+            run_error <- conditionMessage(run_error)
             # Failed run: back to where Start was pressed, with the protocol
             # log of what did run kept for download
-            write_log(paste("Conversion failed -", run_error), level = "ERROR")
+            if (!silent) {
+              write_log(paste("Conversion failed -", run_error), level = "ERROR")
+            }
             console_log_snapshot(paste(log_lines, collapse = ""))
             # A half-computed kinetics is no result to offer
             kinact_ki_available(FALSE)
@@ -759,13 +773,15 @@ server <- function(
               disabled = FALSE
             )
             analysis_running(FALSE)
-            shinyWidgets::show_toast(
-              title = "Conversion failed",
-              text = run_error,
-              type = "error",
-              timer = 8000,
-              timerProgressBar = TRUE
-            )
+            if (!silent) {
+              shinyWidgets::show_toast(
+                title = "Conversion failed",
+                text = run_error,
+                type = "error",
+                timer = 8000,
+                timerProgressBar = TRUE
+              )
+            }
             return(invisible(NULL))
           }
 
@@ -812,15 +828,8 @@ server <- function(
             )
             result_list(result_with_hits)
 
-            # Save distinct protein - compound combinations/complexes, the
-            # declared ones without hits included (their kinetics show why
-            # they have no fit). The value names the complex, the label is the
-            # compound under its protein's heading.
-            complex_df <- run_complexes(
-              result_with_hits$hits_summary,
-              sample_table = conversion_main_vars$input_list()$Samples_Table
-            )
-
+            # Choices of the complex picker: the value names the complex, the
+            # label is the compound under its protein's heading
             choice_values <- stats::setNames(
               complex_df$key,
               complex_df$compound

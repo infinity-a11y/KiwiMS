@@ -1125,6 +1125,15 @@ test_that("a process gone without the sentinel ends the run as failed", {
     expect_equal(reactVars$final_state$icon, "processing_error")
   })
 
+  # A crash too: a page reloaded after it draws the run before that
+  with_decon_server(dir = root, {
+    eval(start(1L))
+    expect_true(reactVars$is_running)
+    session$elapse(2100)
+    expect_false(reactVars$is_running)
+    expect_equal(reactVars$final_state$icon, "processing_error")
+  })
+
   # Finished in between: left to the progress poll, not reported as failed
   generate_decon_rslt(log = "l", output = "o", db_path = db)
   with_decon_server(dir = root, {

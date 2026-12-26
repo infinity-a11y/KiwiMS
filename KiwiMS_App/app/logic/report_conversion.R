@@ -504,6 +504,7 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
 
 # The log is HTML for the spans that colour its alerts and warnings, but names
 # are in it as they were declared: any other markup is shown, not run
+#' @export
 log_html <- function(log) {
   gsub(
     '<(?!/span>|span class="log-(warn|err)"( style="font-weight: bold;")?>)',

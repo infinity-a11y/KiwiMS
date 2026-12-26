@@ -270,13 +270,24 @@ server <- function(id, active_tab_reactive, log_buttons) {
     # Neither may end the session either (no clipboard, no program for .log)
     observeEvent(log_buttons$copy(), {
       try(
-        write_clip(
-          read_log(
+        {
+          log <- read_log(
             shown_path(),
             max(log_lines_copy, unlist(as.list(shown)))
-          )$lines,
-          allow_non_interactive = TRUE
-        ),
+          )
+          write_clip(
+            c(
+              if (log$more) {
+                paste(
+                  "Last", length(log$lines), "lines of", shown_path(),
+                  "(earlier lines left out)"
+                )
+              },
+              log$lines
+            ),
+            allow_non_interactive = TRUE
+          )
+        },
         silent = TRUE
       )
     })

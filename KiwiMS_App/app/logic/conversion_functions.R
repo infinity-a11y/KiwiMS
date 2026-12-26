@@ -462,8 +462,10 @@ empty_prot_comp_tbl <- function(type) {
 # the ordinary case for a name declared with fewer masses than its neighbours.
 # Returns the values alongside the cells that are no mass at all and the units
 # that cannot be applied, so the caller can say which of the two it is.
-parse_mass_cells <- function(x) {
-  factors <- c("da" = 1, "kda" = 1000)
+# `default` is the factor of each cell without a unit of its own.
+mass_unit_factors <- c("da" = 1, "kda" = 1000)
+
+parse_mass_cells <- function(x, default = rep(1, length(x))) {
   cells <- trimws(as.character(x))
   cells[is.na(cells) | cells == ""] <- NA_character_
 
@@ -479,7 +481,11 @@ parse_mass_cells <- function(x) {
       non_numeric <- c(non_numeric, cells[i])
       next
     }
-    factor <- if (nzchar(m[3])) unname(factors[tolower(m[3])]) else 1
+    factor <- if (nzchar(m[3])) {
+      unname(mass_unit_factors[tolower(m[3])])
+    } else {
+      default[i]
+    }
     if (is.na(factor)) {
       bad_units <- c(bad_units, m[3])
       next
@@ -488,6 +494,25 @@ parse_mass_cells <- function(x) {
   }
 
   list(values = values, bad_units = bad_units, non_numeric = non_numeric)
+}
+
+# The mass unit each header cell names ("Mass [kDa]", "MW (Da)", "mass kDa"),
+# "" for a header without one
+header_mass_units <- function(header) {
+  header[is.na(header)] <- ""
+  found <- regmatches(
+    header,
+    regexec("(?:^|[^A-Za-z])([A-Za-z]?da)(?:[^A-Za-z]|$)", header, ignore.case = TRUE)
+  )
+  vapply(found, function(m) if (length(m)) m[2] else "", character(1))
+}
+
+unknown_mass_unit <- function(units) {
+  paste0(
+    "Unknown mass unit: ",
+    paste(unique(units), collapse = ", "),
+    ". Use Da or kDa, or leave the unit out."
+  )
 }
 
 # Helper function to process uploaded table
@@ -501,12 +526,21 @@ process_uploaded_table <- function(df, type) {
   # Skip header row if its mass cells hold no mass. "23.5 kDa" is one, so the
   # row of a protein whose masses all carry their unit is not mistaken for a
   # header and dropped.
-  first_row <- parse_mass_cells(unlist(df[1, -1], use.names = FALSE))
+  first_cells <- as.character(unlist(df[1, -1], use.names = FALSE))
+  first_row <- parse_mass_cells(first_cells)
+  # A unit in the header holds for the cells below it that name none
+  col_factors <- rep(1, 9)
   if (all(is.na(first_row$values)) && !length(first_row$bad_units)) {
     message(
       "Table appears to contain header text. Skipping first row conversion."
     )
     df <- df[-1, , drop = FALSE]
+    units <- utils::head(header_mass_units(first_cells), 9)
+    named <- which(nzchar(units))
+    col_factors[named] <- mass_unit_factors[tolower(units[named])]
+    if (anyNA(col_factors)) {
+      return(unknown_mass_unit(units[is.na(col_factors[seq_along(units)])]))
+    }
   }
 
   # Check if table has at least two columns (name and mass)
@@ -535,14 +569,13 @@ process_uploaded_table <- function(df, type) {
   }
 
   # Convert the mass columns
-  masses <- parse_mass_cells(unlist(df[, -1], use.names = FALSE))
+  masses <- parse_mass_cells(
+    unlist(df[, -1], use.names = FALSE),
+    default = rep(col_factors, each = nrow(df))
+  )
 
   if (length(masses$bad_units)) {
-    return(paste0(
-      "Unknown mass unit: ",
-      paste(unique(masses$bad_units), collapse = ", "),
-      ". Use Da or kDa, or leave the unit out."
-    ))
+    return(unknown_mass_unit(masses$bad_units))
   }
   if (length(masses$non_numeric)) {
     return("Mass fields require numeric values.")
@@ -12011,7 +12044,9 @@ render_table_view <- function(table, colors, tab, inputs, units) {
 
   DT::datatable(
     data = table,
-    escape = FALSE,
+    # Names come from the user's files; only the mass shift is built as HTML.
+    # styleEqual() below escapes the colours' levels to match.
+    escape = setdiff(names(table), "Mass Shift"),
     extensions = "RowGroup",
     rownames = FALSE,
     class = "order-column",

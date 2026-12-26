@@ -385,6 +385,35 @@ test_that("a truncated settings file falls back to the copy before it", {
   )
 })
 
+test_that("a settings file that cannot be replaced does not end the session", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  skip_on_os(c("mac", "linux", "solaris"))
+  update_user_setting("max_multiples", 4)
+  # Windows neither renames over a read-only file nor writes to it
+  path <- file.path(
+    Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings", "user_settings.rds"
+  )
+  Sys.chmod(path, "0444")
+  withr::defer(Sys.chmod(path, "0666"))
+
+  after <- FALSE
+  shiny::testServer(
+    function(input, output, session) {
+      shiny::observeEvent(input$save, {
+        suppressWarnings(suppressMessages(update_user_setting("max_multiples", 5)))
+        after <<- TRUE
+      })
+    },
+    {
+      session$setInputs(save = 1)
+      expect_false(session$isClosed())
+    }
+  )
+  # Nothing after the failed save runs, such as a "saved" message
+  expect_false(after)
+  expect_equal(read_user_settings()$max_multiples, 4)
+})
+
 test_that("a settings file of another shape reads as no settings", {
   withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
   for (bad in list("text", 1:3, list(1, 2), NULL,

@@ -747,7 +747,8 @@ report_server <- function(
 
     author <- trimws(input$report_author %||% "")
     if (!identical(author, read_user_settings()$report_author %||% "")) {
-      update_user_setting("report_author", author)
+      # Remembered for the next report; this one is made without it as well
+      try(update_user_setting("report_author", author), silent = TRUE)
     }
     report_title <- trimws(input$report_title %||% "")
     if (!nzchar(report_title)) {

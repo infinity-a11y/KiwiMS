@@ -276,6 +276,10 @@ read_settings_store <- function() {
 # or a full disk while saving leaves the last settings as they were. The file
 # replaced is kept as one previous copy - unless it is the damaged one, which
 # would take the place of the good copy read_settings_store() fell back to.
+#
+# R's file.rename() itself retries for some seconds while another program (a
+# virus scanner) holds the file. If it stays held, overwriting it in place can
+# still work, and the previous copy is there should that be cut short.
 write_settings_store <- function(store) {
   path <- settings_path()
   if (!dir.exists(dirname(path))) {
@@ -286,19 +290,37 @@ write_settings_store <- function(store) {
   saveRDS(store, tmp)
   # A full disk can cut the file short without an error, so it is read back
   if (is.null(read_settings_file(tmp))) {
-    stop("The settings could not be saved: is the disk full?")
+    settings_not_saved("is the disk full?")
   }
   if (!is.null(read_settings_file(path))) {
     file.copy(path, settings_backup_path(), overwrite = TRUE)
   }
-  # A virus scanner may hold the file for a moment
-  for (wait in c(0, 0.1, 0.3)) {
-    Sys.sleep(wait)
-    if (suppressWarnings(file.rename(tmp, path))) {
-      return(invisible(NULL))
-    }
+  if (
+    !suppressWarnings(file.rename(tmp, path)) &&
+      !suppressWarnings(file.copy(tmp, path, overwrite = TRUE))
+  ) {
+    settings_not_saved(path, " cannot be replaced.")
   }
-  stop("The settings could not be saved: ", path, " cannot be replaced.")
+  invisible(NULL)
+}
+
+# Within the app a failed save is told to the user and stops only the observer
+# that saves, silently: an error leaving it would end the session, and with it
+# the work on the page.
+settings_not_saved <- function(...) {
+  text <- paste0("The settings could not be saved: ", ...)
+  if (is.null(shiny::getDefaultReactiveDomain())) {
+    stop(text, call. = FALSE)
+  }
+  message(text)
+  shinyWidgets::show_toast(
+    title = "Settings not saved",
+    text = text,
+    type = "error",
+    timer = 8000,
+    timerProgressBar = TRUE
+  )
+  shiny::req(FALSE)
 }
 
 #' @export

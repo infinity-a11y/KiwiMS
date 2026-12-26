@@ -1394,14 +1394,15 @@ server <- function(
 
             # The sentinel is read after the exit, so a run that finished
             # since the last progress poll is not taken for a failed one; the
-            # progress observer completes it. One missing sentinel can still
-            # be a failed read (it reads as "not complete"), so only the
-            # second in a row ends the run.
+            # progress observer completes it. Only the second failure in a
+            # row ends the run: one missing sentinel can still be a failed
+            # read (it reads as "not complete"), and a page reloaded after a
+            # crash first has to draw the run it then marks as failed.
             failed <- decon_exit_failed(
               exit_status,
               decon_is_complete(run_db_file())
             )
-            if (failed && !isTRUE(exit_status != 0)) {
+            if (failed) {
               ended_unfinished <<- ended_unfinished + 1L
               failed <- ended_unfinished > 1L
             } else {

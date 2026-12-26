@@ -58,6 +58,7 @@ box::use(
     read_uploaded_file,
     render_hits_table,
     render_hits_view,
+    render_table_view,
     select_complex_kinetics,
     add_proteoform_fit,
     stats_boxplot,
@@ -2664,6 +2665,47 @@ test_that("a mass written with its unit is scaled, not stripped", {
 
   # A unit the app cannot apply is refused, never silently dropped
   expect_match(upload("A,23.5 mg"), "Unknown mass unit")
+})
+
+test_that("a mass unit in the header holds for the cells below it", {
+  tab <- upload(c("Protein,Mass 1 [kDa],Mass 2", "A,23.5,1000", "B,10 Da,"))
+  expect_equal(tab$`Mass 1`, c(23500, 10))
+  expect_equal(tab$`Mass 2`, c(1000, NA))
+  expect_equal(upload(c("Protein,MW (Da)", "A,23.5"))$`Mass 1`, 23.5)
+  expect_equal(upload(c("Name,Dalton mass", "A,23.5"))$`Mass 1`, 23.5)
+  expect_match(upload(c("Protein,Mass [MDa]", "A,2")), "Unknown mass unit: MDa")
+})
+
+test_that("the table view shows names from the user's files as text", {
+  name <- "<img src=x onerror=alert(1)>"
+  table <- data.frame(
+    `Sample ID` = name,
+    `Cmp Name` = name,
+    `Mass Shift` = "[100]&#8321;",
+    `Theor. Prot. [Da]` = "1000",
+    `Theor. Cmp [Da]` = "100",
+    `Bind. Stoich.` = "1",
+    `Binding [%]` = 50,
+    `Total %` = 50,
+    trunc_label = name,
+    label_color = "black",
+    col_var = name,
+    check.names = FALSE
+  )
+  widget <- render_table_view(
+    table,
+    colors = stats::setNames("#112233", name),
+    tab = "Concentration",
+    inputs = list(color_variable = "Samples", truncate_names = FALSE),
+    units = NULL
+  )
+  # Escaped where DT hands the data to the browser
+  cells <- unlist(widget$preRenderHook(widget)$x$data)
+  expect_false(any(grepl("<img", cells, fixed = TRUE)))
+  # Built by the app, and still HTML
+  expect_true("[100]&#8321;" %in% cells)
+  # The row colour is looked up by the escaped cell
+  expect_match(as.character(widget$x$options$rowCallback), "&lt;img", fixed = TRUE)
 })
 
 test_that("a declaration table is only as high as it has rows", {
