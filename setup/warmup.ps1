@@ -38,7 +38,7 @@ $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 
 function Write-Log([string] $Message) {
-    try { "[$(Get-Date -Format 'HH:mm:ss')] $Message" | Add-Content -Path $logFile -Encoding utf8 } catch {}
+    try { "[$(Get-Date -Format 'HH:mm:ss')] $Message" | Add-Content -LiteralPath $logFile -Encoding utf8 } catch {}
 }
 
 # Rscript.exe runs R in a child Rterm.exe, so stopping only the process we
