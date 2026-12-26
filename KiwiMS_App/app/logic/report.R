@@ -392,12 +392,15 @@ write_report <- function(file, kind, title, description, meta, sections) {
     "</main></div><footer>Created with KiwiMS ", version, "</footer>\n<script>"
   )
   # As raw bytes: any string operation on these 3.5 MB takes longer than the
-  # rest of the file
-  bundle <- file.path(
-    find.package("plotly"),
-    "htmlwidgets", "lib", "plotlyjs", "plotly-latest.min.js"
-  )
-  writeBin(readBin(bundle, "raw", file.size(bundle)), con)
+  # rest of the file. A report of tables only does without them.
+  has_figure <- function(s) any(grepl('class="kplot"', s$html, fixed = TRUE))
+  if (any(vapply(sections, has_figure, NA))) {
+    bundle <- file.path(
+      find.package("plotly"),
+      "htmlwidgets", "lib", "plotlyjs", "plotly-latest.min.js"
+    )
+    writeBin(readBin(bundle, "raw", file.size(bundle)), con)
+  }
   put("</script>\n<script>", asset("report.js"), "</script></body></html>")
   invisible(file)
 }
