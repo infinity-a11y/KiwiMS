@@ -15,6 +15,7 @@ box::use(
     get_conversion_factor,
     make_unit_view,
     process_uploaded_table,
+    read_hot,
     unit_symbol,
     compound_mass_entries,
     ensure_trace,
@@ -2845,4 +2846,22 @@ test_that("k_obs fits are found again when the concentration reads 2.50", {
   expect_false(is.null(fit))
   expect_equal(unname(fit$Params["kinact", "Estimate"]), 0.1, tolerance = 1e-3)
   expect_equal(unname(fit$Params["KI", "Estimate"]), 5, tolerance = 1e-3)
+})
+
+test_that("a table with rows inserted since its last render is read", {
+  # The row headers are those of the last render: one row, now three
+  input <- list(
+    data = list(list("A", 100), list(NULL, NULL), list(NULL, NULL)),
+    changes = list(event = "afterCreateRow", ind = 1, ct = 1),
+    params = list(
+      rClass = "data.frame",
+      rColHeaders = list("Protein", "Mass 1"),
+      rRowHeaders = list("1"),
+      rColClasses = list(Protein = "character", `Mass 1` = "numeric"),
+      columns = list(list(type = "text"), list(type = "numeric"))
+    )
+  )
+  tab <- read_hot(input)
+  expect_equal(nrow(tab), 3)
+  expect_equal(tab$`Mass 1`, c(100, NA, NA))
 })

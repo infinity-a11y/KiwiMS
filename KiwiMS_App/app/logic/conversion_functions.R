@@ -29,7 +29,6 @@ box::use(
       shift_multiple_limits
     ],
   app / logic / ms_formats[ms_sample_base],
-  app / logic / ui_components[status_line],
   app / logic / user_settings[resolve_kinetics_settings],
   app /
     logic /
@@ -892,6 +891,11 @@ set_selected_tab <- function(tab_name, session, id = "tabs") {
 # which has a definite height and overflow: hidden. Handsontable measures it
 # when it draws, so a table shown or resized since is drawn again. Attached once
 # per table instance, which outlives re-renders of the widget.
+# The rows scroll in an inner element. The container itself must not
+# (hot_table(overflow = "hidden")): Handsontable rounds sizes up to whole
+# pixels, so at a fractional height a second scroll bar appeared, and focusing
+# a cell redrew the table between press and release of the mouse button, which
+# lost the click on a checkbox.
 fill_height_js <- "function(el, x) {
     var hot = this.hot;
     if (hot._fillHeightAttached) return;
@@ -917,6 +921,15 @@ fill_height_js <- "function(el, x) {
       return true;
     };
   }"
+
+# The data of a declaration table's input. Its row names are left out:
+# hot_to_r() derives them from those of the last render, and a second row
+# inserted since made their number wrong and ended the session.
+#' @export
+read_hot <- function(input) {
+  input$params$rRowHeaders <- NULL
+  rhandsontable::hot_to_r(input)
+}
 
 # Render function for protein/compound declaration tables
 #' @export
@@ -1039,7 +1052,8 @@ prot_comp_handsontable <- function(
       allowRemoveColumn = FALSE,
       highlightCol = TRUE,
       highlightRow = TRUE,
-      stretchH = "all"
+      stretchH = "all",
+      overflow = "hidden"
     ) |>
     htmlwidgets::onRender(paste_hook_js) |>
     htmlwidgets::onRender(fill_height_js)
@@ -1222,7 +1236,8 @@ sample_handsontable <- function(
     ) |>
     rhandsontable::hot_table(
       contextMenu = FALSE,
-      stretchH = "all"
+      stretchH = "all",
+      overflow = "hidden"
     ) |>
     htmlwidgets::onRender(fill_height_js)
 
@@ -13378,7 +13393,7 @@ confirm_ui_changes <- function(
   lock_tab_inputs(tab_low, TRUE)
 
   # Show table message
-  output[[paste0(tab_low, "_table_info")]] <- shiny::renderText("Table saved!")
+  table_info(output, tab_low, "Table saved!", state = "green")
 
   # Mark tab as done
   shinyjs::runjs(paste0(
@@ -13463,26 +13478,39 @@ edit_ui_changes <- function(
   ))
 }
 
-# One-line hint above a declaration table. A long explanation (`details`, one
-# line each, then `note`) goes into the tooltip of an info icon, so the hint
-# itself stays within the table width.
-table_hint <- function(state, msg, details = NULL, note = NULL) {
-  hint <- status_line(state, as.character(msg))
-  if (!length(details) && !length(note)) {
-    return(hint)
+# Text and colour of the hint beside a table's file input. A long explanation
+# (`details`, one line each, then `note`) goes into its tooltip, for the hint
+# itself is one line; without one the tooltip holds a text that may be cut.
+#' @export
+table_info <- function(
+  output,
+  tab_low,
+  msg,
+  state = "",
+  details = NULL,
+  note = NULL
+) {
+  id <- paste0(tab_low, "_table_info")
+  for (s in c("green", "warn", "red")) {
+    shinyjs::toggleClass(id, paste0("table-info-", s), condition = s == state)
   }
-  # The icon is the cue that the hint has details; the whole hint shows them
-  bslib::tooltip(
-    hint |>
-      htmltools::tagAppendChild(shiny::icon("circle-info")) |>
-      htmltools::tagAppendAttributes(class = "has-hint", tabindex = "0"),
-    shiny::tagList(
-      lapply(details, shiny::div),
-      if (length(note)) shiny::div(class = "mt-2 fst-italic", note)
-    ),
-    placement = "bottom",
-    options = list(customClass = "tooltip-wide")
-  )
+  msg <- as.character(msg)
+  output[[id]] <- shiny::renderUI({
+    if (!length(details) && !length(note)) {
+      return(shiny::span(title = msg, msg))
+    }
+    bslib::tooltip(
+      shiny::span(class = "has-hint", tabindex = "0", msg),
+      shiny::tagList(
+        shiny::div(class = "fw-semibold", msg),
+        lapply(details, shiny::div),
+        if (length(note)) shiny::div(class = "mt-2 fst-italic", note)
+      ),
+      placement = "bottom",
+      options = list(customClass = "tooltip-wide")
+    )
+  })
+  invisible(NULL)
 }
 
 # Slice sample declaration table row-wise
@@ -13511,19 +13539,15 @@ table_observe <- function(
 
   # If table non-empty check for correctness
   if (nrow(table) < 1) {
-    # Table info UI changes
-    shinyjs::removeClass(
-      paste0(tab, "_table_info"),
-      "table-info-green"
+    table_info(
+      output,
+      tab,
+      if (tab == "samples") {
+        "Add deconvoluted samples"
+      } else {
+        "Enter names and masses"
+      }
     )
-    shinyjs::removeClass(
-      paste0(tab, "_table_info"),
-      "table-info-red"
-    )
-    output[[paste0(tab, "_table_info")]] <- shiny::renderText(
-      "Fill table ..."
-    )
-    output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(NULL)
 
     # Disable confirm button
     shinyjs::disable(paste0("confirm_", tab))
@@ -13551,32 +13575,16 @@ table_observe <- function(
     table_check <- do.call(what = check_function, args = args)
 
     if (isTRUE(table_check)) {
-      # Table info UI changes
-      shinyjs::removeClass(
-        paste0(tab, "_table_info"),
-        "table-info-red"
-      )
-      shinyjs::addClass(
-        paste0(tab, "_table_info"),
-        "table-info-green"
-      )
-      output[[paste0(tab, "_table_info")]] <- shiny::renderText(
-        "Table can be saved"
-      )
       # A passed check can still carry a warning (e.g. ambiguous masses)
-      local({
-        check <- table_check
-        output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
-          if (!is.null(attr(check, "warning"))) {
-            table_hint(
-              "warn",
-              attr(check, "warning"),
-              details = attr(check, "details"),
-              note = attr(check, "note")
-            )
-          }
-        )
-      })
+      warning <- attr(table_check, "warning")
+      table_info(
+        output,
+        tab,
+        paste(c("Table can be saved", warning), collapse = " \u2013 "),
+        state = if (is.null(warning)) "green" else "warn",
+        details = attr(table_check, "details"),
+        note = attr(table_check, "note")
+      )
 
       # Enable confirm button
       shinyjs::enable(paste0("confirm_", tab))
@@ -13584,29 +13592,14 @@ table_observe <- function(
       # Set status variable to TRUE
       table_status <- TRUE
     } else {
-      # Table info UI changes — show short status, detail goes to hint below table
-      shinyjs::removeClass(
-        paste0(tab, "_table_info"),
-        "table-info-green"
+      table_info(
+        output,
+        tab,
+        table_check,
+        state = "red",
+        details = attr(table_check, "details"),
+        note = attr(table_check, "note")
       )
-      shinyjs::addClass(
-        paste0(tab, "_table_info"),
-        "table-info-red"
-      )
-      output[[paste0(tab, "_table_info")]] <- shiny::renderText(
-        "Fix table issues"
-      )
-      local({
-        msg <- table_check
-        output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
-          table_hint(
-            if (grepl("^Duplicated", msg)) "warn" else "err",
-            msg,
-            details = attr(msg, "details"),
-            note = attr(msg, "note")
-          )
-        )
-      })
 
       # Disable confirm button
       shinyjs::disable(paste0("confirm_", tab))

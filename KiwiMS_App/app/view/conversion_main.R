@@ -70,6 +70,8 @@ box::use(
       edit_ui_changes,
       lock_file_input,
       lock_tab_inputs,
+      read_hot,
+      table_info,
       table_observe,
       clean_prot_comp_table,
       clean_sample_table,
@@ -434,7 +436,7 @@ server <- function(
       proteins_table <- input$proteins_table
       shiny::req(proteins_table)
       suppressWarnings({
-        tab <- rhandsontable::hot_to_r(proteins_table)
+        tab <- read_hot(proteins_table)
       })
 
       # Trim whitespace
@@ -447,7 +449,7 @@ server <- function(
       compounds_table <- input$compounds_table
       shiny::req(compounds_table)
       suppressWarnings({
-        tab <- rhandsontable::hot_to_r(compounds_table)
+        tab <- read_hot(compounds_table)
       })
 
       # Trim whitespace
@@ -460,7 +462,7 @@ server <- function(
       samples_table <- input$samples_table
       if (!is.null(samples_table)) {
         suppressWarnings(
-          rhandsontable::hot_to_r(
+          read_hot(
             samples_table
           )
         )
@@ -499,9 +501,7 @@ server <- function(
         samples = isTRUE(restore$declaration$samples_confirmed)
       )
       for (tab in names(saved_tabs)[saved_tabs]) {
-        output[[paste0(tab, "_table_info")]] <- shiny::renderText(
-          "Table saved!"
-        )
+        table_info(output, tab, "Table saved!", state = "green")
       }
     }
     # The kinact/KI checkbox comes back with its restored value: not a change
@@ -601,7 +601,7 @@ server <- function(
 
         # Save current table input
         suppressWarnings({
-          protein_table_data(rhandsontable::hot_to_r(input$proteins_table))
+          protein_table_data(read_hot(input$proteins_table))
         })
       },
       ignoreInit = TRUE,
@@ -616,7 +616,7 @@ server <- function(
 
         # Save current table input
         suppressWarnings({
-          compound_table_data(rhandsontable::hot_to_r(input$compounds_table))
+          compound_table_data(read_hot(input$compounds_table))
         })
       },
       ignoreInit = TRUE,
@@ -631,7 +631,7 @@ server <- function(
 
         # Save current table input
         suppressWarnings({
-          samples_table <- rhandsontable::hot_to_r(input$samples_table)
+          samples_table <- read_hot(input$samples_table)
         })
 
         # Concentration/Time columns come back as character (we render them as
@@ -796,11 +796,7 @@ server <- function(
       if (n_out == 0) {
         return(NULL)
       }
-      shiny::div(
-        class = "status-line",
-        shiny::icon("eye-slash"),
-        shiny::div(sprintf("%d of %d samples excluded", n_out, nrow(tbl)))
-      )
+      shiny::strong(sprintf("%d of %d", n_out, nrow(tbl)))
     })
 
     #### Tab info text ----
@@ -850,17 +846,7 @@ server <- function(
         lock_file_input("samples", TRUE)
 
         # Update info text
-        shinyjs::removeClass(
-          "samples_table_info",
-          "table-info-green"
-        )
-        shinyjs::removeClass(
-          "samples_table_info",
-          "table-info-red"
-        )
-        output$samples_table_info <- shiny::renderText(
-          "Loading ..."
-        )
+        table_info(output, "samples", "Loading ...")
       }
     )
 
@@ -875,20 +861,7 @@ server <- function(
         ))
 
         # Update info text
-        shinyjs::removeClass(
-          paste0(tolower(input$tabs), "_table_info"),
-          "table-info-green"
-        )
-        shinyjs::removeClass(
-          paste0(tolower(input$tabs), "_table_info"),
-          "table-info-red"
-        )
-        output[[paste0(
-          tolower(input$tabs),
-          "_table_info"
-        )]] <- shiny::renderText(
-          "Loading ..."
-        )
+        table_info(output, tolower(input$tabs), "Loading ...")
       },
       ignoreInit = TRUE,
       label = "Table Pasting Feedback"
@@ -1016,9 +989,7 @@ server <- function(
         if (!is.null(db_err)) {
           unblock_ui()
           lock_file_input("samples", FALSE)
-          output$samples_table_info <- shiny::renderText(
-            "Add Deconvoluted Samples"
-          )
+          table_info(output, "samples", "Add deconvoluted samples")
           shinyWidgets::show_toast(db_err, type = "info", timer = 6000)
           return()
         }
@@ -1530,17 +1501,7 @@ server <- function(
             isTRUE(declaration_vars$compound_table_active)
         ) {
           # Update info text
-          output$samples_table_info <- shiny::renderText({
-            "Enter Proteins and Compounds first"
-          })
-          shinyjs::removeClass(
-            "samples_table_info",
-            "table-info-green"
-          )
-          shinyjs::removeClass(
-            "samples_table_info",
-            "table-info-red"
-          )
+          table_info(output, "samples", "Save proteins and compounds first")
 
           # Disable file upload
           lock_file_input("samples", TRUE)
@@ -1553,9 +1514,7 @@ server <- function(
         } else if (is.null(samples_table_input)) {
           # if protein/compound declaration confirmed
 
-          output$samples_table_info <- shiny::renderText({
-            "Add Deconvoluted Samples"
-          })
+          table_info(output, "samples", "Add deconvoluted samples")
 
           # Enable file upload
           lock_file_input("samples", FALSE)
@@ -2799,11 +2758,8 @@ server <- function(
           return(invisible(NULL))
         }
 
-        # Block UI
-        shinyjs::runjs(paste0(
-          'document.getElementById("blocking-overlay").style.display ',
-          '= "block";'
-        ))
+        # Block UI until the interface is drawn, or failed to be
+        session$sendCustomMessage("kiwi-hold", list(name = "results"))
 
         shiny::isolate({
           run_kinact_ki <- conversion_sidebar_vars$run_kinact_ki()
@@ -2919,9 +2875,6 @@ server <- function(
 
           # Mark all tabs saved, lock the sample inputs, select samples tab
           restore_declaration_state(TRUE, TRUE, TRUE)
-
-          # Unblock UI
-          unblock_ui()
         } else if (!is.null(result_list)) {
           shiny::req(!is.null(iface))
 
@@ -4223,7 +4176,6 @@ server <- function(
                   ))))
                 )
               )
-              unblock_ui()
               return(invisible(NULL))
             }
 
@@ -6698,9 +6650,6 @@ server <- function(
             show_completion_toast(n_hits_detected)
           }
         }
-
-        # Unblock UI
-        unblock_ui()
       },
       suspended = TRUE,
       label = "Conditional Results Rendering"

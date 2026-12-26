@@ -1056,7 +1056,7 @@ hits_results_ui <- function(ns, hits_summary, units, key = NULL) {
 declaration_fileinput <- function(ns, table, locked) {
   file_input <- shiny::fileInput(
     ns(paste0(table, "_fileinput")),
-    if (table == "samples") "Select File",
+    NULL,
     accept = if (table == "samples") {
       ".db"
     } else {
@@ -1140,16 +1140,11 @@ declaration_panel <- function(ns, title, status, legend, ...) {
       class = "toolbar",
       declaration_fileinput(ns, table, saved || table == "samples"),
       htmltools::tagAppendAttributes(
-        shiny::textOutput(ns(paste0(table, "_table_info"))),
+        shiny::uiOutput(ns(paste0(table, "_table_info"))),
         class = if (saved) "table-info-green"
       ),
       declaration_buttons(ns, table, saved),
       ...
-    ),
-    shiny::div(
-      class = "table-hints",
-      shiny::uiOutput(ns(paste0(table, "_table_hint"))),
-      if (table == "samples") shiny::uiOutput(ns("samples_table_exclusion"))
     ),
     rhandsontable::rHandsontableOutput(ns(paste0(table, "_table"))),
     legend,
@@ -1177,7 +1172,7 @@ conversion_declaration_ui <- function(
       ns,
       "Samples",
       samples_status,
-      sample_table_legend,
+      sample_table_legend(ns),
       conc_unit_input_ui(
         ns,
         id = "conc_unit",
@@ -1234,7 +1229,7 @@ time_unit_input_ui <- function(
 ) {
   unit_picker(
     ns(id),
-    label = if (label) "Time Unit",
+    label = if (label) "Time",
     units = c("s", "min"),
     names = c("seconds", "minutes"),
     powers = "",
@@ -1253,7 +1248,7 @@ conc_unit_input_ui <- function(
 ) {
   unit_picker(
     ns(id),
-    label = if (label) "Conc. Unit",
+    label = if (label) "Conc.",
     units = c("M", "mM", "μM", "nM", "pM"),
     names = c("molar", "millimolar", "micromolar", "nanomolar", "picomolar"),
     powers = c("10⁰", "10⁻³", "10⁻⁶", "10⁻⁹", "10⁻¹²"),
@@ -1296,17 +1291,23 @@ table_legend <- shiny::div(
   )
 )
 
-sample_table_legend <- shiny::div(
-  class = "table-legend",
-  legend_item("duplicated-names", "duplicated compounds"),
-  legend_item("numeric-mass", "unknown name"),
-  legend_item(
-    "duplicated-mass",
-    "protein contains duplicated compound masses (proximity < peak tolerance)"
-  ),
-  legend_item(
-    "sample-excluded sample-excluded-name",
-    "excluded from the conversion (unticked)",
-    "Sample"
+# With the count of excluded samples
+sample_table_legend <- function(ns) {
+  shiny::div(
+    class = "table-legend",
+    legend_item("duplicated-names", "duplicated compounds"),
+    legend_item("numeric-mass", "unknown name"),
+    legend_item(
+      "duplicated-mass",
+      "protein contains duplicated compound masses (proximity < peak tolerance)"
+    ),
+    legend_item(
+      "sample-excluded sample-excluded-name",
+      shiny::tagList(
+        "excluded from the conversion (unticked)",
+        shiny::uiOutput(ns("samples_table_exclusion"), inline = TRUE)
+      ),
+      "Sample"
+    )
   )
-)
+}

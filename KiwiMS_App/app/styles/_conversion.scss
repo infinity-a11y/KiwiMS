@@ -100,15 +100,12 @@
 
 .table-buttons {
   display: flex;
-  flex: 3 1 auto;
+  flex: none;
   gap: 0.5rem;
 
-  > * {
-    flex: 1 1 auto;
-  }
-
-  .btn {
-    width: 100%;
+  // Does not change its width between "Save" and "Saved"
+  > .btn {
+    min-width: 6.5rem;
   }
 }
 
@@ -118,9 +115,10 @@
   --info-icon: "\f05a"; // circle-info
 
   display: flex;
-  flex: 1 1 12rem;
+  flex: 2 1 12rem;
   align-items: center;
   gap: 0.6rem;
+  min-width: 0;
   min-height: 2.2rem;
   padding: 0.2rem 0.75rem;
   border-left: 3px solid var(--info);
@@ -138,14 +136,26 @@
     color: var(--info);
   }
 
+  // One line: the rest is in its tooltip
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   &.table-info-green {
     --info: var(--kiwi-ok);
     --info-icon: "\f058"; // circle-check
   }
 
+  &:is(.table-info-warn, .table-info-red) {
+    --info: var(--kiwi-warn);
+    --info-icon: "\f071"; // triangle-exclamation
+  }
+
   &.table-info-red {
     --info: #ff7a4d;
-    --info-icon: "\f071"; // triangle-exclamation
   }
 
   // While it is checked, whatever the last check said
@@ -165,40 +175,28 @@
   }
 }
 
+// Units of the samples: label and unit in one line
+.toolbar > .shiny-input-container:has(> .bootstrap-select) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+
+  .control-label {
+    margin: 0;
+  }
+
+  .bootstrap-select {
+    width: 4.5rem !important; // as in _components.scss
+  }
+}
+
 .unit-option {
   display: inline-grid;
   grid-template-columns: 2.5rem 6.5rem auto;
 
   b {
     font-weight: 500;
-  }
-}
-
-// Findings about the table, above it, and the count of excluded samples
-.table-hints {
-  display: flex;
-  flex: none;
-  justify-content: space-between;
-  gap: 1rem;
-
-  > * {
-    min-width: 0;
-  }
-
-  // The count of excluded samples does not move the table when it appears
-  &:has(> :nth-child(2)) {
-    min-height: 2rem;
-  }
-
-  .status-line {
-    padding: 0.35rem 0.75rem;
-    font: italic 0.85rem monospace;
-
-    > div {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
   }
 }
 
