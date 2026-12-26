@@ -42,7 +42,12 @@ box::use(
       relayout_spectrum_marks,
       spectrum_plot,
       summarise_decon_metrics,
+      analysis_name_problem,
+      decon_clear_previous,
+      decon_exit_failed,
       decon_failed_samples,
+      decon_is_complete,
+      decon_log_reader,
       decon_poll_status,
       decon_failure_detail,
       decon_planned_samples,
@@ -176,8 +181,10 @@ server <- function(
     # Define log location
     log_path <- get_log()
 
-    # Make temp dir for session
-    temp <- tempdir()
+    # Folder of this session's run configuration (config.rds and the base
+    # UniDec configuration), created when a run starts. tempdir() itself is
+    # shared by every tab of KiwiMS, so two tabs would overwrite each other's.
+    temp <- file.path(tempdir(), paste0("session_", session$token))
 
     # deconv-pre-init is removed from inside renderUI so the JS fires in the
     # same WebSocket message as the rendered HTML — by the time the class is
@@ -340,8 +347,8 @@ server <- function(
     # the database the analysis name points at
     planned_db_samples <- function() {
       dest_dir <- effective_dest() %||% deconvolution_sidebar_vars$targetpath()
-      name <- trimws(input$analysis_name %||% "")
-      db_path <- if (!is.null(dest_dir) && nzchar(name)) {
+      name <- analysis_name()
+      db_path <- if (!is.null(dest_dir) && is.null(analysis_name_problem(name))) {
         file.path(dest_dir, paste0(name, ".db"))
       }
       decon_planned_samples(planned_inputs(), db_path)
@@ -349,6 +356,12 @@ server <- function(
 
     # One line for the start dialog when the run would exceed the sample cap
     sample_cap_message <- decon_sample_cap_message
+
+    ### Analysis name ----
+    # The name as entered: what is checked, shown as the path and run with
+    analysis_name <- function() {
+      trimws(input$analysis_name %||% "")
+    }
 
     ### Smart analysis name suggestion ----
     # Base session name, e.g. "KiwiMS_2026-04-03_id1234"
@@ -367,6 +380,10 @@ server <- function(
         ms_sample_base(dir_path)
       } else {
         session_base_name
+      }
+      # A drive root ("D:/") has no name to suggest
+      if (!is.null(analysis_name_problem(base))) {
+        base <- session_base_name
       }
       target <- deconvolution_sidebar_vars$targetpath()
       if (
@@ -420,9 +437,14 @@ server <- function(
       samples[samples %in% done]
     }
 
-    # The spectra "Show All" has already read, so the report does not read
-    # them again; set when the run's interface is built (show_run_results())
-    show_all_spectra <- NULL
+    # The spectra "Show All" has read (`data`), so that switching Cubic/Planar
+    # and the report do not read them again. Every spectrum of a run is a lot
+    # of memory: emptied as soon as the view is left (show_run_results()) or
+    # the run is reset. Not a reactive, so emptying it leaves the plot alone.
+    show_all_store <- new.env(parent = emptyenv())
+    release_show_all <- function() {
+      show_all_store$data <- NULL
+    }
 
     report_dialog <- report_server(
       input,
@@ -457,9 +479,7 @@ server <- function(
           selected = selected,
           individual = picked$samples,
           dest = analysis_dest(),
-          cached = if (!is.null(show_all_spectra)) {
-            function() tryCatch(show_all_spectra(), error = function(e) list())
-          },
+          cached = function() show_all_store$data %||% list(),
           # As the spectrum card reads them
           view = list(
             labels = !isFALSE(input$spectrum_annotation),
@@ -499,22 +519,24 @@ server <- function(
         level = "WARN"
       )
     }
-    # What a run was started with - list(raw_dirs, run_selected, run_params) -
-    # for a page reloaded during or after it; NULL without a run
+    # What a run was started with - list(raw_dirs, run_selected, run_params,
+    # config_dir) - for a page reloaded during or after it; NULL without a run
     run_record <- shiny$reactiveVal(NULL)
 
     # A run outlives its page: a page reloaded after a dropped connection, or
     # F5, takes it up again (session_restore.R), and it ends when KiwiMS stops
-    # (stop_active_runs()). Here the database of an ended run is tidied.
+    # (stop_active_runs()). Here the database of an ended run is tidied, and
+    # its configuration folder removed. A run still going reads that folder for
+    # every sample, so it is left to the session that takes the run up (it is
+    # part of run_record()), or to the end of KiwiMS, which clears tempdir().
     session$onSessionEnded(function() {
       shiny$isolate({
         proc <- decon_process_data()
-        if (
-          !is.null(analysis_dest()) &&
-            !is.null(run_name()) &&
-            (is.null(proc) || !proc$is_alive())
-        ) {
-          cleanup_wal(run_db_file())
+        if (is.null(proc) || !proc$is_alive()) {
+          if (!is.null(analysis_dest()) && !is.null(run_name())) {
+            cleanup_wal(run_db_file())
+          }
+          unlink(c(temp, run_record()$config_dir), recursive = TRUE)
         }
       })
     })
@@ -702,6 +724,11 @@ server <- function(
         }
       }
 
+      name_problem <- analysis_name_problem(analysis_name())
+      if (!is.null(name_problem)) {
+        return(name_problem)
+      }
+
       sel <- deconvolution_sidebar_vars$selected()
       if (!is.null(sel) && sel == "folder") {
         dir_path <- deconvolution_sidebar_vars$dir()
@@ -728,20 +755,13 @@ server <- function(
             style = "color: #D17050; flex-shrink:0;",
             shiny$icon("triangle-exclamation")
           ),
-          shiny$HTML(paste0(" ", msg))
+          paste0(" ", msg)
         ))
       }
 
       # All valid — show DB file path feedback
       target <- deconvolution_sidebar_vars$targetpath()
-      name <- trimws(
-        if (!is.null(input$analysis_name)) input$analysis_name else ""
-      )
-      if (!nzchar(name)) {
-        name <- smart_analysis_name()
-      }
-
-      full_path <- file.path(target, paste0(name, ".db"))
+      full_path <- file.path(target, paste0(analysis_name(), ".db"))
 
       db_exists <- file.exists(full_path)
       shiny$div(
@@ -795,12 +815,10 @@ server <- function(
             style = "color:#5cb85c; flex-shrink:0;",
             shiny$icon("folder-open")
           ),
-          shiny$HTML(paste(
-            "<code style='cursor:pointer;'>",
-            "Saved in:",
-            display_path,
-            "</code>"
-          ))
+          shiny$tags$code(
+            style = "cursor:pointer;",
+            paste("Saved in:", display_path)
+          )
         ),
         "Click to open in File Explorer",
         placement = "bottom"
@@ -1223,9 +1241,8 @@ server <- function(
     }
 
     #### enable_when_drawn ----
-    # Enables a button of the results interface once it is on the page. That
-    # interface is rendered with a deliberate delay (deconvolution_ui.R), so a
-    # run finishing while it is still drawn would enable nothing.
+    # Enables a button of the results interface once it is on the page: a run
+    # finishing while that interface is still drawn would enable nothing.
     enable_when_drawn <- function(id) {
       runjs(sprintf(
         paste0(
@@ -1328,6 +1345,12 @@ server <- function(
       reactVars$last_check <- Sys.time()
       reactVars$results_last_check <- Sys.time()
       reactVars$final_state <- NULL
+      release_show_all()
+      # The previous run's, which may be the folder of the session this page
+      # replaced
+      if (!is.null(run_record())) {
+        unlink(run_record()$config_dir, recursive = TRUE)
+      }
       run_record(NULL)
 
       output$result_picker_ui <- shiny$renderUI(NULL)
@@ -1355,7 +1378,9 @@ server <- function(
     # and the progress up to the finished run. Called when a run starts and
     # by a page reloaded while it runs (session_restore.R).
     attach_run <- function(raw_dirs, run_selected) {
-      # Track process exit status for errors
+      # Track the end of the process: with an error, or without having
+      # finished the run
+      ended_unfinished <- 0L
       set_run_observer("exit_status", shiny$observe({
         shiny$req(decon_process_data())
 
@@ -1367,13 +1392,33 @@ server <- function(
             # Retrieve exit status
             exit_status <- decon_process_data()$get_exit_status()
 
-            # Check if the exit status indicates an error (non-zero)
-            if (exit_status != 0) {
+            # The sentinel is read after the exit, so a run that finished
+            # since the last progress poll is not taken for a failed one; the
+            # progress observer completes it. One missing sentinel can still
+            # be a failed read (it reads as "not complete"), so only the
+            # second in a row ends the run.
+            failed <- decon_exit_failed(
+              exit_status,
+              decon_is_complete(run_db_file())
+            )
+            if (failed && !isTRUE(exit_status != 0)) {
+              ended_unfinished <<- ended_unfinished + 1L
+              failed <- ended_unfinished > 1L
+            } else {
+              ended_unfinished <<- 0L
+            }
+
+            if (failed) {
               # The end of the process output says why
               write_log(
                 paste0(
-                  "Error in deconvolution execution (exit status ",
-                  exit_status,
+                  if (isTRUE(exit_status == 0)) {
+                    "Deconvolution ended without finishing the run"
+                  } else {
+                    "Error in deconvolution execution"
+                  },
+                  " (exit status ",
+                  exit_status %||% "unknown",
                   "). Last lines of the deconvolution output:\n",
                   log_tail(reactVars$decon_process_out)
                 ),
@@ -1408,7 +1453,11 @@ server <- function(
               show(selector = "#app-deconvolution_main-processing_error")
 
               shiny$showNotification(
-                "Deconvolution execution failed",
+                if (isTRUE(exit_status == 0)) {
+                  "Deconvolution ended before the run was finished"
+                } else {
+                  "Deconvolution execution failed"
+                },
                 type = "error",
                 duration = 5
               )
@@ -1801,18 +1850,30 @@ server <- function(
       }))
 
       #### All spectra ("Show All") ----
-      # Read once per finished run; switching Cubic/Planar only redraws
-      show_all_data <- shiny$reactive({
+      # Read once while the view is open; switching Cubic/Planar only redraws
+      release_show_all()
+      show_all_data <- function() {
         samples <- reactVars$show_all_samples
         shiny$req(length(samples) > 1)
-        db <- run_db_path()
-        stats::setNames(
-          lapply(samples, function(s) process_plot_data_db(db, s)),
-          samples
-        )
-      })
+        if (is.null(show_all_store$data)) {
+          db <- run_db_path()
+          show_all_store$data <- stats::setNames(
+            lapply(samples, function(s) process_plot_data_db(db, s)),
+            samples
+          )
+        }
+        show_all_store$data
+      }
 
-      show_all_spectra <<- show_all_data
+      # Left for a single sample, or for another tab (the output is hidden)
+      set_run_observer("show_all_release", shiny$observe({
+        hidden <- session$clientData[[
+          paste0("output_", ns("spectrum"), "_hidden")
+        ]]
+        if (isTRUE(hidden) || !is_show_all()) {
+          release_show_all()
+        }
+      }))
 
       # "Include in report" of the Spectrum card: the sample shown, or the
       # view of all spectra
@@ -2311,9 +2372,9 @@ server <- function(
       # ── Warning 2: samples already done in the existing DB ─────────────────
       db_path_chk <- if (
         !is.null(dest_dir) &&
-          nzchar(trimws(input$analysis_name %||% ""))
+          is.null(analysis_name_problem(analysis_name()))
       ) {
-        file.path(dest_dir, paste0(trimws(input$analysis_name), ".db"))
+        file.path(dest_dir, paste0(analysis_name(), ".db"))
       } else {
         NULL
       }
@@ -2432,7 +2493,8 @@ server <- function(
           "<div style='margin-top:6px; max-height:150px; overflow-y:auto;",
           " border:1px solid #ddd; border-radius:4px; padding:6px; background:#f8f8f8;'>",
           "<div style='font-family:monospace; font-size:0.9em;'>",
-          paste(items, collapse = "<br>"),
+          # Names read from a config file or folder, not markup
+          paste(htmltools::htmlEscape(items), collapse = "<br>"),
           "</div></div></details>"
         )
       }
@@ -2517,7 +2579,7 @@ server <- function(
             message <- shiny$p(shiny$HTML(paste0(
               "<b>Single target file selected</b><br><br>",
               "<span style='white-space:nowrap;'>",
-              basename(dir_path_msg),
+              htmltools::htmlEscape(basename(dir_path_msg)),
               "</span>",
               " is queried for deconvolution."
             )))
@@ -2668,6 +2730,11 @@ server <- function(
         write_log("Deconvolution refused - duplicate sample names", level = "WARN")
         return(NULL)
       }
+      # Start is disabled for such a name, too
+      if (!is.null(analysis_name_problem(analysis_name()))) {
+        write_log("Deconvolution refused - invalid analysis name", level = "WARN")
+        return(NULL)
+      }
 
       # Reset modal and previous processes
       shiny$removeModal()
@@ -2684,7 +2751,7 @@ server <- function(
 
       # Lock in analysis destination (sidebar path — no subfolder created)
       analysis_dest(effective_dest())
-      run_name(trimws(input$analysis_name))
+      run_name(analysis_name())
 
       # Snapshot the inputs this run was started with. Everything rendered or
       # polled for this run reads the snapshot: reading config_file() and the
@@ -2860,6 +2927,7 @@ server <- function(
       #### Start computation ----
 
       # save config parameter
+      dir.create(temp, showWarnings = FALSE, recursive = TRUE)
       config <- list(
         params = data.frame(
           startz = input$startz,
@@ -2916,27 +2984,10 @@ server <- function(
       #      100% progress / "Saving Results" flash when old done records exist.
       tryCatch(
         {
-          db_path_pre <- file.path(
-            analysis_dest(),
-            paste0(run_name(), ".db")
+          decon_clear_previous(
+            run_db_file(),
+            ms_sample_base(basename(raw_dirs))
           )
-          if (file.exists(db_path_pre)) {
-            active_bases <- ms_sample_base(basename(raw_dirs))
-            con_pre <- DBI::dbConnect(RSQLite::SQLite(), db_path_pre)
-            if (DBI::dbExistsTable(con_pre, "completed")) {
-              DBI::dbExecute(con_pre, "DROP TABLE completed")
-            }
-            if (DBI::dbExistsTable(con_pre, "status")) {
-              for (s in active_bases) {
-                DBI::dbExecute(
-                  con_pre,
-                  "DELETE FROM status WHERE sample = ?",
-                  params = list(s)
-                )
-              }
-            }
-            DBI::dbDisconnect(con_pre)
-          }
         },
         error = function(e) {
           message(
@@ -3069,7 +3120,8 @@ server <- function(
       run_record(list(
         raw_dirs = raw_dirs,
         run_selected = run_selected,
-        run_params = run_params
+        run_params = run_params,
+        config_dir = temp
       ))
       register_active_run(rx_process, run_db_file())
 
@@ -3292,6 +3344,10 @@ server <- function(
 
     #### Show Log ----
     shiny$observeEvent(input$show_log, {
+      # Reads what the run has added since the last poll, not the whole log
+      follow_log <- decon_log_reader()
+      drawn <- FALSE
+
       output$logtext <- shiny$renderText({
         shiny$invalidateLater(2000)
 
@@ -3299,10 +3355,11 @@ server <- function(
           !is.null(reactVars$decon_process_out) &&
             file.exists(reactVars$decon_process_out)
         ) {
-          paste(
-            readLines(reactVars$decon_process_out, warn = FALSE),
-            collapse = "\n"
-          )
+          log <- follow_log(reactVars$decon_process_out)
+          # Nothing new: keep the text on screen rather than sending it again
+          shiny$req(log$changed || !drawn, cancelOutput = TRUE)
+          drawn <<- TRUE
+          log$text
         } else {
           "(log file not found)"
         }
@@ -3359,7 +3416,11 @@ server <- function(
         )
       )
 
-      delay(2000, runjs("App.smartScroll('deconvolution_main-logtext')"))
+      # Once the dialog is on the page
+      delay(
+        500,
+        runjs(sprintf("App.smartScroll('%s')", ns("logtext")))
+      )
     })
 
     #### Save log ----
@@ -3416,9 +3477,9 @@ server <- function(
         }
         proc <- decon_process_data()
         list(
-          running = isTRUE(reactVars$is_running) &&
-            !is.null(proc) &&
-            proc$is_alive(),
+          # Also when the process has just ended: the page that takes over
+          # then follows it to its end, finished or failed
+          running = isTRUE(reactVars$is_running) && !is.null(proc),
           analysis_dest = analysis_dest(),
           run_name = run_name(),
           record = record,
