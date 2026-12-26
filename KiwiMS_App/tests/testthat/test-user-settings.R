@@ -13,6 +13,9 @@ box::use(
     read_user_settings,
     rename_settings_profile,
     sanitize_unidec_conf,
+    save_unidec_conf,
+    unidec_conf_file,
+    update_user_setting,
     conf_run_copy,
     resolve_kinetics_settings,
     save_user_settings,
@@ -52,8 +55,7 @@ test_that("the preferred assignment defaults to the first rule", {
 test_that("the defaults carry the current settings version", {
   expect_identical(get_default_user_settings()$settings_version, 3L)
   # So a file saved now is not migrated again. Asserted on the merged result,
-  # the form the application reads: migrate_settings() drops the stored version
-  # itself so the current one comes back in from the defaults.
+  # the form the application reads.
   d <- get_default_user_settings()
   expect_equal(merged(d), d)
 })
@@ -79,10 +81,10 @@ test_that("the old 0.5-1.5 min default is dropped from pre-change settings", {
 
 test_that("a window the operator changed survives the migration", {
   stored <- list(deconv_time_start = 0.6, deconv_time_end = 1.2)
-  expect_equal(migrate_settings(stored), stored)
+  expect_equal(migrate_settings(stored)[names(stored)], stored)
 
   stored <- list(deconv_time_start = 0.5, deconv_time_end = 3)
-  expect_equal(migrate_settings(stored), stored)
+  expect_equal(migrate_settings(stored)[names(stored)], stored)
 })
 
 test_that("a window saved after step 1 is left alone", {
@@ -307,6 +309,105 @@ test_that("each profile is migrated on its own", {
   # ... and so is a profile written straight into the new store
   save_user_settings(list(deconv_endz = 50, deconv_peakthresh = 0.07), "Old")
   expect_equal(read_user_settings("Old")$deconv_peakthresh, 0.05)
+})
+
+test_that("saving a setting leaves the other profiles as they are (KIWI-153)", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  # Values equal to old defaults, but chosen with the current release
+  chosen <- utils::modifyList(
+    get_default_user_settings(),
+    list(
+      deconv_endz = 50,
+      deconv_peakthresh = 0.07,
+      deconv_time_start = 0.5,
+      deconv_time_end = 1.5
+    )
+  )
+  save_user_settings(chosen, "Instrument A")
+  set_active_settings_profile(DEFAULT_SETTINGS_PROFILE)
+  # Every save writes the whole store back; a migration replayed on it would
+  # show at the latest after the second
+  update_user_setting("peak_tolerance", 4)
+  update_user_setting("peak_tolerance", 5)
+  expect_equal(read_user_settings("Instrument A"), chosen)
+})
+
+test_that("an old profile is migrated once, whichever profile is saved", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  old <- list(deconv_endz = 50, deconv_peakthresh = 0.07, settings_version = 1L)
+  write_legacy_settings(list(
+    profiles = list(Default = old, Other = old),
+    active = DEFAULT_SETTINGS_PROFILE
+  ))
+  update_user_setting("peak_tolerance", 4)
+  expect_equal(read_user_settings("Other")$deconv_endz, 100)
+  # Set back on purpose after the migration: kept from here on
+  other <- read_user_settings("Other")
+  other$deconv_endz <- 50
+  save_user_settings(other, "Other")
+  set_active_settings_profile(DEFAULT_SETTINGS_PROFILE)
+  update_user_setting("peak_tolerance", 5)
+  expect_equal(read_user_settings("Other")$deconv_endz, 50)
+})
+
+# ---- Damaged settings file (KIWI-182) ---------------------------------------
+
+settings_file <- function() {
+  file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings", "user_settings.rds")
+}
+truncate_settings <- function() {
+  bytes <- readBin(settings_file(), "raw", n = file.size(settings_file()))
+  writeBin(utils::head(bytes, length(bytes) %/% 2), settings_file())
+}
+
+test_that("a truncated settings file falls back to the copy before it", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  s <- get_default_user_settings()
+  save_user_settings(utils::modifyList(s, list(peak_tolerance = 9)), "Intact")
+  set_active_settings_profile(DEFAULT_SETTINGS_PROFILE)
+  truncate_settings()
+
+  suppressMessages({
+    expect_setequal(
+      list_settings_profiles(),
+      c(DEFAULT_SETTINGS_PROFILE, "Intact")
+    )
+    expect_equal(read_user_settings("Intact")$peak_tolerance, 9)
+    # Saving now must not put the damaged file in the place of the good copy
+    update_user_setting("peak_tolerance", 4)
+    truncate_settings()
+    expect_equal(read_user_settings("Intact")$peak_tolerance, 9)
+  })
+  # Nothing left over beside the file and its one copy
+  expect_setequal(
+    list.files(dirname(settings_file())),
+    c("user_settings.rds", "user_settings.rds.bak")
+  )
+})
+
+test_that("a settings file of another shape reads as no settings", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  for (bad in list("text", 1:3, list(1, 2), NULL,
+                   list(profiles = "x"), list(profiles = list(A = 1)),
+                   list(profiles = list()))) {
+    write_legacy_settings(bad)
+    suppressMessages({
+      expect_equal(read_user_settings(), get_default_user_settings())
+      expect_identical(list_settings_profiles(), DEFAULT_SETTINGS_PROFILE)
+    })
+  }
+  # And can be saved over
+  suppressMessages(update_user_setting("peak_tolerance", 4))
+  expect_equal(read_user_settings()$peak_tolerance, 4)
+})
+
+test_that("a base configuration named with a leading dot is used (KIWI-173)", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  expect_identical(unidec_conf_file(), "")
+  src <- withr::local_tempfile(lines = "mzsig 0.85")
+  stored <- save_unidec_conf(src, ".native_conf.dat")
+  expect_identical(unidec_conf_file(), stored)
+  expect_identical(readLines(unidec_conf_file()), "mzsig 0.85")
 })
 
 test_that("a fresh install starts with just the default profile", {
