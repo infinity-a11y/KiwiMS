@@ -2737,13 +2737,14 @@ test_that("the table view shows names from the user's files as text", {
   expect_match(as.character(widget$x$options$rowCallback), "&lt;img", fixed = TRUE)
 })
 
-test_that("a declaration table is only as high as it has rows", {
+test_that("a declaration table fills its container", {
   tab <- data.frame(
     Protein = c("A", "B", "C"),
     `Mass 1` = c(1000, 2000, 3000),
     check.names = FALSE
   )
-  expect_equal(prot_comp_handsontable(tab, tolerance = 3)$height, 28 + 23 * 3)
+  # No height of its own, see fill_height_js
+  expect_null(prot_comp_handsontable(tab, tolerance = 3)$height)
 })
 
 test_that("predicting peaks for a protein without masses gives no rows", {

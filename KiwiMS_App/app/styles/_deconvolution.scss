@@ -1,0 +1,126 @@
+// Parameters ----
+
+.instructions {
+  flex: 1 1 24rem;
+  margin: 0;
+  padding-left: 1.2rem;
+  align-self: center;
+  font-size: 0.9rem;
+}
+
+// Label, field and save button of each parameter in line with the others
+.param-card > .card-body {
+  justify-content: center;
+}
+
+.param-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, 45%) auto;
+  align-items: center;
+  gap: 0.75rem;
+  width: min(100%, 32rem);
+  margin-inline: auto;
+  padding: 0.35rem 1rem;
+}
+
+// Where the analysis will be saved: scrolls rather than pushing Start away
+.toolbar #app-deconvolution_main-analysis_name_feedback {
+  display: block;
+  flex: 3 1 16rem;
+  min-width: 0;
+
+  pre {
+    min-height: 2.2rem;
+  }
+}
+
+// Run ----
+
+.run-controls {
+  align-items: center;
+  min-height: var(--kiwi-bar-height);
+
+  .progress-group {
+    flex: 1 1 16rem;
+    min-width: 0;
+  }
+
+  .progress-text {
+    display: block;
+    overflow: hidden;
+    font-size: 0.85rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.run-status {
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+// The settings that apply to one sample or to "Show All"
+body:not(.decon-show-all) .decon-settings-all,
+body.decon-show-all .decon-settings-single {
+  display: none;
+}
+
+.spectrum-plot {
+  position: relative;
+  flex: 1 1 auto;
+
+  .scroll-box {
+    max-height: 45vh;
+  }
+}
+
+.spectrum-busy {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgb(255 255 255 / 40%);
+
+  .is-busy > & {
+    display: flex;
+  }
+}
+
+// No spinner before there is anything to load
+.deconv-pre-init .load-container {
+  display: none;
+}
+
+.path-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+
+  pre {
+    min-height: 2rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 4px;
+    font-size: 0.75rem;
+  }
+
+  &:has(.status-ok) pre {
+    border-color: var(--kiwi-ok-text);
+  }
+
+  &:has(.status-warn) pre {
+    border-color: var(--kiwi-warn-text);
+  }
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+
+  .btn:not(.icon-button) {
+    flex: 1;
+  }
+}

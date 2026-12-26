@@ -36,10 +36,6 @@
       var dialog = document.getElementById(msg.dialog);
       if (!dialog) return;
       dialog.dataset.state = msg.state;
-      var modal = dialog.closest('.modal-content') || document;
-      modal.querySelectorAll('.report-footer').forEach(function (el) {
-        el.style.display = el.dataset.show === msg.state ? '' : 'none';
-      });
       // The finished report is saved where the browser puts downloads
       if (msg.state === 'done') {
         var link = document.getElementById(msg.download);

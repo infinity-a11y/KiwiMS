@@ -2,7 +2,7 @@
 
 box::use(
   htmltools[htmlEscape],
-  logr[log_open, log_print, log_close, log_warning, log_error],
+  logr[log_open, log_print, log_close],
 )
 
 # The log folder, %LOCALAPPDATA%\KiwiMS\logs: in the user's profile, where
@@ -402,132 +402,65 @@ get_session_start <- function() {
   return(session_start_time)
 }
 
-# Format log
+# A log as HTML: one element per line, coloured by its level (.log-*). An
+# [INFO] entry goes on until the next empty line or [INFO].
 # The log quotes text of the files opened (names, error messages), so it is
-# escaped before the markup is put around it: the result is shown as HTML.
+# escaped before the markup is put around it.
 #' @export
 format_log <- function(log_text) {
   log_text <- htmlEscape(gsub("\033\\[[0-9;]*m", "", log_text))
-  lines <- strsplit(log_text, "\n")[[1]]
-  formatted_lines <- c()
+  metadata <- paste0(
+    "^(Log Path|Program Path|Working Directory|User Name|R Version|Machine|",
+    "Operating System|Base Packages|Other Packages|Log Start Time):"
+  )
+  warning <- "^(\\[WARN\\]|Warning:)\\s*(\\w?)"
 
-  in_info_block <- FALSE
-  info_block <- c()
-
-  for (line in lines) {
-    if (grepl("^\\[INFO\\]", line)) {
-      # Flush previous INFO block if needed
-      if (in_info_block) {
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<span style='color: #1e90ff; font-weight: bold; white-space: pre-line;'>",
-            paste(info_block, collapse = "\n"),
-            "</span>"
-          )
-        )
-        info_block <- c()
-      }
-
-      # Start new INFO block
-      in_info_block <- TRUE
-      info_block <- c(line)
-    } else if (in_info_block && line != "") {
-      # Collect additional INFO lines
-      info_block <- c(info_block, line)
-    } else {
-      # Flush INFO block before processing the new line
-      if (in_info_block) {
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<span style='color: #1e90ff; font-weight: bold; white-space: pre-line;'>",
-            paste(info_block, collapse = "\n"),
-            "</span>"
-          )
-        )
-        in_info_block <- FALSE
-        info_block <- c()
-      }
-
-      # Style Headers
-      if (grepl("^={10,}$", line)) {
-        formatted_lines <- c(
-          formatted_lines,
-          "<hr style='border: 1px solid #e5e5e5;'>"
-        )
-      } else if (
-        # Metadata Section (Gray & Italic)
-        grepl(
-          "^Log Path:|^Program Path:|^Working Directory:|^User Name:|^R Version:|^Machine:|^Operating System:|^Base Packages:|^Other Packages:|^Log Start Time:",
-          line
-        )
-      ) {
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<div style='color: color: lightgray; font-style: italic;'>",
-            line,
-            "</div>"
-          )
-        )
-      } else if (grepl("^\\[WARN\\]|^Warning:", line)) {
-        # Both forms to "[WARNING]", the message's first letter capitalized
-        formatted_warning <- sub(
-          "^(\\[WARN\\]|Warning:) *(\\w?)",
-          "[WARNING] \\U\\2",
-          line,
-          perl = TRUE
-        )
-
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<div style='color: orange; font-weight: bold;'>",
-            formatted_warning,
-            "</div>"
-          )
-        )
-      } else if (grepl("^\\[ERROR\\]", line)) {
-        # Errors (Red)
-        formatted_lines <- c(
-          formatted_lines,
-          paste0("<div style='color: red; font-weight: bold;'>", line, "</div>")
-        )
-      } else if (grepl("^NOTE: Elapsed Time:", line)) {
-        # Elapsed Time (Light Gray)
-        formatted_lines <- c(
-          formatted_lines,
-          paste0(
-            "<div style='color: lightgray; font-size: 0.9em; margin-bottom: 1em;'>",
-            line,
-            "</div>"
-          )
-        )
-      } else if (grepl("^NOTE: Log Print Time:", line)) {
-        # Log Timestamps (Green)
-        formatted_lines <- c(
-          formatted_lines,
-          paste0("<div style='color: green;'>", line, "</div>")
-        )
-      } else {
-        # Default (Normal text)
-        formatted_lines <- c(formatted_lines, paste0("<div>", line, "</div>"))
-      }
-    }
-  }
-
-  # Flush remaining INFO block at the end
-  if (in_info_block) {
-    formatted_lines <- c(
-      formatted_lines,
-      paste0(
-        "<span style='color: #1e90ff; font-weight: bold; white-space: pre-line;'>",
-        paste(info_block, collapse = "\n"),
-        "</span>"
-      )
+  formatted <- character()
+  add <- function(class, text) {
+    formatted <<- c(
+      formatted,
+      sprintf('<div class="%s">%s</div>', class, text)
     )
   }
 
-  return(paste(formatted_lines, collapse = ""))
+  info <- character()
+  flush_info <- function() {
+    if (length(info)) {
+      add("log-info", paste(info, collapse = "\n"))
+      info <<- character()
+    }
+  }
+
+  for (line in strsplit(log_text, "\n")[[1]]) {
+    if (grepl("^\\[INFO\\]", line)) {
+      flush_info()
+      info <- line
+      next
+    }
+    if (length(info) && line != "") {
+      info <- c(info, line)
+      next
+    }
+    flush_info()
+
+    if (grepl("^={10,}$", line)) {
+      formatted <- c(formatted, "<hr>")
+    } else if (grepl(metadata, line)) {
+      add("fst-italic", line)
+    } else if (grepl(warning, line)) {
+      # "Warning: text" and "[WARN] text" both as "[WARNING] Text"
+      add("log-warn", sub(warning, "[WARNING] \\U\\2", line, perl = TRUE))
+    } else if (grepl("^\\[ERROR\\]", line)) {
+      add("log-err", line)
+    } else if (grepl("^NOTE: Elapsed Time:", line)) {
+      add("small text-muted mb-3", line)
+    } else if (grepl("^NOTE: Log Print Time:", line)) {
+      add("text-success", line)
+    } else {
+      formatted <- c(formatted, paste0("<div>", line, "</div>"))
+    }
+  }
+  flush_info()
+
+  paste(formatted, collapse = "")
 }

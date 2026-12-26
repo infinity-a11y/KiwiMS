@@ -1,0 +1,126 @@
+// Report dialog and "Include in report" of the card headers
+// (app/logic/report.R, app/static/js/report.js)
+
+// One icon, filled while the card is marked
+.report-toggle.btn {
+  opacity: 0.55;
+
+  &:hover,
+  &[aria-pressed="true"] {
+    opacity: 1;
+  }
+
+  &[aria-pressed="true"] {
+    color: var(--status-ok);
+  }
+
+  &[aria-pressed="true"] .fa-file-circle-xmark,
+  &:not([aria-pressed="true"]) .fa-file-circle-check {
+    display: none;
+  }
+}
+
+// As high as its content needs, within the window. Its text was seen to jump
+// by a pixel while the pointer moved over the check boxes (KIWI-133), which
+// points at a scrolling layer drawn at a fraction of a pixel under the blur
+// dialogs lay over the page: so no blur, no scrolling where it fits, and a
+// margin in multiples of 4px, whole pixels at the usual display scalings.
+.report-modal {
+  .modal {
+    --bs-modal-width: min(max(56rem, 60vw), 95vw);
+    --bs-modal-margin: round(4vh, 4px);
+
+    backdrop-filter: none !important; // bslib sets the blur with an id selector
+  }
+
+  .modal-content {
+    max-height: calc(100vh - 2 * var(--bs-modal-margin));
+  }
+
+  .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
+// The dialog shows one of three states: the options, the progress of the
+// report being created, and what to do with the finished file
+@each $state in options, running, done {
+  .report-dialog[data-state="#{$state}"] > :not([data-show="#{$state}"]),
+  .modal-content:has(.report-dialog[data-state="#{$state}"])
+    .modal-footer
+    > :not([data-show="#{$state}"]) {
+    display: none;
+  }
+}
+
+.report-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 1.5rem;
+
+  .shiny-input-container:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.report-elements {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 1rem 1.5rem;
+  margin-block: 0.5rem 1.5rem;
+
+  legend {
+    margin-bottom: 0.4rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--kiwi-indigo);
+  }
+}
+
+.report-choice {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  margin-bottom: 0.35rem;
+
+  &.off {
+    opacity: 0.5;
+  }
+
+  input {
+    accent-color: var(--kiwi-indigo);
+  }
+
+  small {
+    display: block;
+    opacity: 0.7;
+  }
+}
+
+.report-progress {
+  padding-block: 2rem 1rem;
+
+  .progress {
+    --bs-progress-bg: #dfe4e0;
+  }
+}
+
+.report-done {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  padding-block: 1.5rem 1rem;
+
+  > i {
+    font-size: 2rem;
+    color: var(--status-ok);
+  }
+
+  p {
+    margin: 0.25rem 0 0;
+  }
+}

@@ -16,12 +16,13 @@ box::use(
     writeData
   ],
   readxl[read_excel],
-  shiny[div, icon, NS, span],
+  shiny[icon, span, tags],
   stringr[str_split_fixed],
 )
 
 box::use(
   app / logic / conversion_constants[run_limits],
+  app / logic / ui_components[status_line],
 )
 
 #' @export
@@ -1299,18 +1300,12 @@ match_declared_in_sample <- function(sample_name, declared) {
   hits[!vapply(seq_along(hits), covered, logical(1))]
 }
 
+# State of the experiment config; `body` are the details, joined in one line.
 # Tags, not pasted HTML: the body quotes the file it reports on (names, wells,
 # units, the file name), which shiny escapes this way.
 #' @export
 config_badge <- function(type, label, body = NULL) {
-  bg <- if (type == "ok") "#7CB342" else "#D17050"
-  div(
-    class = "config-badge-wrapper",
-    span(class = "config-badge-pill", style = paste0("background:", bg, ";"), label),
-    if (!is.null(body)) {
-      span(class = "config-badge-detail", paste0(body, collapse = " \u00b7 "))
-    }
-  )
+  status_line(type, tags$b(label), paste(body, collapse = " \u00b7 "))
 }
 
 # Experiment config glyph — the same icon everywhere the config appears so it
@@ -1319,10 +1314,10 @@ config_badge <- function(type, label, body = NULL) {
 #' @export
 config_icon <- function(apply = FALSE) {
   if (!apply) {
-    return(icon("table-list", class = "config-icon"))
+    return(icon("table-list"))
   }
   span(
-    class = "config-icon config-icon--apply",
+    class = "config-icon--apply",
     icon("table-list"),
     icon("wand-magic-sparkles", class = "config-icon-badge")
   )
