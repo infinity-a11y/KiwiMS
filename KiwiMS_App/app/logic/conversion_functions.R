@@ -525,12 +525,17 @@ process_uploaded_table <- function(df, type) {
 
   # Skip header row if its mass cells hold no mass. "23.5 kDa" is one, so the
   # row of a protein whose masses all carry their unit is not mistaken for a
-  # header and dropped.
+  # header and dropped. Nor is one with a mass that cannot be read, which has
+  # to be refused.
   first_cells <- as.character(unlist(df[1, -1], use.names = FALSE))
   first_row <- parse_mass_cells(first_cells)
   # A unit in the header holds for the cells below it that name none
   col_factors <- rep(1, 9)
-  if (all(is.na(first_row$values)) && !length(first_row$bad_units)) {
+  if (
+    all(is.na(first_row$values)) &&
+      !length(first_row$bad_units) &&
+      !any(grepl("^[-+]?[.,]?[0-9]", first_row$non_numeric))
+  ) {
     message(
       "Table appears to contain header text. Skipping first row conversion."
     )
@@ -578,7 +583,12 @@ process_uploaded_table <- function(df, type) {
     return(unknown_mass_unit(masses$bad_units))
   }
   if (length(masses$non_numeric)) {
-    return("Mass fields require numeric values.")
+    return(paste0(
+      "Mass fields require numeric values.",
+      if (any(grepl("[0-9],[0-9]", masses$non_numeric))) {
+        " Write them with a decimal point and without thousands separators."
+      }
+    ))
   }
 
   df[, -1] <- as.data.frame(matrix(masses$values, nrow = nrow(df)))
@@ -806,30 +816,37 @@ read_uploaded_file <- function(file_path, ext) {
     })
   }
 
+  # Whether a comma in a mass can be a decimal comma, as Excel writes it with
+  # e.g. German regional settings
+  decimal_comma <- "no"
+
   if (ext %in% c("csv")) {
+    # Where the comma is the decimal separator, a CSV is separated by
+    # semicolons: "A;23,5" read at the comma is protein "A;23" of mass 5.
+    # A semicolon within a quoted name does not count.
+    first_line <- readLines(file_path, n = 1, warn = FALSE)
+    first_line <- gsub('"[^"]*"', "", first_line, useBytes = TRUE)
+    semicolon <- any(grepl(";", first_line, fixed = TRUE, useBytes = TRUE))
+    if (semicolon) {
+      decimal_comma <- "yes"
+    }
     df <- muffle_final_line(utils::read.csv(
       file_path,
       stringsAsFactors = FALSE,
-      sep = ",",
+      sep = if (semicolon) ";" else ",",
       header = FALSE
     ))
-
-    # If only one column read, try semicolon separator
-    if (ncol(df) == 1) {
-      df <- muffle_final_line(utils::read.csv(
-        file_path,
-        stringsAsFactors = FALSE,
-        sep = ";",
-        header = FALSE
-      ))
-    }
   } else if (ext == "tsv") {
     df <- suppressMessages(readr::read_tsv(
       file_path,
-      show_col_types = FALSE,
+      # As text: readr would take the comma of "23123,5" for a thousands
+      # separator and read 231235
+      col_types = readr::cols(.default = "c"),
       col_names = FALSE
     ))
+    decimal_comma <- "unsure"
   } else if (ext == "txt") {
+    decimal_comma <- "unsure"
     df <- muffle_final_line(utils::read.delim(
       file_path,
       stringsAsFactors = FALSE,
@@ -839,6 +856,22 @@ read_uploaded_file <- function(file_path, ext) {
     df <- suppressMessages(readxl::read_excel(file_path, col_names = FALSE))
   } else {
     stop("Unsupported file format")
+  }
+
+  # Decimal commas of the masses to points. In a tab-separated file "23,123"
+  # may as well be 23 thousand; it stays as it is and is refused later.
+  if (decimal_comma != "no") {
+    for (i in seq_along(df)[-1]) {
+      if (is.character(df[[i]])) {
+        unsure <- decimal_comma == "unsure" &
+          grepl("^\\s*[-+]?[0-9]{1,3},[0-9]{3}(\\s*[A-Za-z]+)?\\s*$", df[[i]])
+        df[[i]][!unsure] <- sub(
+          "^(\\s*[-+]?[0-9]+),([0-9]+(\\s*[A-Za-z]+)?\\s*)$",
+          "\\1.\\2",
+          df[[i]][!unsure]
+        )
+      }
+    }
   }
 
   # Ensure column names are trimmed of whitespace

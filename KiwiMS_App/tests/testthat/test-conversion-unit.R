@@ -2626,10 +2626,13 @@ test_that("the spectra of several samples share one focus range", {
 })
 
 # Uploaded protein/compound tables ----
-upload <- function(lines, type = "Protein") {
-  file <- withr::local_tempfile(fileext = ".csv", .local_envir = parent.frame())
+upload <- function(lines, type = "Protein", ext = "csv") {
+  file <- withr::local_tempfile(
+    fileext = paste0(".", ext),
+    .local_envir = parent.frame()
+  )
   writeLines(lines, file)
-  suppressMessages(process_uploaded_table(read_uploaded_file(file, "csv"), type))
+  suppressMessages(process_uploaded_table(read_uploaded_file(file, ext), type))
 }
 
 test_that("an uploaded table takes a header row and uneven mass counts", {
@@ -2665,6 +2668,32 @@ test_that("a mass written with its unit is scaled, not stripped", {
 
   # A unit the app cannot apply is refused, never silently dropped
   expect_match(upload("A,23.5 mg"), "Unknown mass unit")
+})
+
+test_that("masses with a decimal comma are read as such or refused", {
+  tab <- upload(c("A;23123,5", "B;1000"))
+  expect_equal(tab$Protein, c("A", "B"))
+  expect_equal(tab$`Mass 1`, c(23123.5, 1000))
+
+  # Uneven mass counts, a unit, and a comma within a name
+  tab <- upload(c("Protein;Mass 1;Mass 2", "1,2-diol;23,5 kDa;24000", "B;1000;"))
+  expect_equal(tab$Protein, c("1,2-diol", "B"))
+  expect_equal(tab$`Mass 1`, c(23500, 1000))
+  expect_equal(tab$`Mass 2`, c(24000, NA))
+
+  for (ext in c("tsv", "txt")) {
+    tab <- upload(c("A\t23123,5", "B\t1000"), ext = ext)
+    expect_equal(tab$`Mass 1`, c(23123.5, 1000))
+    # 23.123 or 23 thousand; and the first row is no header for it
+    expect_match(upload(c("A\t23,123", "B\t1000"), ext = ext), "decimal point")
+  }
+  expect_match(upload(c("A;1.234,5", "B;1000")), "decimal point")
+  expect_match(upload(c('A,"23,123"', "B,1000")), "decimal point")
+
+  # Still separated by commas
+  expect_equal(upload(c('"A;x",1000.5', "B,2000"))$Protein, c("A;x", "B"))
+  # And semicolons with decimal points
+  expect_equal(upload(c("A;1000.5", "B;2000"))$`Mass 1`, c(1000.5, 2000))
 })
 
 test_that("a mass unit in the header holds for the cells below it", {
