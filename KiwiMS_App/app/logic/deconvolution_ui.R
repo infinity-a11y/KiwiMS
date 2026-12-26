@@ -249,7 +249,8 @@ deconvolution_status_controls <- function(ns, state = NULL) {
   report_button <- shiny$actionButton(
     ns("deconvolution_report"),
     "Report",
-    icon = shiny$icon("square-poll-vertical")
+    icon = shiny$icon("square-poll-vertical"),
+    `data-hold` = "report"
   )
   conversion_button <- shiny$actionButton(
     ns("forward_deconvolution"),

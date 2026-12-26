@@ -672,7 +672,12 @@ report_server <- function(
             footer_button("options", shiny$modalButton("Dismiss")),
             footer_button(
               "options",
-              shiny$actionButton(ns("report_generate"), "Create", class = "btn-primary")
+              shiny$actionButton(
+                ns("report_generate"),
+                "Create",
+                class = "btn-primary",
+                `data-hold` = "report"
+              )
             ),
             footer_button(
               "running",
@@ -685,7 +690,12 @@ report_server <- function(
             ),
             footer_button(
               "done",
-              shiny$actionButton(ns("report_open"), "Open", class = "btn-primary")
+              shiny$actionButton(
+                ns("report_open"),
+                "Open",
+                class = "btn-primary",
+                `data-hold` = "report"
+              )
             )
           )
         )
@@ -795,6 +805,14 @@ report_server <- function(
           # Set as HTML by the progress bar
           title = esc(label)
         )
+        # Nothing to cancel any more: blocked until the file is there, see
+        # "kiwi-report-state"
+        if (value == 100) {
+          session$sendCustomMessage(
+            "kiwi-hold",
+            list(name = "report", wait = TRUE)
+          )
+        }
       },
       done = function(sections, failed) {
         file <- tempfile("KiwiMS_report_", fileext = ".html")

@@ -33,6 +33,8 @@
 
   $(document).on('shiny:connected', function () {
     Shiny.addCustomMessageHandler('kiwi-report-state', function (msg) {
+      // Written, failed or cancelled: the block of the last step ends
+      if (msg.state !== 'running') $(document).trigger('kiwi:release', 'report');
       var dialog = document.getElementById(msg.dialog);
       if (!dialog) return;
       dialog.dataset.state = msg.state;

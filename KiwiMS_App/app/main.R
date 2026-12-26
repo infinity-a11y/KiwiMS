@@ -199,6 +199,13 @@ ui <- function(id) {
           "static/js/report.js?v=",
           get_kiwims_version()["version"]
         )
+      ),
+      # Page block from a click until its outcome is drawn
+      shiny$tags$script(
+        src = paste0(
+          "static/js/hold.js?v=",
+          get_kiwims_version()["version"]
+        )
       )
     ),
     shiny$div(id = "blocking-overlay"),

@@ -208,7 +208,8 @@ server <- function(
             shiny::actionButton(
               ns("report_conversion_results"),
               "Report",
-              icon = shiny::icon("square-poll-vertical")
+              icon = shiny::icon("square-poll-vertical"),
+              `data-hold` = "report"
             ),
             "Create a report of these results",
             placement = "top"
@@ -296,18 +297,14 @@ server <- function(
     # that observer returns, so a server-side block would arrive together
     # with the unblock. Without it the app looks idle for the whole run, and
     # a second click queued meanwhile is processed afterwards as "Reset".
-    # The blur keeps Enter/Space from re-triggering the focused button.
-    block_on_click <- paste0(
-      "document.getElementById('blocking-overlay').style.display = 'block';",
-      " this.blur();"
-    )
+    # It comes down once the outcome is drawn (static/js/hold.js).
     output$run_button_wrapper <- shiny::renderUI({
       start_button <- shiny::actionButton(
         ns("run_binding_analysis"),
         "Start",
         icon = shiny::icon("circle-play"),
         class = "btn-primary w-100",
-        onclick = block_on_click
+        `data-hold` = "results"
       )
       if (isTRUE(conversion_main_vars$conversion_ready())) {
         start_button
@@ -404,12 +401,6 @@ server <- function(
     shiny::observeEvent(
       input$run_binding_analysis,
       {
-        # Release the overlay the button's onclick put up, on every way out
-        # (refused run, no hits, results, reset, error)
-        on.exit(shinyjs::runjs(
-          'document.getElementById("blocking-overlay").style.display = "none";'
-        ))
-
         if (analysis_status() == "pending") {
           # The peak tolerance and the maximum stoichiometry can have changed
           # since the sample table was checked, so the mass ambiguities are

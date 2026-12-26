@@ -42,6 +42,11 @@
   z-index: 9999999;
   display: none;
   cursor: wait;
+
+  // static/js/hold.js
+  &.held {
+    display: block !important; // over the display other code sets directly
+  }
 }
 
 // Dialogs ----
