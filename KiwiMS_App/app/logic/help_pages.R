@@ -974,7 +974,8 @@ proteins_declaration_page <- function() {
       "The proteins screened for: one row per protein with its name in the ",
       "first column and its mass in Da in the next. Fill the table by typing, ",
       "by pasting from a spreadsheet, or by uploading a table (.csv, .tsv, ",
-      ".txt, .xlsx, .xls); headers are optional. An experiment configuration ",
+      ".txt, .xlsx, .xls); headers are optional, and an uploaded mass may ",
+      "carry its unit (\"23.5 kDa\"). An experiment configuration ",
       "with a Protein_Mass column fills the table through Magic Fill in the ",
       "sidebar: it adds the proteins it does not find in the table yet and ",
       "leaves the rows you have already filled in untouched."
@@ -1009,7 +1010,8 @@ compounds_declaration_page <- function() {
       "The compounds screened for: one row per compound with its name in the ",
       "first column and up to nine mass shifts in Da (Mass 1 – Mass 9). Fill ",
       "the table by typing, by pasting from a spreadsheet, or by uploading a ",
-      "table (.csv, .tsv, .txt, .xlsx, .xls); headers are optional. An ",
+      "table (.csv, .tsv, .txt, .xlsx, .xls); headers are optional, and an ",
+      "uploaded mass may carry its unit (\"120 Da\"). An ",
       "experiment configuration with Compound_1_Mass – Compound_5_Mass ",
       "columns fills the table through Magic Fill in the sidebar, adding only ",
       "the compounds the table does not hold yet."

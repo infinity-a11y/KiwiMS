@@ -11,6 +11,11 @@ box::use(
     clean_prot_comp_table,
     close_log_block,
     complex_hits,
+    complex_kinetics,
+    get_conversion_factor,
+    make_unit_view,
+    process_uploaded_table,
+    unit_symbol,
     compound_mass_entries,
     ensure_trace,
     format_scientific,
@@ -2617,4 +2622,155 @@ test_that("the spectra of several samples share one focus range", {
   expect_equal(cubic$meta$x_views$fit$scene.xaxis.range, focus)
   # The labels of the sample axis are still found there
   expect_length(cubic$meta$sample_labels, 2)
+})
+
+# Uploaded protein/compound tables ----
+upload <- function(lines, type = "Protein") {
+  file <- withr::local_tempfile(fileext = ".csv", .local_envir = parent.frame())
+  writeLines(lines, file)
+  suppressMessages(process_uploaded_table(read_uploaded_file(file, "csv"), type))
+}
+
+test_that("an uploaded table takes a header row and uneven mass counts", {
+  header <- "Protein,Mass 1,Mass 2"
+
+  # The four combinations of a header row and uneven mass counts
+  uneven <- c("A,1000,1100", "B,2000,")
+  even <- c("A,1000,1100", "B,2000,2200")
+  for (body in list(uneven, even)) {
+    for (lines in list(c(header, body), body)) {
+      tab <- upload(lines)
+      expect_s3_class(tab, "data.frame")
+      expect_equal(tab$`Mass 1`, c(1000, 2000))
+    }
+  }
+  expect_true(is.na(upload(c(header, uneven))$`Mass 2`[2]))
+
+  # A mass that is not a number is still refused
+  expect_equal(
+    upload(c(header, "A,1000,", "B,heavy,")),
+    "Mass fields require numeric values."
+  )
+})
+
+test_that("a mass written with its unit is scaled, not stripped", {
+  expect_equal(
+    upload(c("Protein,Mass 1", "A,23.5 kDa"))$`Mass 1`,
+    23500
+  )
+  # Every mass of the first row carrying a unit does not make it a header
+  expect_equal(upload(c("A,23.5kDa", "B,1000 Da"))$`Mass 1`, c(23500, 1000))
+  expect_equal(upload(c("A,1e3 da", "B,2000"))$`Mass 1`, c(1000, 2000))
+
+  # A unit the app cannot apply is refused, never silently dropped
+  expect_match(upload("A,23.5 mg"), "Unknown mass unit")
+})
+
+test_that("a declaration table is only as high as it has rows", {
+  tab <- data.frame(
+    Protein = c("A", "B", "C"),
+    `Mass 1` = c(1000, 2000, 3000),
+    check.names = FALSE
+  )
+  expect_equal(prot_comp_handsontable(tab, tolerance = 3)$height, 28 + 23 * 3)
+})
+
+test_that("predicting peaks for a protein without masses gives no rows", {
+  pred <- predict_peaks(
+    character(0),
+    data.frame(Compound = "C", `Mass 1` = 100, check.names = FALSE),
+    max_multiples = 2
+  )
+  expect_equal(nrow(pred), 0)
+  expect_equal(names(pred), c(
+    "mass", "species", "type", "compound", "shift", "cmp_mass", "multiple"
+  ))
+})
+
+test_that("a column label without a unit yields NA, and says so", {
+  expect_equal(unit_symbol("Conc. [M]"), "M")
+  expect_true(is.na(unit_symbol("Concentration")))
+
+  expect_error(
+    make_unit_view(c(Concentration = "Concentration", Time = "Time [min]")),
+    "No unit in brackets"
+  )
+})
+
+test_that("the micro sign is read like Greek mu", {
+  expect_equal(get_conversion_factor("\u00b5M", "nM"), 1000)
+  expect_equal(get_conversion_factor("mM", "\u00b5M"), 1000)
+  expect_error(get_conversion_factor("mg", "M"), "Invalid unit")
+})
+
+test_that("a concentration held as text is summarized in numeric order", {
+  result <- make_result("S1", c(1000, 1100), c(50, 50))
+  result$deconvolution <- c(
+    result$deconvolution,
+    make_result("S2", c(1000, 1100), c(50, 50))$deconvolution
+  )
+  result$deconvolution$S1$hits <- data.frame(
+    Sample = "S1",
+    `Total % Binding` = 0.5,
+    check.names = FALSE
+  )
+  result$deconvolution$S2$hits <- data.frame(
+    Sample = "S2",
+    `Total % Binding` = 0.5,
+    check.names = FALSE
+  )
+  sample_table <- data.frame(
+    Sample = c("S1", "S2"),
+    Concentration = c("10", "2"),
+    Time = c("5", "5"),
+    check.names = FALSE
+  )
+
+  hits <- suppressMessages(summarize_hits(result, sample_table = sample_table))
+  expect_equal(hits$Sample, c("S2", "S1"))
+})
+
+test_that("k_obs fits are found again when the concentration reads 2.50", {
+  conc_col <- "Concentration [\u03bcM]"
+  time_col <- "Time [min]"
+  times <- c(0, 5, 10, 20, 40)
+  # Textbook kinetics, so the fit converges: kobs = kinact * c / (KI + c)
+  rows <- do.call(rbind, lapply(c("0", "2.50", "5", "10"), function(conc) {
+    kobs <- 0.1 * as.numeric(conc) / (5 + as.numeric(conc))
+    binding <- 90 * (1 - exp(-kobs * times))
+    row <- data.frame(
+      Sample = sprintf("S_%s_%s", sub(".", "p", conc, fixed = TRUE), times),
+      Protein = "P",
+      Compound = "C",
+      cmp_mass = 100,
+      Preferred = TRUE,
+      share = binding / 100,
+      total = binding / 100,
+      binding = binding,
+      conc = conc,
+      time = times,
+      Replicate = "R1",
+      stringsAsFactors = FALSE
+    )
+    names(row) <- c(
+      "Sample", "Protein", "Compound", "Compound Mw [Da]", "Preferred",
+      "% Binding", "Total % Binding", "binding", conc_col, time_col,
+      "Replicate"
+    )
+    row
+  }))
+  sample_table <- rows[, c("Sample", "Protein", conc_col, time_col)]
+  sample_table$`Compound 1` <- "C"
+
+  kinetics <- suppressMessages(complex_kinetics(
+    rows,
+    sample_table,
+    conc_time = c(conc_col, time_col),
+    units = c(Concentration = "\u03bcM", Time = "min")
+  ))
+
+  fit <- kinetics[["P + C"]]$kinact_ki_result
+  expect_false(is.null(fit))
+  expect_equal(unname(fit$Params["kinact", "Estimate"]), 0.1, tolerance = 1e-3)
+  expect_equal(unname(fit$Params["KI", "Estimate"]), 5, tolerance = 1e-3)
 })
