@@ -454,7 +454,7 @@ peak_parameters_page <- function() {
 
 sample_rate_page <- function() {
   help_modal(
-    "Sample Rate (Resolution)",
+    "Sample Rate",
     shiny::p(
       "The spacing of the mass axis of the deconvoluted spectrum. With ",
       "0.5 Da, the spectrum has a point every 0.5 Da, and every peak mass is ",
@@ -2130,7 +2130,7 @@ hits_page <- function() {
       "Controls",
       help_defs(
         help_def(
-          "Display",
+          "View",
           shiny::strong("Adduct View", .noWS = "after"),
           ": one row per assignment of a peak. ",
           shiny::strong("Sample View", .noWS = "after"),
