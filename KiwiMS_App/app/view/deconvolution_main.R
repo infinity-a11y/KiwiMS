@@ -42,7 +42,12 @@ box::use(
       relayout_spectrum_marks,
       spectrum_plot,
       summarise_decon_metrics,
+      analysis_name_problem,
+      decon_clear_previous,
+      decon_exit_failed,
       decon_failed_samples,
+      decon_is_complete,
+      decon_log_reader,
       decon_poll_status,
       decon_failure_detail,
       decon_planned_samples,
@@ -340,8 +345,8 @@ server <- function(
     # the database the analysis name points at
     planned_db_samples <- function() {
       dest_dir <- effective_dest() %||% deconvolution_sidebar_vars$targetpath()
-      name <- trimws(input$analysis_name %||% "")
-      db_path <- if (!is.null(dest_dir) && nzchar(name)) {
+      name <- analysis_name()
+      db_path <- if (!is.null(dest_dir) && is.null(analysis_name_problem(name))) {
         file.path(dest_dir, paste0(name, ".db"))
       }
       decon_planned_samples(planned_inputs(), db_path)
@@ -349,6 +354,12 @@ server <- function(
 
     # One line for the start dialog when the run would exceed the sample cap
     sample_cap_message <- decon_sample_cap_message
+
+    ### Analysis name ----
+    # The name as entered: what is checked, shown as the path and run with
+    analysis_name <- function() {
+      trimws(input$analysis_name %||% "")
+    }
 
     ### Smart analysis name suggestion ----
     # Base session name, e.g. "KiwiMS_2026-04-03_id1234"
@@ -367,6 +378,10 @@ server <- function(
         ms_sample_base(dir_path)
       } else {
         session_base_name
+      }
+      # A drive root ("D:/") has no name to suggest
+      if (!is.null(analysis_name_problem(base))) {
+        base <- session_base_name
       }
       target <- deconvolution_sidebar_vars$targetpath()
       if (
@@ -702,6 +717,11 @@ server <- function(
         }
       }
 
+      name_problem <- analysis_name_problem(analysis_name())
+      if (!is.null(name_problem)) {
+        return(name_problem)
+      }
+
       sel <- deconvolution_sidebar_vars$selected()
       if (!is.null(sel) && sel == "folder") {
         dir_path <- deconvolution_sidebar_vars$dir()
@@ -728,20 +748,13 @@ server <- function(
             style = "color: #D17050; flex-shrink:0;",
             shiny$icon("triangle-exclamation")
           ),
-          shiny$HTML(paste0(" ", msg))
+          paste0(" ", msg)
         ))
       }
 
       # All valid — show DB file path feedback
       target <- deconvolution_sidebar_vars$targetpath()
-      name <- trimws(
-        if (!is.null(input$analysis_name)) input$analysis_name else ""
-      )
-      if (!nzchar(name)) {
-        name <- smart_analysis_name()
-      }
-
-      full_path <- file.path(target, paste0(name, ".db"))
+      full_path <- file.path(target, paste0(analysis_name(), ".db"))
 
       db_exists <- file.exists(full_path)
       shiny$div(
@@ -1355,7 +1368,9 @@ server <- function(
     # and the progress up to the finished run. Called when a run starts and
     # by a page reloaded while it runs (session_restore.R).
     attach_run <- function(raw_dirs, run_selected) {
-      # Track process exit status for errors
+      # Track the end of the process: with an error, or without having
+      # finished the run
+      ended_unfinished <- 0L
       set_run_observer("exit_status", shiny$observe({
         shiny$req(decon_process_data())
 
@@ -1367,13 +1382,33 @@ server <- function(
             # Retrieve exit status
             exit_status <- decon_process_data()$get_exit_status()
 
-            # Check if the exit status indicates an error (non-zero)
-            if (exit_status != 0) {
+            # The sentinel is read after the exit, so a run that finished
+            # since the last progress poll is not taken for a failed one; the
+            # progress observer completes it. One missing sentinel can still
+            # be a failed read (it reads as "not complete"), so only the
+            # second in a row ends the run.
+            failed <- decon_exit_failed(
+              exit_status,
+              decon_is_complete(run_db_file())
+            )
+            if (failed && !isTRUE(exit_status != 0)) {
+              ended_unfinished <<- ended_unfinished + 1L
+              failed <- ended_unfinished > 1L
+            } else {
+              ended_unfinished <<- 0L
+            }
+
+            if (failed) {
               # The end of the process output says why
               write_log(
                 paste0(
-                  "Error in deconvolution execution (exit status ",
-                  exit_status,
+                  if (isTRUE(exit_status == 0)) {
+                    "Deconvolution ended without finishing the run"
+                  } else {
+                    "Error in deconvolution execution"
+                  },
+                  " (exit status ",
+                  exit_status %||% "unknown",
                   "). Last lines of the deconvolution output:\n",
                   log_tail(reactVars$decon_process_out)
                 ),
@@ -1408,7 +1443,11 @@ server <- function(
               show(selector = "#app-deconvolution_main-processing_error")
 
               shiny$showNotification(
-                "Deconvolution execution failed",
+                if (isTRUE(exit_status == 0)) {
+                  "Deconvolution ended before the run was finished"
+                } else {
+                  "Deconvolution execution failed"
+                },
                 type = "error",
                 duration = 5
               )
@@ -2311,9 +2350,9 @@ server <- function(
       # ── Warning 2: samples already done in the existing DB ─────────────────
       db_path_chk <- if (
         !is.null(dest_dir) &&
-          nzchar(trimws(input$analysis_name %||% ""))
+          is.null(analysis_name_problem(analysis_name()))
       ) {
-        file.path(dest_dir, paste0(trimws(input$analysis_name), ".db"))
+        file.path(dest_dir, paste0(analysis_name(), ".db"))
       } else {
         NULL
       }
@@ -2668,6 +2707,11 @@ server <- function(
         write_log("Deconvolution refused - duplicate sample names", level = "WARN")
         return(NULL)
       }
+      # Start is disabled for such a name, too
+      if (!is.null(analysis_name_problem(analysis_name()))) {
+        write_log("Deconvolution refused - invalid analysis name", level = "WARN")
+        return(NULL)
+      }
 
       # Reset modal and previous processes
       shiny$removeModal()
@@ -2684,7 +2728,7 @@ server <- function(
 
       # Lock in analysis destination (sidebar path — no subfolder created)
       analysis_dest(effective_dest())
-      run_name(trimws(input$analysis_name))
+      run_name(analysis_name())
 
       # Snapshot the inputs this run was started with. Everything rendered or
       # polled for this run reads the snapshot: reading config_file() and the
@@ -2916,27 +2960,10 @@ server <- function(
       #      100% progress / "Saving Results" flash when old done records exist.
       tryCatch(
         {
-          db_path_pre <- file.path(
-            analysis_dest(),
-            paste0(run_name(), ".db")
+          decon_clear_previous(
+            run_db_file(),
+            ms_sample_base(basename(raw_dirs))
           )
-          if (file.exists(db_path_pre)) {
-            active_bases <- ms_sample_base(basename(raw_dirs))
-            con_pre <- DBI::dbConnect(RSQLite::SQLite(), db_path_pre)
-            if (DBI::dbExistsTable(con_pre, "completed")) {
-              DBI::dbExecute(con_pre, "DROP TABLE completed")
-            }
-            if (DBI::dbExistsTable(con_pre, "status")) {
-              for (s in active_bases) {
-                DBI::dbExecute(
-                  con_pre,
-                  "DELETE FROM status WHERE sample = ?",
-                  params = list(s)
-                )
-              }
-            }
-            DBI::dbDisconnect(con_pre)
-          }
         },
         error = function(e) {
           message(
@@ -3292,6 +3319,10 @@ server <- function(
 
     #### Show Log ----
     shiny$observeEvent(input$show_log, {
+      # Reads what the run has added since the last poll, not the whole log
+      follow_log <- decon_log_reader()
+      drawn <- FALSE
+
       output$logtext <- shiny$renderText({
         shiny$invalidateLater(2000)
 
@@ -3299,10 +3330,11 @@ server <- function(
           !is.null(reactVars$decon_process_out) &&
             file.exists(reactVars$decon_process_out)
         ) {
-          paste(
-            readLines(reactVars$decon_process_out, warn = FALSE),
-            collapse = "\n"
-          )
+          log <- follow_log(reactVars$decon_process_out)
+          # Nothing new: keep the text on screen rather than sending it again
+          shiny$req(log$changed || !drawn, cancelOutput = TRUE)
+          drawn <<- TRUE
+          log$text
         } else {
           "(log file not found)"
         }
@@ -3416,9 +3448,9 @@ server <- function(
         }
         proc <- decon_process_data()
         list(
-          running = isTRUE(reactVars$is_running) &&
-            !is.null(proc) &&
-            proc$is_alive(),
+          # Also when the process has just ended: the page that takes over
+          # then follows it to its end, finished or failed
+          running = isTRUE(reactVars$is_running) && !is.null(proc),
           analysis_dest = analysis_dest(),
           run_name = run_name(),
           record = record,
