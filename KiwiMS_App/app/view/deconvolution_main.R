@@ -435,9 +435,14 @@ server <- function(
       samples[samples %in% done]
     }
 
-    # The spectra "Show All" has already read, so the report does not read
-    # them again; set when the run's interface is built (show_run_results())
-    show_all_spectra <- NULL
+    # The spectra "Show All" has read (`data`), so that switching Cubic/Planar
+    # and the report do not read them again. Every spectrum of a run is a lot
+    # of memory: emptied as soon as the view is left (show_run_results()) or
+    # the run is reset. Not a reactive, so emptying it leaves the plot alone.
+    show_all_store <- new.env(parent = emptyenv())
+    release_show_all <- function() {
+      show_all_store$data <- NULL
+    }
 
     report_dialog <- report_server(
       input,
@@ -472,9 +477,7 @@ server <- function(
           selected = selected,
           individual = picked$samples,
           dest = analysis_dest(),
-          cached = if (!is.null(show_all_spectra)) {
-            function() tryCatch(show_all_spectra(), error = function(e) list())
-          },
+          cached = function() show_all_store$data %||% list(),
           # As the spectrum card reads them
           view = list(
             labels = !isFALSE(input$spectrum_annotation),
@@ -1341,6 +1344,12 @@ server <- function(
       reactVars$last_check <- Sys.time()
       reactVars$results_last_check <- Sys.time()
       reactVars$final_state <- NULL
+      release_show_all()
+      # The previous run's, which may be the folder of the session this page
+      # replaced
+      if (!is.null(run_record())) {
+        unlink(run_record()$config_dir, recursive = TRUE)
+      }
       run_record(NULL)
 
       output$result_picker_ui <- shiny$renderUI(NULL)
@@ -1840,18 +1849,30 @@ server <- function(
       }))
 
       #### All spectra ("Show All") ----
-      # Read once per finished run; switching Cubic/Planar only redraws
-      show_all_data <- shiny$reactive({
+      # Read once while the view is open; switching Cubic/Planar only redraws
+      release_show_all()
+      show_all_data <- function() {
         samples <- reactVars$show_all_samples
         shiny$req(length(samples) > 1)
-        db <- run_db_path()
-        stats::setNames(
-          lapply(samples, function(s) process_plot_data_db(db, s)),
-          samples
-        )
-      })
+        if (is.null(show_all_store$data)) {
+          db <- run_db_path()
+          show_all_store$data <- stats::setNames(
+            lapply(samples, function(s) process_plot_data_db(db, s)),
+            samples
+          )
+        }
+        show_all_store$data
+      }
 
-      show_all_spectra <<- show_all_data
+      # Left for a single sample, or for another tab (the output is hidden)
+      set_run_observer("show_all_release", shiny$observe({
+        hidden <- session$clientData[[
+          paste0("output_", ns("spectrum"), "_hidden")
+        ]]
+        if (isTRUE(hidden) || !is_show_all()) {
+          release_show_all()
+        }
+      }))
 
       # "Include in report" of the Spectrum card: the sample shown, or the
       # view of all spectra
