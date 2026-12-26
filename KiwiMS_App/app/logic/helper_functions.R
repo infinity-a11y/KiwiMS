@@ -17,7 +17,7 @@ box::use(
     writeData
   ],
   readxl[read_excel],
-  shiny[div, HTML, icon, NS, span],
+  shiny[div, icon, NS, span],
   stringr[str_split_fixed],
 )
 
@@ -1376,19 +1376,18 @@ match_declared_in_sample <- function(sample_name, declared) {
   hits[!vapply(seq_along(hits), covered, logical(1))]
 }
 
+# Tags, not pasted HTML: the body quotes the file it reports on (names, wells,
+# units, the file name), which shiny escapes this way.
 #' @export
 config_badge <- function(type, label, body = NULL) {
   bg <- if (type == "ok") "#7CB342" else "#D17050"
-  badge <- paste0(
-    '<span class="config-badge-pill" style="background:', bg, ';">', label, "</span>"
+  div(
+    class = "config-badge-wrapper",
+    span(class = "config-badge-pill", style = paste0("background:", bg, ";"), label),
+    if (!is.null(body)) {
+      span(class = "config-badge-detail", paste0(body, collapse = " \u00b7 "))
+    }
   )
-  detail <- if (!is.null(body)) {
-    paste0(
-      '<span class="config-badge-detail">',
-      paste0(body, collapse = " \u00b7 "), "</span>"
-    )
-  } else ""
-  div(class = "config-badge-wrapper", HTML(paste0(badge, detail)))
 }
 
 # Experiment config glyph — the same icon everywhere the config appears so it
