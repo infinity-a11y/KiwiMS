@@ -237,7 +237,8 @@ write_log <- function(msg, level = "INFO") {
 # telling whether that is all of the file; NULL when it cannot be read.
 #' @export
 read_tail <- function(path, bytes) {
-  if (!file.exists(path) || dir.exists(path)) {
+  # No path either: a run that failed early has no output file yet
+  if (length(path) != 1 || !file.exists(path) || dir.exists(path)) {
     return(NULL)
   }
   tryCatch(

@@ -106,6 +106,7 @@ test_that("a short log is read whole, and an unreadable one is told apart", {
   expect_length(tail_lines(path, 5)$lines, 0)
   expect_null(tail_lines(file.path(withr::local_tempdir(), "none"), 5))
   expect_identical(log_tail(withr::local_tempdir()), "(not readable)")
+  expect_identical(log_tail(NULL), "(not readable)")
 })
 
 test_that("text from opened files cannot add markup to the Logs tab", {
