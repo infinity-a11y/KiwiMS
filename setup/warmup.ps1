@@ -37,14 +37,16 @@ param(
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 
-function Write-Log([string] $Message) {
-    try { "[$(Get-Date -Format 'HH:mm:ss')] $Message" | Add-Content -LiteralPath $logFile -Encoding utf8 } catch {}
+function Write-WarmupLog([string] $Message) {
+    try { "[$(Get-Date -Format 'HH:mm:ss')] $Message" | Add-Content -LiteralPath $logFile -Encoding utf8 }
+    catch { Write-Verbose "Log line not written: $($_.Exception.Message)" }
 }
 
 # Rscript.exe runs R in a child Rterm.exe, so stopping only the process we
 # started would leave R running. taskkill /T takes the whole tree.
 function Stop-Tree($proc) {
-    try { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null } catch {}
+    try { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null }
+    catch { Write-Verbose "Process tree not stopped: $($_.Exception.Message)" }
 }
 
 $rscript = Join-Path $basePath "R-Portable\bin\Rscript.exe"
@@ -52,7 +54,7 @@ $envRoot = Join-Path $basePath "env_kiwims"
 $python = Join-Path $envRoot "python.exe"
 $unidecExe = Join-Path $envRoot "Lib\site-packages\unidec\bin\unidec.exe"
 
-Write-Log "INFO: First-start warm-up started."
+Write-WarmupLog "INFO: First-start warm-up started."
 
 # Same isolation the launcher sets up (see KiwiMS_App\dev\launcher\KiwiMS.Launcher.cs), so this loads the same
 # files from the same places a real start does.
@@ -86,10 +88,10 @@ if (Test-Path $rscript) {
                 -RedirectStandardError  (Join-Path $env:TEMP "kiwims_warmup_r_err.txt")
         }
     }
-    catch { Write-Log "WARN: R warm-up not started: $($_.Exception.Message)" }
+    catch { Write-WarmupLog "WARN: R warm-up not started: $($_.Exception.Message)" }
 }
 else {
-    Write-Log "WARN: R warm-up skipped, $rscript not found."
+    Write-WarmupLog "WARN: R warm-up skipped, $rscript not found."
 }
 
 if (Test-Path $python) {
@@ -108,10 +110,10 @@ if (Test-Path $python) {
                 -RedirectStandardError  (Join-Path $env:TEMP "kiwims_warmup_py_err.txt")
         }
     }
-    catch { Write-Log "WARN: Python warm-up not started: $($_.Exception.Message)" }
+    catch { Write-WarmupLog "WARN: Python warm-up not started: $($_.Exception.Message)" }
 }
 else {
-    Write-Log "WARN: Python warm-up skipped, $python not found."
+    Write-WarmupLog "WARN: Python warm-up skipped, $python not found."
 }
 
 $timer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -125,22 +127,22 @@ foreach ($job in $jobs) {
         $(if ($job.Name -eq "R") { "r" } else { "py" }))
     $remainingMs = [math]::Max(0, $timeoutSec * 1000 - $timer.ElapsedMilliseconds)
     if ($job.Proc.WaitForExit([int] $remainingMs)) {
-        Write-Log ("INFO: {0} warm-up finished after {1:N1} s (exit {2})." -f
+        Write-WarmupLog ("INFO: {0} warm-up finished after {1:N1} s (exit {2})." -f
             $job.Name, $timer.Elapsed.TotalSeconds, $job.Proc.ExitCode)
         if ($job.Proc.ExitCode -ne 0) {
             Get-Content $errFile -Tail 15 -ErrorAction SilentlyContinue |
-                ForEach-Object { Write-Log "  $_" }
+                ForEach-Object { Write-WarmupLog "  $_" }
         }
     }
     else {
         Stop-Tree $job.Proc
-        Write-Log "WARN: $($job.Name) warm-up still running after $timeoutSec s and was stopped."
+        Write-WarmupLog "WARN: $($job.Name) warm-up still running after $timeoutSec s and was stopped."
         # The last modules that finished loading; the one it was stuck in is
         # their parent, or the next one in the import chain.
         $tail = @(Get-Content $errFile -Tail 8 -ErrorAction SilentlyContinue)
-        Write-Log ("  stderr had {0} lines; last:" -f
+        Write-WarmupLog ("  stderr had {0} lines; last:" -f
             @(Get-Content $errFile -ErrorAction SilentlyContinue).Count)
-        $tail | ForEach-Object { Write-Log "  $_" }
+        $tail | ForEach-Object { Write-WarmupLog "  $_" }
     }
 }
 
@@ -152,10 +154,10 @@ if (Test-Path $unidecExe) {
             -RedirectStandardOutput (Join-Path $env:TEMP "kiwims_warmup_unidec_out.txt")
         if (-not $p.WaitForExit(60000)) { Stop-Tree $p }
     }
-    catch { Write-Log "WARN: UniDec.exe warm-up not started: $($_.Exception.Message)" }
+    catch { Write-WarmupLog "WARN: UniDec.exe warm-up not started: $($_.Exception.Message)" }
 }
 
 Remove-Item (Join-Path $env:TEMP "kiwims_warmup_*.txt") -Force -ErrorAction SilentlyContinue
 
-Write-Log ("INFO: First-start warm-up done after {0:N1} s." -f $timer.Elapsed.TotalSeconds)
+Write-WarmupLog ("INFO: First-start warm-up done after {0:N1} s." -f $timer.Elapsed.TotalSeconds)
 exit 0
