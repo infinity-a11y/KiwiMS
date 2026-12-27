@@ -3569,7 +3569,13 @@ server <- function(
             title = "Processing Files ..."
           )
         )
-        attach_run(restore$record$raw_dirs, restore$record$run_selected)
+        # Once the interface is on its way to the page: the update of a run
+        # that ended during the reload is sent once, and was lost before it
+        session$onFlushed(function() {
+          shiny$isolate(
+            attach_run(restore$record$raw_dirs, restore$record$run_selected)
+          )
+        })
         refresh_results(keep = TRUE)
       } else {
         reactVars$is_running <- FALSE
