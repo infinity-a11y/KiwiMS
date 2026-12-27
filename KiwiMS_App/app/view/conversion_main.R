@@ -171,6 +171,7 @@ box::use(
   app /
     logic /
     ui_components[
+      asset_url,
       card_grid,
       help_button,
       panel,
@@ -204,7 +205,7 @@ ui <- function(id) {
   bslib::as_fill_carrier(shiny::div(
     class = "conversion-main-spinner",
     # Fits the Batch Control plates to their cards (batch_plate_heatmap())
-    shiny::tags$script(src = "static/js/plate_heatmap.js"),
+    shiny::tags$script(src = asset_url("static/js/plate_heatmap.js")),
     shiny::tags$script(shiny::HTML(
       "
       (function() {

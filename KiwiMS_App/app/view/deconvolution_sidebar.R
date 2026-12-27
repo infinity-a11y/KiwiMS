@@ -144,28 +144,55 @@ server <- function(
     targetpath <- shiny::reactiveVal(character())
     selected <- shiny::reactive(if (length(rootdir())) "folder" else "")
 
-    # The results are saved to <targetpath>/<analysis_name>.db. The name is the
-    # one given in the dialog, else a free one after the input.
-    chosen_name <- shiny::reactiveVal(NULL)
-    suggested_name <- shiny::reactive({
-      reset_button() # the last run has taken its name
-      name <- ms_sample_base(rootdir())
+    # The results are saved to <targetpath>/<analysis_name>.db. The database is
+    # named after the input, or as given in the dialog (`chosen`: list(name,
+    # extend, input)), and numbered on where that file exists. Only an existing
+    # database picked in the dialog (`extend`) is added to, and only for the
+    # input it was picked for. Just the folder is stored as the default.
+    chosen <- shiny::reactiveVal(NULL)
+    check_files <- shiny::reactiveVal(0)
+    wanted_name <- shiny::reactive({
+      name <- chosen()$name %||% ms_sample_base(rootdir())
       # None selected, or a drive root ("D:/")
-      if (!is.null(analysis_name_problem(name))) {
+      if (is.null(chosen()) && !is.null(analysis_name_problem(name))) {
         name <- sub("\\.log$", "", basename(get_log()))
       }
-      free_analysis_name(name, targetpath())
+      name
     })
-    analysis_name <- shiny::reactive(chosen_name() %||% suggested_name())
+    analysis_name <- shiny::reactive({
+      reset_button() # the last run has taken its name
+      check_files()
+      if (isTRUE(chosen()$extend)) {
+        wanted_name()
+      } else {
+        free_analysis_name(wanted_name(), targetpath())
+      }
+    })
+    # The next run adds to the same database only if it is picked again
     shiny::observeEvent(
       reset_button(),
-      if (!is.null(chosen_name())) {
-        chosen_name(free_analysis_name(chosen_name(), targetpath()))
+      if (!is.null(chosen())) {
+        chosen(utils::modifyList(chosen(), list(extend = FALSE)))
       },
-      ignoreInit = TRUE
+      ignoreInit = TRUE,
+      priority = 10
     )
+    # A name given before any input is for the first one
+    shiny::observeEvent(
+      rootdir(),
+      if (!is.null(chosen()) && !identical(chosen()$input, rootdir())) {
+        chosen(
+          if (!length(chosen()$input)) {
+            utils::modifyList(chosen(), list(input = rootdir()))
+          }
+        )
+      },
+      ignoreInit = TRUE,
+      priority = 10
+    )
+    # NULL while the name is still open, without an input
     output_file <- shiny::reactive({
-      if (length(targetpath())) {
+      if (length(targetpath()) && (length(rootdir()) || !is.null(chosen()))) {
         file.path(targetpath(), paste0(analysis_name(), ".db"))
       }
     })
@@ -183,7 +210,7 @@ server <- function(
       deconv_input_dir = show_folder(rootdir),
       deconv_output_dir = function(path) {
         if (!identical(path, shiny::isolate(targetpath()))) {
-          chosen_name(NULL)
+          chosen(NULL)
         }
         show_folder(targetpath)(path)
       },
@@ -198,7 +225,7 @@ server <- function(
     stored <- list()
     show_defaults <- function(changed_only = FALSE) {
       if (!changed_only) {
-        chosen_name(NULL)
+        chosen(NULL)
       }
       now <- read_user_settings()[names(show_default)]
       for (key in names(now)) {
@@ -212,7 +239,7 @@ server <- function(
     if (!is.null(restore)) {
       rootdir(restore$rootdir)
       targetpath(restore$targetpath)
-      chosen_name(restore$chosen_name)
+      chosen(restore$chosen)
       show_default$deconv_keep_raw_output(restore$keep_raw_output)
     }
     shiny::observeEvent(
@@ -255,15 +282,18 @@ server <- function(
       filter = ms_file_filter()
     )
 
+    proposed <- NULL
     target_path <- folder_picker(
       input,
       session,
       "target_folder",
       title = "Save the results as",
       initial_dir = function() {
+        check_files(shiny::isolate(check_files()) + 1)
+        proposed <<- shiny::isolate(analysis_name())
         file.path(
           opening_dir(targetpath, "deconv_output_dir")(),
-          paste0(shiny::isolate(analysis_name()), ".db")
+          paste0(proposed, ".db")
         )
       },
       filter = "KiwiMS database (*.db)|*.db",
@@ -277,8 +307,21 @@ server <- function(
     shiny::observeEvent(target_path(), {
       file <- target_path()
       if (length(file)) {
+        name <- sub("[.]db$", "", basename(file), ignore.case = TRUE)
+        # With the proposed name only the folder was chosen: a file of that name
+        # there is not added to
+        if (!identical(tolower(name), tolower(proposed))) {
+          chosen(list(
+            name = name,
+            extend = file.exists(file),
+            input = rootdir()
+          ))
+        } else if (
+          !is.null(chosen()) && !identical(dirname(file), targetpath())
+        ) {
+          chosen(utils::modifyList(chosen(), list(extend = FALSE)))
+        }
         targetpath(dirname(file))
-        chosen_name(sub("[.]db$", "", basename(file), ignore.case = TRUE))
       }
     })
 
@@ -330,12 +373,18 @@ server <- function(
     })
 
     output$targetpath_check <- renderUI({
-      reset_button()
       file <- output_file()
-      if (is.null(file)) {
+      if (!length(targetpath())) {
         NULL
-      } else if (file.exists(file)) {
+      } else if (is.null(file)) {
+        status_line("ok", "Database is named after the input.")
+      } else if (isTRUE(chosen()$extend) && file.exists(file)) {
         status_line("warn", "Adds to this existing database.")
+      } else if (!identical(analysis_name(), wanted_name())) {
+        status_line(
+          "ok",
+          paste0("New database, as ", wanted_name(), ".db already exists.")
+        )
       } else {
         status_line("ok", "New database.")
       }
@@ -347,7 +396,8 @@ server <- function(
       if (length(rd) > 0 && nzchar(rd)) rd else "Nothing selected"
     })
     output$targetpath_selected <- shiny::renderText({
-      output_file() %||% "Nothing selected"
+      output_file() %||%
+        if (length(targetpath())) targetpath() else "Nothing selected"
     })
 
     # Experiment configuration status panel
@@ -405,7 +455,7 @@ server <- function(
       shiny::isolate(list(
         rootdir = rootdir(),
         targetpath = targetpath(),
-        chosen_name = chosen_name(),
+        chosen = chosen(),
         use_config = input$use_config,
         keep_raw_output = input$keep_raw_output
       ))
@@ -417,6 +467,10 @@ server <- function(
       dir = rootdir,
       targetpath = targetpath,
       analysis_name = analysis_name,
+      # Looks again which database names are taken, by another KiwiMS maybe
+      check_files = function() {
+        check_files(shiny::isolate(check_files()) + 1)
+      },
       selected = selected,
       use_config = shiny::reactive(
         isTRUE(input$use_config) && !is.null(config_file())

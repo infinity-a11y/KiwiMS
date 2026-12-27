@@ -16,7 +16,13 @@ box::use(
   app / logic / deconvolution_ui[deconv_param_hints, deconv_param_settings, deconvolution_start_ui],
   app /
     logic /
-    ui_components[number_field, status_line, with_spinner, workspace],
+    ui_components[
+      asset_url,
+      number_field,
+      status_line,
+      with_spinner,
+      workspace
+    ],
   app / logic / kinetics_fields[kinetics_fields, kinetics_problem],
   app / logic / update_check[fetch_remote_version, update_state],
   app / view / conversion_main,
@@ -170,73 +176,43 @@ ui <- function(id) {
       shiny$tags$link(
         rel = "stylesheet",
         type = "text/css",
-        href = paste0(
-          "static/css/app.min.css?v=",
-          get_kiwims_version()["version"]
-        )
+        href = asset_url("static/css/app.min.css")
       ),
       # Tells a closed page from a dropped connection, reconnects after one
       shiny$tags$script(
-        src = paste0(
-          "static/js/connection.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/connection.js")
       ),
       # Lets spinner-wrapped outputs built hidden render once they are shown
       shiny$tags$script(
-        src = paste0(
-          "static/js/hidden_outputs.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/hidden_outputs.js")
       ),
       # WebGL plots: layering, context limit, SVG fallback, mass range
       shiny$tags$script(
-        src = paste0(
-          "static/js/webgl.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/webgl.js")
       ),
       # Two things of Shiny that made every change of the page costly
       shiny$tags$script(
-        src = paste0(
-          "static/js/style_cost.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/style_cost.js")
       ),
       # Report dialog and the include toggles of the card headers
       shiny$tags$script(
-        src = paste0(
-          "static/js/report.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/report.js")
       ),
       # Page block from a click until its outcome is drawn
       shiny$tags$script(
-        src = paste0(
-          "static/js/hold.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/hold.js")
       ),
       # Limits of the number fields for typed and pasted values
       shiny$tags$script(
-        src = paste0(
-          "static/js/number_limits.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/number_limits.js")
       ),
       # Subscripts of the kinetic parameters in tooltips
       shiny$tags$script(
-        src = paste0(
-          "static/js/tooltip_symbols.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/tooltip_symbols.js")
       ),
       # Ctrl+S in the declaration tables
       shiny$tags$script(
-        src = paste0(
-          "static/js/declaration.js?v=",
-          get_kiwims_version()["version"]
-        )
+        src = asset_url("static/js/declaration.js")
       )
     ),
     shiny$div(id = "blocking-overlay"),
@@ -3412,7 +3388,7 @@ server <- function(id) {
           update_user_setting("deconv_output_dir", p)
           shinyWidgets::show_toast(
             title = "Default output folder saved.",
-            text = NULL,
+            text = "The database is named after the input.",
             type = "success",
             timer = 3000,
             timerProgressBar = TRUE

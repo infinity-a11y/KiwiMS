@@ -214,6 +214,7 @@ test_that("the start dialog refuses inputs that share a sample name", {
         dir = shiny::reactive(root),
         targetpath = shiny::reactive(root),
         analysis_name = shiny::reactive("run"),
+        check_files = function() NULL,
         selected = shiny::reactive("folder"),
         use_config = use_config
       ),

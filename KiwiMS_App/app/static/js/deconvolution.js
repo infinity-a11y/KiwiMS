@@ -22,6 +22,14 @@ document.addEventListener('DOMContentLoaded', function () {
   document.body.addEventListener('click', h, true);
 });
 
+// shinyWidgets fails on progress for a bar that is not on the page (before a
+// run's interface is drawn, or after it is gone): such a message is dropped
+$(document).on('shiny:message', function (e) {
+  var custom = e.message.custom || {};
+  var key = 'update-progressBar-shinyWidgets';
+  if (custom[key] && !document.getElementById(custom[key].id)) delete custom[key];
+});
+
 // Plot busy state (see spectrum_busy() in deconvolution_main.R and the
 // overview spectrum in conversion_main.R; loaded for the whole page)
 // The server is done with a figure well before it is on screen: "Show All"

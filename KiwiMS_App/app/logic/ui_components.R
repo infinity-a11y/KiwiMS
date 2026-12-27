@@ -191,6 +191,13 @@ number_field <- function(..., whole = FALSE, optional = FALSE) {
   )$allTags()
 }
 
+# Address of a script or style sheet, new with every change of the file: under
+# the same address the browser goes on with its stored copy after an update
+#' @export
+asset_url <- function(path) {
+  paste0(path, "?v=", unname(tools::md5sum(file.path("app", path))))
+}
+
 # Text ----
 
 # Parameter symbols: sym("k", "inact")

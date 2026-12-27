@@ -125,7 +125,14 @@ box::use(
     ],
   app /
     logic /
-    ui_components[key, save_button, shortcut, status_line, with_spinner]
+    ui_components[
+      asset_url,
+      key,
+      save_button,
+      shortcut,
+      status_line,
+      with_spinner
+    ]
 )
 
 #' @export
@@ -134,7 +141,7 @@ ui <- function(id) {
 
   shiny$tagList(
     shiny$tags$head(
-      shiny$tags$script(src = "static/js/deconvolution.js")
+      shiny$tags$script(src = asset_url("static/js/deconvolution.js"))
     ),
     as_fill_carrier(shiny$div(
       id = ns("deconvolution_ui_container"),
@@ -226,7 +233,7 @@ server <- function(
       continue_conversion = NULL,
       stale_unidec_output = character(0),
       overwrite = character(0),
-      duplicated = "Overwrite Samples"
+      duplicated = "Skip Samples"
     )
 
     # Observers created anew on every deconvolution start, one slot per role.
@@ -2345,6 +2352,7 @@ server <- function(
 
     #### Confirmation modal ----
     shiny$observeEvent(input$deconvolute_start, {
+      deconvolution_sidebar_vars$check_files()
       shiny$showModal(
         shiny$div(
           class = "deconvolute-modal",
@@ -2451,6 +2459,14 @@ server <- function(
       }
 
       if (!is.null(db_path_chk) && file.exists(db_path_chk)) {
+        warnings_list <- c(
+          warnings_list,
+          list(status_line(
+            "warn",
+            "Results are added to the existing database",
+            shiny$tags$b(basename(db_path_chk))
+          ))
+        )
         done_samples <- tryCatch(
           {
             con_w <- DBI::dbConnect(
@@ -2479,8 +2495,7 @@ server <- function(
             list(status_line(
               "warn",
               shiny$tags$b(length(dup_bases)),
-              "sample(s) queried for deconvolution are already present in the",
-              "existing analysis database. Please choose how to proceed:"
+              "sample(s) already in it. Please choose how to proceed:"
             ))
           )
         }
@@ -2519,8 +2534,8 @@ server <- function(
       shiny$radioButtons(
         ns("decon_select"),
         "",
-        choices = c("Overwrite Samples", "Skip Samples"),
-        selected = "Overwrite Samples"
+        choices = c("Skip Samples", "Overwrite Samples"),
+        selected = "Skip Samples"
       )
     })
 
@@ -2759,6 +2774,7 @@ server <- function(
 
     #### Deconvolution start ----
     shiny$observeEvent(input$deconvolute_start_conf, {
+      deconvolution_sidebar_vars$check_files()
       # Hard cap. Continue is disabled over the cap (see message_ui); this is
       # the safety net should it ever be pressed anyway. The dialog stays open
       # and its red line says why, so no toast (it would sit behind the dialog).
@@ -2851,7 +2867,7 @@ server <- function(
 
       # Handle duplicate samples already present (done) in an existing DB
       if (length(reactVars$overwrite) > 0) {
-        choice <- reactVars$duplicated %||% "Overwrite Samples"
+        choice <- reactVars$duplicated %||% "Skip Samples"
         if (choice == "Skip Samples") {
           # Remove already-done samples from the queue
           raw_dirs <- raw_dirs[
