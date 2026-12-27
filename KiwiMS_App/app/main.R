@@ -14,7 +14,9 @@ box::use(
     logic /
     main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
   app / logic / deconvolution_ui[deconv_param_settings, deconvolution_start_ui],
-  app / logic / ui_components[number_field, status_line, with_spinner, workspace],
+  app /
+    logic /
+    ui_components[number_field, status_line, with_spinner, workspace],
   app / logic / update_check[fetch_remote_version, update_state],
   app / view / conversion_main,
   app / view / conversion_sidebar,
@@ -1844,8 +1846,7 @@ ui <- function(id) {
         "Logs",
         log_sidebar$ui(ns("log_sidebar")),
         # A tab per log file of the session (log_view.R)
-        log_view$ui(ns("logs")),
-        icon = shiny$icon("list-check")
+        log_view$ui(ns("logs"))
       ),
       bslib$nav_spacer(),
       bslib$nav_item(
@@ -1972,7 +1973,9 @@ server <- function(id) {
         if (crashed) {
           write_log("Session ended by the error above", level = "ERROR")
         } else {
-          write_log("Session disconnected - server kept running for a reconnect")
+          write_log(
+            "Session disconnected - server kept running for a reconnect"
+          )
         }
         return()
       }
@@ -2065,7 +2068,11 @@ server <- function(id) {
     if (nzchar(crash_tab)) {
       shiny$observe({
         if (identical(input$tabs, crash_tab)) {
-          stop("Simulated error on opening ", crash_tab, " (KIWIMS_TEST_CRASH_TAB)")
+          stop(
+            "Simulated error on opening ",
+            crash_tab,
+            " (KIWIMS_TEST_CRASH_TAB)"
+          )
         }
       })
     }
@@ -2439,7 +2446,7 @@ server <- function(id) {
           )),
           settings_section(
             "general",
-            "General",
+            "General Settings",
             settings_row(
               "Input Path",
               shiny$textInput(
@@ -2472,7 +2479,7 @@ server <- function(id) {
           ),
           settings_section(
             "deconv",
-            "Deconvolution Input Values",
+            "Deconvolution Parameter",
             settings_number(
               "settings_startz",
               "Min. charge state [z]",
@@ -2601,7 +2608,7 @@ server <- function(id) {
           ),
           settings_section(
             "conv",
-            "Conversion Input Values",
+            "Conversion Parameter",
             settings_number(
               "settings_peak_tol",
               "Peak Tolerance [Da]",
@@ -2632,7 +2639,7 @@ server <- function(id) {
           ),
           settings_section(
             "kinetics",
-            "Kinetics",
+            "Kinetics Parameter",
             lapply(kinetics_fields, function(f) {
               settings_number(
                 kinetics_input_id(f),
@@ -3081,14 +3088,22 @@ server <- function(id) {
 
     # The two ends of a range: each passes `check`, and low is below high
     range_feedback <- function(low, high, low_msg, high_msg, check, ...) {
-      field_feedback(low, function(v) {
-        end <- input[[high]]
-        check(v) %||% if (has_value(end) && v >= end) low_msg
-      }, ...)
-      field_feedback(high, function(v) {
-        start <- input[[low]]
-        check(v) %||% if (has_value(start) && v <= start) high_msg
-      }, ...)
+      field_feedback(
+        low,
+        function(v) {
+          end <- input[[high]]
+          check(v) %||% if (has_value(end) && v >= end) low_msg
+        },
+        ...
+      )
+      field_feedback(
+        high,
+        function(v) {
+          start <- input[[low]]
+          check(v) %||% if (has_value(start) && v <= start) high_msg
+        },
+        ...
+      )
     }
 
     whole_from_one <- function(v, unit = "") {

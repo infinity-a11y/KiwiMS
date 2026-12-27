@@ -902,9 +902,20 @@ binding_results_ui <- function(
           report = shiny::uiOutput(ns("sample_report_toggle"), inline = TRUE),
           help = "annotated_spectrum_tooltip_bttn",
           settings = shiny::tagList(
-            input_switch(ns("sample_view_spectrum_fit"), "Fit Mass Range", TRUE),
-            input_switch(ns("sample_view_spectrum_diff"), "Show Distance", TRUE),
-            input_switch(ns("sample_view_spectrum_annotation"), "Annotate Mass"),
+            input_switch(
+              ns("sample_view_spectrum_fit"),
+              "Fit Mass Range",
+              TRUE
+            ),
+            input_switch(
+              ns("sample_view_spectrum_diff"),
+              "Show Distance",
+              TRUE
+            ),
+            input_switch(
+              ns("sample_view_spectrum_annotation"),
+              "Annotate Mass"
+            ),
             input_switch(ns("sample_view_spectrum_unmatched"), "Show Unmatched")
           )
         )
@@ -1075,7 +1086,9 @@ declaration_fileinput <- function(ns, table, locked) {
   # As lock_file_input() does it
   htmltools::tagQuery(file_input)$find(".btn-file")$addClass(
     "custom-disable"
-  )$find("input")$addAttrs(disabled = NA)$resetSelected()$find(".input-group > .form-control")$addClass(
+  )$find("input")$addAttrs(disabled = NA)$resetSelected()$find(
+    ".input-group > .form-control"
+  )$addClass(
     "custom-disable"
   )$allTags()
 }
@@ -1202,7 +1215,15 @@ conversion_declaration_ui <- function(
 # silently hands back the first unit. With `allow_empty` an empty placeholder
 # comes first, which keeps "nothing picked yet" distinguishable from a real
 # choice.
-unit_picker <- function(id, label, units, names, powers, selected, allow_empty) {
+unit_picker <- function(
+  id,
+  label,
+  units,
+  names,
+  powers,
+  selected,
+  allow_empty
+) {
   content <- sprintf(
     "<span class='unit-option'><b>%s</b><i>%s</i><span>%s</span></span>",
     units,
@@ -1267,14 +1288,14 @@ conc_unit_input_ui <- function(
 
 keybind_menu_ui <- shiny::div(
   class = "shortcut-bar",
+  shortcut(key("Enter"), "Confirm / Move Rows"),
   shortcut(key("Ctrl"), "+", key("C"), "Copy"),
   shortcut(key("Ctrl"), "+", key("V"), "Paste"),
   shortcut(key("Ctrl"), "+", key("X"), "Cut"),
   shortcut(key("Ctrl"), "+", key("Z"), "/", key("Y"), "Undo / Redo"),
   shortcut(key("Ctrl"), "+", key("S"), "Save"),
   shortcut(key("←"), key("↑"), key("→"), key("↓"), "Move"),
-  shortcut(key("Tab"), "Move Columns"),
-  shortcut(key("Enter"), "Confirm / Move Rows")
+  shortcut(key("Tab"), "Move Columns")
 )
 
 legend_item <- function(class, description, cell = NULL) {
