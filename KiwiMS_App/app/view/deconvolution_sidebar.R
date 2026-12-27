@@ -334,7 +334,7 @@ server <- function(
       if (is_ms_input(rd)) {
         return(status_line(
           "ok",
-          paste0("Selected input is a valid ", ms_format_label(rd), " sample.")
+          paste0("Selected input is a valid ", ms_format_label(rd), " sample")
         ))
       }
       # Not a sample: a directory to scan, or -- since the picker can now
@@ -344,9 +344,9 @@ server <- function(
       if (!length(inputs)) {
         return(
           if (dir.exists(rd)) {
-            status_line("warn", tags$b("No"), "readable samples in directory.")
+            status_line("warn", tags$b("No"), "readable samples in directory")
           } else {
-            status_line("warn", tags$b("Not"), "a readable sample.")
+            status_line("warn", tags$b("Not"), "a readable sample")
           }
         )
       }
@@ -357,7 +357,7 @@ server <- function(
         status_line(
           "ok",
           tags$b(length(inputs)),
-          paste0("samples in directory (", describe_ms_inputs(inputs), ").")
+          paste0("samples in directory (", describe_ms_inputs(inputs), ")")
         ),
         if (length(dups)) {
           status_line(
@@ -377,16 +377,11 @@ server <- function(
       if (!length(targetpath())) {
         NULL
       } else if (is.null(file)) {
-        status_line("ok", "Database is named after the input.")
+        status_line("ok", "Database is named after the input")
       } else if (isTRUE(chosen()$extend) && file.exists(file)) {
-        status_line("warn", "Adds to this existing database.")
-      } else if (!identical(analysis_name(), wanted_name())) {
-        status_line(
-          "ok",
-          paste0("New database, as ", wanted_name(), ".db already exists.")
-        )
+        status_line("warn", "Adds to this existing database")
       } else {
-        status_line("ok", "New database.")
+        status_line("ok", "New database")
       }
     })
 

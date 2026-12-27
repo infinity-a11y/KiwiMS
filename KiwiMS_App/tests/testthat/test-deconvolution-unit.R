@@ -1279,7 +1279,7 @@ test_that("an existing database is added to only when it is picked", {
     pick_input(d$in1)
     session$flushReact()
     expect_equal(analysis_name(), "in1_2")
-    expect_match(output$targetpath_check$html, "in1.db already exists", fixed = TRUE)
+    expect_match(output$targetpath_check$html, "New database")
 
     # Another folder under the proposed name, which exists there
     expect_equal(proposal(), file.path(d$out, "in1_2.db"))
