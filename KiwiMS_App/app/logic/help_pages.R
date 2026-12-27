@@ -584,10 +584,10 @@ decon_spectrum_page <- function() {
     help_section(
       "Base Configuration",
       shiny::p(
-        "The deconvolution form shows the parameters a binding analysis usually ",
-        "needs. Edit advanced settings adds further UniDec parameters, the ",
-        "last four metrics above among them, and More parameters the rarely ",
-        "changed ones. Each starts from its UniDec default."
+        "The deconvolution form also shows the UniDec parameters a binding ",
+        "analysis rarely needs, the last four metrics above among them. Tick ",
+        "Edit advanced settings to change them. Each starts from its UniDec ",
+        "default."
       ),
       shiny::p(
         "They can also come from a UniDec _conf.dat, the file UniDec writes ",

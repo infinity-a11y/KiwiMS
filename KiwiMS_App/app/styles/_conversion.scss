@@ -109,7 +109,8 @@
   }
 }
 
-// What the check of a table found
+// What the check of a table, or of the deconvolution form, found
+.hint-box,
 [id$="_table_info"] {
   --info: var(--kiwi-mint);
   --info-icon: "\f05a"; // circle-info

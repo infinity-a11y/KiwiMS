@@ -301,7 +301,7 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 })();
 
-// Tab through the deconvolution parameters (Configure Spectrum Deconvolution)
+// Tab through the deconvolution parameters
 // Tab goes from field to field. bslib gives every tooltip trigger (titles,
 // labels, the wrappers of the help and save buttons) its own tabindex="0"
 // when it enters the page, and the buttons are stops of their own, so all of

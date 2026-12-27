@@ -134,7 +134,7 @@
       .result-interface-panel--active
         > .shiny-html-output
         > .toolbar:first-child,
-      .main-card > .card-header
+      .deconvolution-init > .card-body > .toolbar
     ) {
     padding-left: 3rem;
   }
@@ -264,10 +264,6 @@
     min-width: 0;
     white-space: normal;
   }
-}
-
-.workspace .main-card > .card-header {
-  font-size: 1.05rem;
 }
 
 .card-grid {

@@ -1,7 +1,7 @@
 # app/logic/unidec_params.R
 
-# UniDec parameters beyond the twelve KiwiMS sets itself: shown with "Edit
-# advanced settings", and written into the configuration a run imports
+# UniDec parameters beyond the twelve KiwiMS sets itself: editable with
+# "Edit advanced settings", and written into the configuration a run imports
 # (run_conf()). Each was checked to change the result of an intact-protein
 # spectrum with the UniDec version shipped. Left out are the ones that did not
 # (noiseflag, baselineflag, filterwidth, zpsfn), those without a documented
@@ -35,8 +35,8 @@ choice <- function(key, group, label, default, choices, hint) {
 
 on_off <- c("Off" = 0, "On" = 1)
 
-# `key` as in a UniDec conf.dat, `default` UniDec's own. The groups "charge" to
-# "resolution" are cards of the main view, the others sections of the dialog.
+# `key` as in a UniDec conf.dat, `default` UniDec's own. Each group is part of
+# a card of the form (deconvolution_ui.R).
 unidec_param_list <- list(
   number(
     "zzsig", "charge", "Charge smoothing", 1, 0, 100, 0.5,
@@ -69,7 +69,7 @@ unidec_param_list <- list(
   ),
   number(
     "mzbins", "scans", "m/z bin size", 0, 0, 1000, 0.1,
-    "0 = as measured. Data points merged into one for the nonlinear m/z axis, else the bin width in m/z (see m/z axis under More parameters)."
+    "0 = as measured. Data points merged into one for the nonlinear m/z axis, else the bin width in m/z (see m/z axis)."
   ),
   number(
     "mzsig", "resolution", "Peak width [m/z]", 0.85, 0, 100, 0.05,
@@ -86,32 +86,32 @@ unidec_param_list <- list(
     whole = TRUE
   ),
   number(
-    "psig", "Charge assignment", "Point smoothing", 1, 0, 1000, 1,
+    "psig", "assignment", "Point smoothing", 1, 0, 1000, 1,
     "How many neighbouring data points on each side are expected to have the same charge."
   ),
   number(
-    "beta", "Charge assignment", "Artifact suppression", 0, 0, 10000, 10,
+    "beta", "assignment", "Artifact suppression", 0, 0, 10000, 10,
     "Strength of the softmax that favors one charge per data point; 0 = off."
   ),
   number(
-    "nativezlb", "Charge assignment", "Native charge offset, low", -1000, -1000, 1000, 1,
+    "nativezlb", "assignment", "Native charge offset, low", -1000, -1000, 1000, 1,
     "Lowest charge allowed, relative to the charge expected of a native protein of that mass."
   ),
   number(
-    "nativezub", "Charge assignment", "Native charge offset, high", 1000, -1000, 1000, 1,
+    "nativezub", "assignment", "Native charge offset, high", 1000, -1000, 1000, 1,
     "Highest charge allowed, relative to the charge expected of a native protein of that mass."
   ),
   choice(
-    "isotopemode", "Charge assignment", "Isotope distributions", 0,
+    "isotopemode", "assignment", "Isotope distributions", 0,
     c("Off" = 0, "Monoisotopic mass" = 1, "Average mass" = 2),
     "Uses isotope distributions, for isotopically resolved spectra, and which mass is reported."
   ),
   choice(
-    "orbimode", "Charge assignment", "Charge scaling", 0, on_off,
+    "orbimode", "assignment", "Charge scaling", 0, on_off,
     "Scales intensities by 1/z, as detectors that measure image charge (Orbitrap) see higher charges more strongly."
   ),
   choice(
-    "linflag", "Data preparation", "m/z axis", 2,
+    "linflag", "preparation", "m/z axis", 2,
     c(
       "Linear m/z" = 0,
       "Linear resolution" = 1,
@@ -122,37 +122,37 @@ unidec_param_list <- list(
     "How the m/z bin size is applied."
   ),
   number(
-    "intthresh", "Data preparation", "Intensity threshold", 0, 0, 1e9, 0.01,
+    "intthresh", "preparation", "Intensity threshold", 0, 0, 1e9, 0.01,
     "Data points below are left out; relative to the tallest while intensities are normalized."
   ),
   number(
-    "reductionpercent", "Data preparation", "Data reduction [%]", 0, 0, 99, 1,
+    "reductionpercent", "preparation", "Data reduction [%]", 0, 0, 99, 1,
     "Removes this share of the data points, the least intense first."
   ),
   choice(
-    "datanorm", "Data preparation", "Normalize intensities", 1, on_off,
+    "datanorm", "preparation", "Normalize intensities", 1, on_off,
     "Scales the m/z spectrum to a maximum of 1."
   ),
   number(
-    "accvol", "Data preparation", "Acceleration voltage [kV]", 0, 0, 100, 0.1,
+    "accvol", "preparation", "Acceleration voltage [kV]", 0, 0, 100, 0.1,
     "Corrects for the detector efficiency of a Q-ToF; 0 = no correction."
   ),
   choice(
-    "poolflag", "Mass spectrum", "m/z to mass", 2,
+    "poolflag", "spectrum", "m/z to mass", 2,
     c("Integrate" = 0, "Interpolate" = 1, "Smart" = 2),
     "How the m/z axis is transformed into the mass axis."
   ),
   choice(
-    "rawflag", "Mass spectrum", "Peaks of the spectrum", 0,
+    "rawflag", "spectrum", "Peaks of the spectrum", 0,
     c("Profile" = 0, "Centroid" = 1),
     "With the expected peak shape, or as the bare result of the deconvolution."
   ),
   number(
-    "peakshapeinflate", "Mass spectrum", "Peak width factor", 1, 0.1, 100, 0.1,
+    "peakshapeinflate", "spectrum", "Peak width factor", 1, 0.1, 100, 0.1,
     "Widens the expected peak for the deconvolution only."
   ),
   choice(
-    "normthresh", "Mass spectrum", "Relative peak threshold", 1, on_off,
+    "normthresh", "spectrum", "Relative peak threshold", 1, on_off,
     "Whether the peak threshold is relative to the tallest peak."
   )
 )

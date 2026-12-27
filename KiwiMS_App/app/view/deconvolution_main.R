@@ -109,8 +109,7 @@ box::use(
       deconvolution_results_ui,
       deconvolution_init_ui,
       deconv_param_defaults,
-      deconv_param_settings,
-      unidec_params_dialog
+      deconv_param_settings
     ],
   app /
     logic /
@@ -630,8 +629,8 @@ server <- function(
     # stored one, unless another was loaded for this session
     unidec_conf <- shiny$reactiveVal(shiny$isolate(stored_unidec_conf()))
 
-    # The parameters of unidec_params.R. Kept here and not read from the
-    # inputs, as those of the dialog exist only while it is open.
+    # The parameters of unidec_params.R. Kept here, as the inputs
+    # are gone during a run.
     unidec <- shiny$reactiveVal(unidec_values(
       conf_values(shiny$isolate(unidec_conf())$lines),
       read_user_settings()$deconv_unidec
@@ -693,11 +692,6 @@ server <- function(
       })
     })
 
-    shiny$observeEvent(
-      input$more_params,
-      shiny$showModal(unidec_params_dialog(ns, unidec()))
-    )
-
     # A refused file leaves the configuration as it was, but its name in the
     # file input
     conf_refused <- shiny$reactiveVal(0L)
@@ -724,8 +718,8 @@ server <- function(
             placeholder = conf$name %||% "None"
           ),
           paste(
-            "Optional _conf.dat of UniDec, for its parameters under Edit",
-            "advanced settings. The ranges, the peak parameters and the sample",
+            "Optional _conf.dat of UniDec, for the advanced",
+            "settings. The ranges, the peak parameters and the sample",
             "rate stay as set here."
           ),
           placement = "bottom"
@@ -912,32 +906,39 @@ server <- function(
       NULL
     })
 
-    ### Analysis name path feedback ----
-    output$analysis_name_feedback <- shiny$renderUI({
+    ### Hint above the form ----
+    # Styled as the hints of the declaration tables, see table_info()
+    output$start_hint <- shiny$renderUI({
       msg <- deconv_validation_msg()
-
       if (!is.null(msg)) {
-        return(status_line("warn", msg))
+        # A missing input is the next step, anything else a problem
+        next_step <- grepl("^(Select|Enter) an ", msg)
+        return(shiny$div(
+          class = paste("hint-box", if (!next_step) "table-info-red"),
+          shiny$span(title = msg, msg)
+        ))
       }
 
-      # All valid — show DB file path feedback
-      target <- deconvolution_sidebar_vars$targetpath()
-      full_path <- file.path(target, paste0(analysis_name(), ".db"))
-
-      db_exists <- file.exists(full_path)
+      full_path <- file.path(
+        deconvolution_sidebar_vars$targetpath(),
+        paste0(analysis_name(), ".db")
+      )
       shiny$div(
-        shiny$div(
-          class = "small fst-italic",
-          if (db_exists) {
-            "Will extend existing analysis:"
-          } else {
-            "Will be saved as:"
-          }
-        ),
-        shiny$tags$pre(
-          class = "border border-success rounded p-1",
-          title = full_path,
-          full_path
+        class = "hint-box table-info-green",
+        tooltip(
+          shiny$span(
+            class = "has-hint",
+            tabindex = "0",
+            if (file.exists(full_path)) {
+              "Ready to start \u2013 will extend"
+            } else {
+              "Ready to start \u2013 will be saved as"
+            },
+            basename(full_path)
+          ),
+          full_path,
+          placement = "bottom",
+          options = list(customClass = "tooltip-wide")
         )
       )
     })
@@ -1303,7 +1304,7 @@ server <- function(
     )
     shiny$outputOptions(
       output,
-      "analysis_name_feedback",
+      "start_hint",
       suspendWhenHidden = FALSE
     )
 

@@ -1078,7 +1078,7 @@ test_that("Start needs a valid analysis name, and shows the one it will use", {
     session$setInputs(analysis_name = " my run ")
     expect_null(deconv_validation_msg())
     expect_match(
-      as.character(output$analysis_name_feedback$html),
+      as.character(output$start_hint$html),
       "/my run.db",
       fixed = TRUE
     )
