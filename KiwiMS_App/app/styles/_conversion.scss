@@ -126,7 +126,7 @@
   background: rgb(20 21 31 / 80%);
   font-size: 0.85rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.6; // the cut-off text keeps the tails of its letters
   color: #fff;
 
   &::before {

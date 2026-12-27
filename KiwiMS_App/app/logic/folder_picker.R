@@ -53,6 +53,23 @@ folder_dialog_available <- function() {
     (nzchar(dialog_exe_path()) || file.exists(script_path()))
 }
 
+# Opens a folder in Explorer. Windows leaves the window of a background process
+# behind the browser, so KiwiMS.FolderDialog.exe then lifts it above; without
+# the exe it stays behind.
+#' @export
+open_folder <- function(dir) {
+  if (.Platform$OS.type != "windows") {
+    return(utils::browseURL(dir))
+  }
+  shell.exec(dir)
+  exe <- dialog_exe_path()
+  if (nzchar(exe)) {
+    # cleanup: it outlives this call, and must not be killed by the next gc()
+    try(process$new(exe, c("--raise", dir), cleanup = FALSE), silent = TRUE)
+  }
+  invisible(NULL)
+}
+
 # "OK\n<path>" or "CANCEL", UTF-8 without BOM. Paths here routinely carry
 # umlauts, so the connection has to be opened with an explicit encoding.
 read_result <- function(out) {

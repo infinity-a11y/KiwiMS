@@ -59,6 +59,7 @@ box::use(
     logic /
     helper_functions[config_mass_range, get_kiwims_version],
   app / logic / help_modal[bind_help],
+  app / logic / folder_picker[open_folder],
   app / logic / help_pages[deconvolution_help],
   app / logic / plot_download[setup_plot_dl],
   app / logic / report[report_server, report_toggle],
@@ -979,11 +980,7 @@ server <- function(
     shiny$observeEvent(input$open_dest, {
       dest <- analysis_dest()
       if (!is.null(dest) && dir.exists(dest)) {
-        if (.Platform$OS.type == "windows") {
-          shell.exec(dest)
-        } else {
-          utils::browseURL(dest)
-        }
+        open_folder(dest)
       }
     })
 
