@@ -13,7 +13,14 @@ box::use(
   app / logic / report[report_toggle],
   app /
     logic /
-    ui_components[card_grid, panel, result_card, save_button, sidebar_section],
+    ui_components[
+      card_grid,
+      number_field,
+      panel,
+      result_card,
+      save_button,
+      sidebar_section,
+    ],
   app / logic / unidec_params[unidec_params],
   app / logic / user_settings[read_user_settings],
 )
@@ -79,13 +86,16 @@ unidec_rows <- function(ns, group, values) {
     function(p) {
       id <- paste0("ud_", p$key)
       field <- if (is.null(p$choices)) {
-        shiny$numericInput(
+        # Blank is UniDec's default
+        number_field(
           ns(id),
           NULL,
           value = values[[p$key]],
           min = p$min,
           max = p$max,
-          step = p$step
+          step = p$step,
+          whole = p$whole,
+          optional = TRUE
         )
       } else {
         shiny$selectInput(
@@ -146,13 +156,15 @@ deconvolution_init_ui <- function(ns, values = NULL, unidec) {
       ns,
       id,
       label,
-      shiny$numericInput(
+      number_field(
         ns(id),
         NULL,
         value = defaults[[id]],
         min = min,
         max = max,
-        step = step
+        step = step,
+        whole = id %in% c("startz", "endz", "peakwindow"),
+        optional = id %in% c("time_start", "time_end")
       ),
       advanced = advanced
     )

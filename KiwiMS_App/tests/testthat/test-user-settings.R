@@ -249,6 +249,19 @@ test_that("an unusable stored threshold falls back to the built-in value", {
   expect_equal(ks$ki_max_rel_se, 0.5)
 })
 
+# ---- Limits -------------------------------------------------------------------
+
+test_that("a stored value outside its limits is read as the limit", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  update_user_setting("max_multiples", 500)
+  update_user_setting("deconv_massbins", 0)
+  s <- read_user_settings()
+  expect_equal(s$max_multiples, 20)
+  expect_equal(s$deconv_massbins, 0.1)
+  expect_true(is.na(s$deconv_time_start))
+  expect_equal(s$peak_tolerance, 3)
+})
+
 # ---- Profiles ---------------------------------------------------------------
 
 # write_legacy_settings(): a settings file as releases before profiles wrote it

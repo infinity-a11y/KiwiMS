@@ -180,6 +180,17 @@ save_button <- function(ns, id) {
   )
 }
 
+# numericInput() whose limits also hold for typed and pasted values
+# (static/js/number_limits.js). `whole` rounds to whole numbers; a field left
+# blank gets its last value back unless `optional`.
+#' @export
+number_field <- function(..., whole = FALSE, optional = FALSE) {
+  htmltools::tagQuery(shiny$numericInput(...))$find("input")$addAttrs(
+    `data-whole` = if (whole) NA,
+    `data-optional` = if (optional) NA
+  )$allTags()
+}
+
 # Text ----
 
 # Label of an input with the buttons that belong to it at its right end

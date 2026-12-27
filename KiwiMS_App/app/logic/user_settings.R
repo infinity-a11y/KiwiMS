@@ -78,6 +78,34 @@ get_default_user_settings <- function() {
   )
 }
 
+# Limits of the numbers above, as in the forms. Applied on reading, for values
+# stored by a release that did not check them.
+setting_limits <- list(
+  peak_tolerance = c(0, 20),
+  max_multiples = c(1, 20),
+  deconv_startz = c(1, 200),
+  deconv_endz = c(1, 200),
+  deconv_minmz = c(1, 1e5),
+  deconv_maxmz = c(1, 1e5),
+  deconv_masslb = c(1, 2e6),
+  deconv_massub = c(1, 2e6),
+  deconv_time_start = c(0, 100),
+  deconv_time_end = c(0, 100),
+  deconv_peakwindow = c(1, 500),
+  deconv_peakthresh = c(0, 1),
+  deconv_massbins = c(0.1, 10)
+)
+
+within_limits <- function(s) {
+  for (key in names(setting_limits)) {
+    v <- s[[key]]
+    if (is.numeric(v)) {
+      s[[key]] <- pmin(pmax(v, setting_limits[[key]][1]), setting_limits[[key]][2])
+    }
+  }
+  s
+}
+
 # The thresholds of kinetics_settings the analyst may change, without the
 # kinetics_ prefix they carry in the settings file
 kinetics_setting_names <- c(
@@ -435,7 +463,7 @@ read_user_settings <- function(profile = NULL) {
       logical(1L)
     )
   ]
-  utils::modifyList(get_default_user_settings(), stored)
+  within_limits(utils::modifyList(get_default_user_settings(), stored))
 }
 
 #' @export

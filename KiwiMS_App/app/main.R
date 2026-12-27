@@ -14,7 +14,7 @@ box::use(
     logic /
     main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
   app / logic / deconvolution_ui[deconv_param_settings, deconvolution_start_ui],
-  app / logic / ui_components[status_line, with_spinner, workspace],
+  app / logic / ui_components[number_field, status_line, with_spinner, workspace],
   app / logic / update_check[fetch_remote_version, update_state],
   app / view / conversion_main,
   app / view / conversion_sidebar,
@@ -206,6 +206,13 @@ ui <- function(id) {
       shiny$tags$script(
         src = paste0(
           "static/js/hold.js?v=",
+          get_kiwims_version()["version"]
+        )
+      ),
+      # Limits of the number fields for typed and pasted values
+      shiny$tags$script(
+        src = paste0(
+          "static/js/number_limits.js?v=",
           get_kiwims_version()["version"]
         )
       ),
@@ -2348,10 +2355,19 @@ server <- function(id) {
       )
     }
 
-    settings_number <- function(id, label, value, min, max, step, tip = NULL) {
+    settings_number <- function(
+      id,
+      label,
+      value,
+      min,
+      max,
+      step,
+      tip = NULL,
+      ...
+    ) {
       settings_row(
         label,
-        shiny$numericInput(ns(id), NULL, value, min, max, step),
+        number_field(ns(id), NULL, value, min, max, step, ...),
         paste0(id, "_feedback"),
         tip
       )
@@ -2463,7 +2479,8 @@ server <- function(id) {
               us$deconv_startz,
               min = 1,
               max = 200,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_number(
               "settings_endz",
@@ -2471,7 +2488,8 @@ server <- function(id) {
               us$deconv_endz,
               min = 1,
               max = 200,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_number(
               "settings_minmz",
@@ -2479,7 +2497,8 @@ server <- function(id) {
               us$deconv_minmz,
               min = 1,
               max = 100000,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_number(
               "settings_maxmz",
@@ -2487,7 +2506,8 @@ server <- function(id) {
               us$deconv_maxmz,
               min = 1,
               max = 100000,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_number(
               "settings_masslb",
@@ -2495,7 +2515,8 @@ server <- function(id) {
               us$deconv_masslb,
               min = 1,
               max = 2000000,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_number(
               "settings_massub",
@@ -2503,7 +2524,8 @@ server <- function(id) {
               us$deconv_massub,
               min = 1,
               max = 2000000,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_number(
               "settings_time_start",
@@ -2512,7 +2534,8 @@ server <- function(id) {
               min = 0,
               max = 100,
               step = 0.05,
-              tip = "Default start of the retention time window that is summed for deconvolution. Leave blank to read from the first scan."
+              tip = "Default start of the retention time window that is summed for deconvolution. Leave blank to read from the first scan.",
+              optional = TRUE
             ),
             settings_number(
               "settings_time_end",
@@ -2521,7 +2544,8 @@ server <- function(id) {
               min = 0,
               max = 100,
               step = 0.05,
-              tip = "Default end of the retention time window that is summed for deconvolution. Leave blank to read to the last scan."
+              tip = "Default end of the retention time window that is summed for deconvolution. Leave blank to read to the last scan.",
+              optional = TRUE
             ),
             settings_number(
               "settings_peakwindow",
@@ -2529,7 +2553,8 @@ server <- function(id) {
               us$deconv_peakwindow,
               min = 1,
               max = 500,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_row(
               "Peak normalization",
@@ -2591,7 +2616,8 @@ server <- function(id) {
               us$max_multiples,
               min = 1,
               max = 20,
-              step = 1
+              step = 1,
+              whole = TRUE
             ),
             settings_row(
               "Preferred Assignment",
@@ -2615,7 +2641,8 @@ server <- function(id) {
                 f$min,
                 f$max,
                 f$step,
-                f$tip
+                f$tip,
+                whole = f$integer
               )
             })
           ),
@@ -3274,6 +3301,25 @@ server <- function(id) {
         text = NULL,
         type = "success",
         timer = 3000,
+      # A folder that is not there; one stored before may be offline for now
+      paths <- c(
+        settings_input_path_picked(),
+        settings_dest_picked()
+      )
+      stored <- c(read_user_settings()$deconv_input_dir, dest_settings()$path)
+      bad <- nzchar(paths) &
+        paths != stored &
+        (!dir.exists(paths) | c(has_ms_extension(paths[1]), FALSE))
+      if (any(bad)) {
+        show_toast(
+          title = "Not saved: check the folder paths.",
+          text = NULL,
+          type = "error",
+          timer = 4000,
+          timerProgressBar = TRUE
+        )
+        return()
+      }
         timerProgressBar = TRUE
       )
     })

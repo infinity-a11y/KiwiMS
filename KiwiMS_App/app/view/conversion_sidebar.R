@@ -33,6 +33,7 @@ box::use(
     ui_components[
       help_button,
       label_with_tools,
+      number_field,
       save_button,
       sidebar_section,
       workspace_sidebar,
@@ -118,7 +119,7 @@ server <- function(
 
       sidebar_section(
         "Binding Analysis",
-        shiny::numericInput(
+        number_field(
           ns("peak_tolerance"),
           setting_label(
             "Peak Tolerance [Da]",
@@ -130,7 +131,7 @@ server <- function(
           max = 20,
           step = 0.1
         ),
-        shiny::numericInput(
+        number_field(
           ns("max_multiples"),
           setting_label(
             "Max. Stoichiometry",
@@ -140,7 +141,8 @@ server <- function(
           value = mm_default,
           min = 1,
           max = 20,
-          step = 1
+          step = 1,
+          whole = TRUE
         ),
         # Same bootstrap-select picker as the unit selectors of the Samples
         # table (conc_unit_input_ui())
