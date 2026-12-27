@@ -610,6 +610,26 @@ test_that("many compounds on the batch heatmap: labelled tiles, one legend group
   expect_identical(base[[1]]$hoverinfo, "text")
 })
 
+test_that("few levels go in the row under the plate, many beside it", {
+  legends <- function(n_groups) {
+    hs <- stats_table(n_groups = n_groups, n = 30)
+    built <- plotly::plotly_build(batch_plate_heatmap(hs, "Compound", key = color_key(hs)))
+    of_level <- Filter(function(t) grepl("^level-", t$legendgroup %||% ""), built$x$data)
+    unique(vapply(of_level, function(t) t[["legend"]] %||% "legend", ""))
+  }
+  # Tiles and chips alike: a chip only hides the traces of its own legend
+  expect_equal(legends(10), "legend2")
+  expect_equal(legends(11), "legend")
+
+  orientation <- function(n_groups) {
+    hs <- stats_table(n_groups = n_groups, n = 30)
+    p <- plotly::plotly_build(stats_scatter(hs, group_by = "Compound", key = color_key(hs)))
+    p$x$layout$legend$orientation %||% "v"
+  }
+  expect_equal(orientation(10), "h")
+  expect_equal(orientation(11), "v")
+})
+
 test_that("the batch heatmap draws the whole 96- or 384-well plate", {
   plate_dims <- function(hs) {
     built <- plotly::plotly_build(
@@ -664,7 +684,8 @@ test_that("the batch heatmap keys the well states in a row under the plate", {
   hs$`Measured Mw Protein [Da]`[12] <- NA
   p <- batch_plate_heatmap(hs, "Compound", key = color_key(hs))
   built <- plotly::plotly_build(p)$x
-  keys <- Filter(function(t) identical(t$legend, "legend2"), built$data)
+  is_level <- function(t) grepl("^level-", t$legendgroup %||% "")
+  keys <- Filter(function(t) identical(t[["legend"]], "legend2") && !is_level(t), built$data)
   expect_equal(
     vapply(keys, `[[`, "", "name"),
     c("No Protein", "No Binding", "Empty")
@@ -675,9 +696,13 @@ test_that("the batch heatmap keys the well states in a row under the plate", {
   expect_equal(anyDuplicated(groups), 0)
   expect_true(all(startsWith(groups, legend_key_group(""))))
   expect_identical(built$layout$legend2$orientation, "h")
-  # The levels keep the legend beside the plate
-  levels_ <- Filter(function(t) grepl("^level-", t$legendgroup %||% ""), built$data)
-  expect_false(any(vapply(levels_, function(t) identical(t$legend, "legend2"), TRUE)))
+  # A few levels share the row and come first
+  chips <- Filter(function(t) is_level(t) && isTRUE(t$showlegend), built$data)
+  expect_true(all(vapply(chips, function(t) identical(t[["legend"]], "legend2"), TRUE)))
+  expect_lt(
+    max(vapply(chips, `[[`, 0, "legendrank")),
+    min(vapply(keys, `[[`, 0, "legendrank"))
+  )
   # plate_heatmap.js fits the plate in the app, told the plate's size
   hook <- p$jsHooks$render[[1]]
   expect_match(hook$code, "kiwiMS_fitPlate")

@@ -13,6 +13,7 @@
 # report_deconvolution.R and report_conversion.R.
 
 box::use(
+  bslib[tooltip],
   htmltools[htmlEscape],
   jsonlite[toJSON],
   shiny,
@@ -440,7 +441,7 @@ report_elements <- function(...) {
 # The toggle of a card header that includes the card in the report. NULL when
 # the reports do not know the element.
 #' @export
-report_toggle <- function(ns, id) {
+report_toggle <- function(ns, id, label = NULL) {
   on <- mark_store()[[ns(id)]]
   if (is.null(on)) {
     return(NULL)
@@ -448,13 +449,17 @@ report_toggle <- function(ns, id) {
   bslib::tooltip(
     shiny$tags$button(
       type = "button",
-      class = "btn icon-button report-toggle",
+      class = paste(
+        "btn report-toggle",
+        if (is.null(label)) "icon-button" else "btn-default btn-sm"
+      ),
       `data-report` = ns(id),
       `data-ns` = ns(""),
       `aria-pressed` = tolower(on),
       `aria-label` = "Include in report",
       shiny$icon("file-circle-check"),
-      shiny$icon("file-circle-xmark")
+      shiny$icon("file-circle-xmark"),
+      label
     ),
     "Include in Report",
     placement = "top"
@@ -622,25 +627,34 @@ report_server <- function(
                   placeholder = "Optional, shown below the title"
                 )
               ),
-              element_choices(ns, elements, marks, reasons),
-              lapply(names(pick_lists), function(name) {
-                pick <- pick_lists[[name]]
-                pickerInput(
-                  ns(paste0("report_pick_", name)),
-                  pick$label,
-                  choices = pick$choices,
-                  selected = picked_now(name, pick),
-                  multiple = TRUE,
-                  options = pickerOptions(
-                    actionsBox = TRUE,
-                    liveSearch = length(pick$choices) > 10,
-                    selectedTextFormat = "count > 2",
-                    countSelectedText = "{0} of {1} selected",
-                    noneSelectedText = "None",
-                    size = 8
+              element_choices(
+                ns,
+                elements,
+                marks,
+                reasons,
+                lapply(names(pick_lists), function(name) {
+                  pick <- pick_lists[[name]]
+                  shiny$tags$fieldset(
+                    class = "report-pick",
+                    shiny$tags$legend(shiny$div(class = "report-choice", pick$label)),
+                    pickerInput(
+                      ns(paste0("report_pick_", name)),
+                      NULL,
+                      choices = pick$choices,
+                      selected = picked_now(name, pick),
+                      multiple = TRUE,
+                      options = pickerOptions(
+                        actionsBox = TRUE,
+                        liveSearch = length(pick$choices) > 10,
+                        selectedTextFormat = "count > 2",
+                        countSelectedText = "{0} of {1} selected",
+                        noneSelectedText = "None",
+                        size = 8
+                      )
+                    )
                   )
-                )
-              })
+                })
+              )
             ),
             shiny$div(
               class = "report-progress",
@@ -672,7 +686,12 @@ report_server <- function(
             footer_button("options", shiny$modalButton("Dismiss")),
             footer_button(
               "options",
-              shiny$actionButton(ns("report_generate"), "Create", class = "btn-primary")
+              shiny$actionButton(
+                ns("report_generate"),
+                "Create",
+                class = "btn-primary",
+                `data-hold` = "report"
+              )
             ),
             footer_button(
               "running",
@@ -685,7 +704,12 @@ report_server <- function(
             ),
             footer_button(
               "done",
-              shiny$actionButton(ns("report_open"), "Open", class = "btn-primary")
+              shiny$actionButton(
+                ns("report_open"),
+                "Open",
+                class = "btn-primary",
+                `data-hold` = "report"
+              )
             )
           )
         )
@@ -795,6 +819,14 @@ report_server <- function(
           # Set as HTML by the progress bar
           title = esc(label)
         )
+        # Nothing to cancel any more: blocked until the file is there, see
+        # "kiwi-report-state"
+        if (value == 100) {
+          session$sendCustomMessage(
+            "kiwi-hold",
+            list(name = "report", wait = TRUE)
+          )
+        }
       },
       done = function(sections, failed) {
         file <- tempfile("KiwiMS_report_", fileext = ".html")
@@ -873,20 +905,37 @@ footer_button <- function(state, button) {
 }
 
 # The elements as check boxes, by group. They and the toggles of the card
-# headers set the same mark (static/js/report.js).
-element_choices <- function(ns, elements, marks, reasons) {
+# headers set the same mark (static/js/report.js). One line each; what an
+# element shows, or why it cannot be included, is in its tooltip. `picks` are
+# further cells after the groups.
+element_choices <- function(ns, elements, marks, reasons, picks = NULL) {
   groups <- unique(elements$group)
   shiny$div(
     class = "report-elements",
     lapply(groups, function(group) {
       rows <- elements[elements$group == group, ]
+      usable <- setdiff(rows$id, names(reasons))
+      marked <- vapply(usable, function(id) isTRUE(marks[[ns(id)]]), TRUE)
       shiny$tags$fieldset(
-        shiny$tags$legend(group),
+        # Ticks or clears the whole group; report.js keeps it up to date
+        shiny$tags$legend(shiny$tags$label(
+          class = "report-choice",
+          shiny$tags$input(
+            type = "checkbox",
+            class = "report-check-all",
+            `aria-label` = paste("All of", group),
+            checked = if (length(usable) && all(marked)) NA,
+            disabled = if (!length(usable)) NA
+          ),
+          group
+        )),
         lapply(seq_len(nrow(rows)), function(i) {
           id <- rows$id[i]
           off <- id %in% names(reasons)
-          shiny$tags$label(
+          hint <- if (off) reasons[[id]] else rows$hint[i]
+          choice <- shiny$tags$label(
             class = if (off) "report-choice off" else "report-choice",
+            tabindex = "-1", # the check box is the tab stop
             shiny$tags$input(
               type = "checkbox",
               class = "report-check",
@@ -895,17 +944,17 @@ element_choices <- function(ns, elements, marks, reasons) {
               checked = if (!off && isTRUE(marks[[ns(id)]])) NA,
               disabled = if (off) NA
             ),
-            shiny$span(
-              shiny$HTML(rows$label[i]),
-              # An element without a hint of its own keeps the plain label
-              (function(hint) {
-                if (!is.na(hint)) shiny$tags$small(shiny$HTML(hint))
-              })(if (off) reasons[[id]] else rows$hint[i])
-            )
+            shiny$span(shiny$HTML(rows$label[i]))
           )
+          if (is.na(hint)) {
+            choice
+          } else {
+            tooltip(choice, shiny$HTML(hint), placement = "top")
+          }
         })
       )
-    })
+    }),
+    picks
   )
 }
 

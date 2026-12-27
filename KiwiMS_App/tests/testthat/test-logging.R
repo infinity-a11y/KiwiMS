@@ -144,16 +144,21 @@ test_that("Load more on the Logs tab adds lines to the log it was clicked in", {
   box::use(app/view/log_view, app/logic/logging[get_session_dir])
   # The session folder of the test process: in the real log folder unless the
   # tests were started with LOCALAPPDATA elsewhere, so nothing is written
+  allowed <- NULL
   buttons <- list(
     refresh = shiny::reactive(NULL),
     copy = shiny::reactive(NULL),
-    show_file = shiny::reactive(NULL)
+    show_file = shiny::reactive(NULL),
+    allow = function(written) allowed <<- written
   )
   shiny::testServer(
     log_view$server,
     args = list(active_tab_reactive = shiny::reactive("Logs"), log_buttons = buttons),
     {
       session$flushReact()
+      # The test process writes no console log to copy or open
+      session$setInputs(log_file = "console")
+      expect_false(allowed)
       expect_equal(lines_shown("console"), 500)
       session$setInputs(load_more = "console")
       expect_equal(lines_shown("console"), 1000)

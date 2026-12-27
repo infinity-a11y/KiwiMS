@@ -105,6 +105,14 @@ test_that("the protocol log keeps its warnings but no other markup", {
   ))
   expect_false(grepl("<script|<span onclick", html))
   expect_match(html, '<span class="log-warn">careful</span>', fixed = TRUE)
+  # The rate constants with subscripts, not a name that reads like one
+  expect_equal(
+    log_html("KI = 2<br>KI ± ≤ 50 %<br>kinact/KI = 1<br>Sample KI-7 of KI"),
+    paste0(
+      "K<sub>I</sub> = 2\nK<sub>I</sub> ± ≤ 50 %\n",
+      "k<sub>inact</sub>/K<sub>I</sub> = 1\nSample KI-7 of KI"
+    )
+  )
 })
 
 # A run database of three deconvoluted samples and a failed one

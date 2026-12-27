@@ -31,6 +31,7 @@ box::use(
   app / logic / conversion_constants[run_limits],
   app / logic / ms_formats[ms_sample_base],
   app / logic / palette[ramp_colorscale, status_colors],
+  app / logic / unidec_params[conf_values, unidec_labels],
 )
 
 # db_with_retry(): BEGIN IMMEDIATE + body + COMMIT with R-level retry ----
@@ -1168,13 +1169,13 @@ decon_planned_samples <- function(queried, db_path = NULL) {
 #' @export
 analysis_name_problem <- function(name) {
   if (length(name) != 1L || is.na(name) || !nzchar(trimws(name))) {
-    return("Enter an analysis name ...")
+    return("Select an output file to start ...")
   }
   if (grepl('[<>:"/\\\\|?*[:cntrl:]]', name)) {
-    return('Analysis name must not contain < > : " / \\ | ? * ...')
+    return('Database name must not contain < > : " / \\ | ? * ...')
   }
   if (grepl("[. ]$", name)) {
-    return("Analysis name must not end with a dot or a space ...")
+    return("Database name must not end with a dot or a space ...")
   }
   # Device names stay reserved with an extension ("NUL.db", "nul.x.db")
   if (
@@ -1184,9 +1185,24 @@ analysis_name_problem <- function(name) {
       ignore.case = TRUE
     )
   ) {
-    return("Analysis name is reserved by Windows ...")
+    return("Database name is reserved by Windows ...")
   }
   NULL
+}
+
+# free_analysis_name(): `name`, or the first of name_2, name_3 ... whose
+# database is not in `folder` yet ----
+#' @export
+free_analysis_name <- function(name, folder) {
+  candidate <- name
+  n <- 1L
+  while (
+    length(folder) && file.exists(file.path(folder, paste0(candidate, ".db")))
+  ) {
+    n <- n + 1L
+    candidate <- paste0(name, "_", n)
+  }
+  candidate
 }
 
 # decon_sample_cap_message(): Start-dialog line for a run over the cap ----
@@ -3700,9 +3716,10 @@ mean_decon_metrics <- function(rows) {
 # `params` is the one-row data.frame of the start form's values the run was
 # launched with (config$params in deconvolution_main.R), so it holds for
 # every spectrum of the run. Labelled and grouped as the start form shows
-# them. Returns data.frame(Parameter, Value).
+# them. Returns data.frame(Parameter, Value). `brief` counts the further UniDec
+# parameters changed instead of listing them, for the room beside a spectrum.
 #' @export
-decon_param_rows <- function(params) {
+decon_param_rows <- function(params, brief = FALSE) {
   if (is.null(params) || !is.data.frame(params) || nrow(params) == 0) {
     return(data.frame(Parameter = character(0), Value = character(0)))
   }
@@ -3761,13 +3778,30 @@ decon_param_rows <- function(params) {
   # The rest of UniDec's parameters came from a base configuration, if the run
   # had one; name it so the table says where the values not listed above are
   # from (user_settings.R).
-  conf <- as.character(params[["conf_file"]][1])
+  conf <- as.character((params[["conf_name"]] %||% params[["conf_file"]])[1])
   if (length(conf) == 1L && !is.na(conf) && nzchar(conf)) {
     rows <- rbind(
       rows,
       data.frame(
         Parameter = "Base Configuration",
         Value = basename(conf),
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+  # Further UniDec parameters that differ from its defaults
+  extra <- unidec_labels(conf_values(
+    strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
+  ))
+  if (brief && length(extra)) {
+    extra <- c("Further Parameters" = paste(length(extra), "changed"))
+  }
+  if (length(extra)) {
+    rows <- rbind(
+      rows,
+      data.frame(
+        Parameter = names(extra),
+        Value = unname(extra),
         stringsAsFactors = FALSE
       )
     )

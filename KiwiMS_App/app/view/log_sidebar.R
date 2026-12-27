@@ -1,22 +1,27 @@
 # app/view/log_sidebar.R
 
 box::use(
+  bslib[tooltip],
   shiny[
     actionButton,
+    actionLink,
     div,
     icon,
     moduleServer,
     NS,
-    p,
+    observeEvent,
     reactiveValues,
     reactive,
     renderText,
     span,
     verbatimTextOutput,
+    withReactiveDomain,
   ],
+  shinyjs[toggleState],
 )
 
 box::use(
+  app / logic / folder_picker[open_folder],
   app / logic / logging[get_session_dir, get_session_id, get_session_start],
   app / logic / ui_components[sidebar_section, workspace_sidebar],
 )
@@ -53,8 +58,17 @@ ui <- function(id) {
     ),
     sidebar_section(
       "Session Folder",
-      p(class = "small text-muted mb-0", "The logs of this session"),
-      div(class = "path-field", verbatimTextOutput(ns("log_dir_display")))
+      div(class = "path-field", verbatimTextOutput(ns("log_dir_display"))),
+      tooltip(
+        actionLink(
+          ns("open_log_dir"),
+          "Open Folder",
+          icon = icon("folder-open"),
+          class = "small"
+        ),
+        "Click to open in File Explorer",
+        placement = "bottom"
+      )
     )
   )
 }
@@ -64,6 +78,12 @@ server <- function(id) {
   moduleServer(id, function(input, output, session) {
     output$log_dir_display <- renderText({
       normalizePath(get_session_dir(), winslash = "\\", mustWork = FALSE)
+    })
+
+    observeEvent(input$open_log_dir, {
+      if (dir.exists(get_session_dir())) {
+        open_folder(get_session_dir())
+      }
     })
 
     refresh_logs <- reactive({
@@ -79,7 +99,15 @@ server <- function(id) {
     reactiveValues(
       refresh = refresh_logs,
       copy = copy_logs,
-      show_file = reactive(input$show_log_file)
+      show_file = reactive(input$show_log_file),
+      # Both need a written log
+      allow = function(written) {
+        # Called by log_view.R, whose ids the buttons are not among
+        withReactiveDomain(session, {
+          toggleState("copy_logs", written)
+          toggleState("show_log_file", written)
+        })
+      }
     )
   })
 }

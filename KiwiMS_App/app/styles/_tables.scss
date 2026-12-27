@@ -134,13 +134,16 @@
 }
 
 // Value as a bar in its cell
-.bar-chart-col {
-  min-width: 3rem;
-}
-
 .bar-chart-bar {
+  // Twice a "100.0" with its padding: either half of the bar holds the number
+  // (see chart_js), however narrow the column
+  --bar-label: calc(5ch + 0.5rem);
+
   display: flex;
   align-items: center;
+  min-width: calc(2 * var(--bar-label) + 2px);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
   height: 1.1rem;
   border: 1px solid #4f4f4f;
   background: rgb(0 0 0 / 20%);
@@ -154,16 +157,11 @@
   height: 100%;
   overflow: hidden;
   background: #ebebeb;
-
-  &:has(.bar-label-inside) {
-    min-width: 2.6rem;
-  }
 }
 
 .bar-label-inside,
 .bar-label-outside {
   padding-inline: 0.25rem;
-  font-size: 0.9em;
   white-space: nowrap;
 }
 

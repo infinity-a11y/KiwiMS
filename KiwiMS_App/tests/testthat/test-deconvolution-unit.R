@@ -4,6 +4,7 @@
 box::use(
   app/logic/deconvolution_functions[
     analysis_name_problem,
+    free_analysis_name,
     cleanup_wal,
     decon_clear_previous,
     decon_exit_failed,
@@ -634,6 +635,11 @@ test_that("decon_param_rows labels the run's settings like the start form", {
     named$Value[named$Parameter == "Base Configuration"],
     "native_conf.dat"
   )
+
+  # Further UniDec parameters: listed, or counted where room is short
+  params$unidec <- "psfun 1\nmzsig 1.2"
+  expect_equal(tail(decon_param_rows(params)$Value, 2), c("Lorentzian", "1.2"))
+  expect_equal(tail(decon_param_rows(params, brief = TRUE)$Value, 1), "2 changed")
 })
 
 test_that("spectrum_plot draws at display resolution: 1 Da, or 0.1 m/z raw", {
@@ -919,6 +925,14 @@ test_that("only names Windows accepts as a file name are analysis names", {
   expect_type(analysis_name_problem(NA_character_), "character")
 })
 
+test_that("a name in use is numbered on", {
+  dir <- withr::local_tempdir()
+  expect_equal(free_analysis_name("run", dir), "run")
+  expect_equal(free_analysis_name("run", character()), "run")
+  file.create(file.path(dir, c("run.db", "run_2.db")))
+  expect_equal(free_analysis_name("run", dir), "run_3")
+})
+
 # End of the process ----
 
 test_that("a run without the sentinel failed, whatever its exit status", {
@@ -1035,7 +1049,12 @@ test_that("a truncated, replaced or other log is read from its start", {
 # The module's server ----
 
 # with_decon_server(): Runs `expr` inside the deconvolution module ----
-with_decon_server <- function(expr, dir, config = data.frame()) {
+with_decon_server <- function(
+  expr,
+  dir,
+  config = data.frame(),
+  analysis_name = shiny::reactive("run")
+) {
   box::use(app / view / deconvolution_main)
   shiny::testServer(
     deconvolution_main$server,
@@ -1043,6 +1062,8 @@ with_decon_server <- function(expr, dir, config = data.frame()) {
       deconvolution_sidebar_vars = list(
         dir = shiny::reactive(dir),
         targetpath = shiny::reactive(dir),
+        analysis_name = analysis_name,
+        check_files = function() NULL,
         selected = shiny::reactive("folder"),
         use_config = shiny::reactive(nrow(config) > 0),
         magic_fill_clicked = shiny::reactive(0)
@@ -1059,21 +1080,20 @@ fake_process <- function(alive = FALSE, status = 0L) {
   list(is_alive = function() alive, get_exit_status = function() status)
 }
 
-test_that("Start needs a valid analysis name, and shows the one it will use", {
+test_that("Start needs a valid database name, and shows the one it will use", {
   root <- withr::local_tempdir()
   writeLines("x", file.path(root, "A.mzML"))
-  with_decon_server(dir = root, {
-    session$setInputs(analysis_name = "")
-    expect_match(deconv_validation_msg(), "Enter an analysis name")
-    session$setInputs(analysis_name = "a:b")
+  name <- shiny::reactiveVal("a:b")
+  with_decon_server(dir = root, analysis_name = name, {
     expect_match(deconv_validation_msg(), "must not contain")
     # Refused also when Continue is pressed all the same
     session$setInputs(target_selector = "A.mzML", deconvolute_start_conf = 1)
     expect_null(run_name())
-    session$setInputs(analysis_name = " my run ")
+    name("my run")
+    session$flushReact()
     expect_null(deconv_validation_msg())
     expect_match(
-      as.character(output$analysis_name_feedback$html),
+      as.character(output$start_hint$html),
       "/my run.db",
       fixed = TRUE
     )
@@ -1173,5 +1193,140 @@ test_that("the spectra of Show All are let go when the view is left", {
     show_all_store$data <- list(a = 1)
     reset_progress()
     expect_null(show_all_store$data)
+  })
+})
+
+# The output database ----
+
+# with_output(): Runs `expr` in the sidebar's server on a profile with `default`
+# as output folder. pick_input(path) and pick_output(file) answer the dialogs;
+# proposal() is the file the output dialog opens with. ----
+with_output <- function(expr, default = "", restore = NULL, env = parent.frame()) {
+  box::use(app / view / deconvolution_sidebar, app / logic / user_settings)
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  user_settings$update_user_setting("deconv_output_dir", default)
+  picks <- list(folder = shiny::reactiveVal(character()), target_folder = shiny::reactiveVal(character()))
+  proposal <- NULL
+  imports <- parent.env(environment(deconvolution_sidebar$server))
+  original <- get("folder_picker", imports)
+  replace <- function(value) {
+    unlockBinding("folder_picker", imports)
+    assign("folder_picker", value, imports)
+  }
+  replace(function(input, session, id, initial_dir, ...) {
+    if (id == "target_folder") proposal <<- initial_dir
+    picks[[id]]
+  })
+  on.exit(replace(original))
+  reset <- shiny::reactiveVal(0)
+  answer <- function(id, path) {
+    picks[[id]](character())
+    picks[[id]](path)
+  }
+  expr <- substitute(expr)
+  expr_env <- list2env(
+    list(
+      reset = reset,
+      proposal = function() proposal(),
+      pick_input = function(path) answer("folder", path),
+      pick_output = function(file) {
+        proposal()
+        answer("target_folder", file)
+      }
+    ),
+    parent = env
+  )
+  # As a quosure: `expr` sees the module and the helpers above
+  rlang::inject(shiny::testServer(
+    deconvolution_sidebar$server,
+    args = list(
+      reset_button = reset,
+      config_file = shiny::reactiveVal(NULL),
+      config_filename = shiny::reactiveVal(NULL),
+      restore = restore
+    ),
+    expr = !!rlang::new_quosure(expr, expr_env)
+  ))
+}
+
+# Folders in1, in2 and out below a temporary one
+output_dirs <- function(env = parent.frame()) {
+  root <- normalizePath(withr::local_tempdir(.local_envir = env), winslash = "/")
+  dirs <- file.path(root, c("in1", "in2", "out", "out2"))
+  lapply(dirs, dir.create)
+  stats::setNames(as.list(dirs), basename(dirs))
+}
+
+test_that("a default output folder gives the database the name of the input", {
+  d <- output_dirs()
+  with_output(default = d$out, {
+    # No file name before there is an input
+    expect_equal(output$targetpath_selected, d$out)
+    expect_match(output$targetpath_check$html, "named after the input")
+    pick_input(d$in1)
+    session$flushReact()
+    expect_equal(output$targetpath_selected, file.path(d$out, "in1.db"))
+    pick_input(d$in2)
+    session$flushReact()
+    expect_equal(output$targetpath_selected, file.path(d$out, "in2.db"))
+  })
+})
+
+test_that("an existing database is added to only when it is picked", {
+  d <- output_dirs()
+  file.create(file.path(d$out, "in1.db"), file.path(d$out2, "in1_2.db"), file.path(d$out2, "in1.db"))
+  with_output(default = d$out, {
+    pick_input(d$in1)
+    session$flushReact()
+    expect_equal(analysis_name(), "in1_2")
+    expect_match(output$targetpath_check$html, "New database")
+
+    # Another folder under the proposed name, which exists there
+    expect_equal(proposal(), file.path(d$out, "in1_2.db"))
+    pick_output(file.path(d$out2, "in1_2.db"))
+    session$flushReact()
+    expect_equal(output_file(), file.path(d$out2, "in1_3.db"))
+
+    pick_output(file.path(d$out, "in1.db"))
+    session$flushReact()
+    expect_equal(output_file(), file.path(d$out, "in1.db"))
+    expect_match(output$targetpath_check$html, "Adds to this existing")
+    # Confirmed again as it is
+    pick_output(proposal())
+    session$flushReact()
+    expect_match(output$targetpath_check$html, "Adds to this existing")
+
+    # Not for another input, and not for the next run
+    pick_input(d$in2)
+    session$flushReact()
+    expect_equal(analysis_name(), "in2")
+    pick_output(file.path(d$out, "in1.db"))
+    session$flushReact()
+    reset(1)
+    session$flushReact()
+    expect_equal(analysis_name(), "in1_2")
+  })
+})
+
+test_that("a new name stays free, also when its file appears later", {
+  d <- output_dirs()
+  with_output(default = d$out, {
+    # Given before the input: it is for the first one
+    pick_output(file.path(d$out2, "my run.db"))
+    session$flushReact()
+    pick_input(d$in1)
+    session$flushReact()
+    expect_equal(output_file(), file.path(d$out2, "my run.db"))
+    file.create(file.path(d$out2, "my run.db"))
+    session$returned$check_files()
+    expect_equal(session$returned$analysis_name(), "my run_2")
+    file.create(file.path(d$out2, "my run_2.db"))
+    reset(1)
+    session$flushReact()
+    expect_equal(analysis_name(), "my run_3")
+    # Defaults again
+    session$returned$show_defaults()
+    session$flushReact()
+    expect_equal(output$targetpath_selected, d$out)
   })
 })

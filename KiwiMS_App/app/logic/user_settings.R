@@ -4,6 +4,7 @@
 
 box::use(
   app / logic / conversion_constants[kinetics_settings],
+  app / logic / unidec_params[conf_values],
   shiny[isolate, reactiveVal],
 )
 
@@ -56,8 +57,12 @@ get_default_user_settings <- function() {
     # about the rate noise predicts.
     deconv_peakthresh = 0.05,
     deconv_massbins = 0.5,
+    # Values of further UniDec parameters saved as default, by their key in a
+    # conf.dat (unidec_params.R)
+    deconv_unidec = list(),
     deconv_keep_raw_output = FALSE,
     deconv_input_dir = "",
+    deconv_output_dir = "",
     # Kinetics fitting thresholds (conversion_constants.R documents what each
     # one does). They are heuristic but conservative defaults, not constants of
     # the method, so the analyst can change them; resolve_kinetics_settings()
@@ -70,8 +75,36 @@ get_default_user_settings <- function() {
     kinetics_bootstrap_n = 999,
     kinetics_bootstrap_min_success = 0.8,
     # Version of the stored defaults; see migrate_settings().
-    settings_version = 3L
+    settings_version = 4L
   )
+}
+
+# Limits of the numbers above, as in the forms. Applied on reading, for values
+# stored by a release that did not check them.
+setting_limits <- list(
+  peak_tolerance = c(0, 20),
+  max_multiples = c(1, 20),
+  deconv_startz = c(1, 200),
+  deconv_endz = c(1, 200),
+  deconv_minmz = c(1, 1e5),
+  deconv_maxmz = c(1, 1e5),
+  deconv_masslb = c(1, 2e6),
+  deconv_massub = c(1, 2e6),
+  deconv_time_start = c(0, 100),
+  deconv_time_end = c(0, 100),
+  deconv_peakwindow = c(1, 500),
+  deconv_peakthresh = c(0, 1),
+  deconv_massbins = c(0.1, 10)
+)
+
+within_limits <- function(s) {
+  for (key in names(setting_limits)) {
+    v <- s[[key]]
+    if (is.numeric(v)) {
+      s[[key]] <- pmin(pmax(v, setting_limits[[key]][1]), setting_limits[[key]][2])
+    }
+  }
+  s
 }
 
 # The thresholds of kinetics_settings the analyst may change, without the
@@ -105,6 +138,17 @@ resolve_kinetics_settings <- function(s = read_user_settings()) {
   out
 }
 
+# The default output folder as stored before it was part of the profiles, NULL
+# if there is none
+shared_output_dir <- function() {
+  file <- file.path(dirname(settings_path()), "default_dest_path.rds")
+  if (!file.exists(file)) {
+    return(NULL)
+  }
+  path <- tryCatch(suppressWarnings(readRDS(file))$path, error = function(e) NULL)
+  if (is.character(path) && length(path) == 1L && !is.na(path)) path
+}
+
 # migrate_settings(): Bring settings saved by an older release up to date ----
 # update_user_setting() saves the full merged list, so every default of the
 # release that wrote the file was persisted for anyone who ever saved a
@@ -120,6 +164,8 @@ resolve_kinetics_settings <- function(s = read_user_settings()) {
 #   3. The kinetics thresholds became settings. Older files carry no
 #      kinetics_ key at all, so they pick the defaults up on merging; there is
 #      nothing to drop, and the step only marks where they appeared.
+#   4. The default output folder became a setting of the profile. It was one
+#      for all profiles, in a file of its own, so each of them takes it over.
 #' @export
 migrate_settings <- function(stored) {
   version <- suppressWarnings(as.integer(stored$settings_version))
@@ -144,6 +190,9 @@ migrate_settings <- function(stored) {
     if (is_old("deconv_peakthresh", 0.07)) {
       stored$deconv_peakthresh <- NULL
     }
+  }
+  if (version < 4L && is.null(stored$deconv_output_dir)) {
+    stored$deconv_output_dir <- shared_output_dir()
   }
 
   stored$deconv_time_window_notice_seen <- NULL
@@ -193,6 +242,15 @@ active_settings_profile_changed <- function() {
 
 bump_active_profile <- function() {
   active_profile_revision(isolate(active_profile_revision()) + 1L)
+}
+
+# Counts every write of the settings, for the fields that follow them
+settings_revision <- reactiveVal(0L)
+
+#' Reactive dependency on the stored settings
+#' @export
+settings_changed <- function() {
+  settings_revision()
 }
 
 # The settings file as saved before the current one, see write_settings_store()
@@ -301,6 +359,7 @@ write_settings_store <- function(store) {
   ) {
     settings_not_saved(path, " cannot be replaced.")
   }
+  settings_revision(isolate(settings_revision()) + 1L)
   invisible(NULL)
 }
 
@@ -325,16 +384,16 @@ settings_not_saved <- function(...) {
 
 #' @export
 list_settings_profiles <- function() {
-  names(read_settings_store()$profiles)
+  union(DEFAULT_SETTINGS_PROFILE, names(read_settings_store()$profiles))
 }
 
-#' Choices of the profile list: every profile, then the entry adding one
+#' Choices of the profile list: the default, the entry adding one, the others
 #' @export
 settings_profile_choices <- function() {
   profiles <- list_settings_profiles()
   stats::setNames(
-    c(profiles, ADD_SETTINGS_PROFILE),
-    c(profiles, add_profile_label)
+    append(profiles, ADD_SETTINGS_PROFILE, 1),
+    append(profiles, add_profile_label, 1)
   )
 }
 
@@ -348,9 +407,9 @@ settings_profile_name_problem <- function(name, renaming = NULL) {
   if (!nzchar(name)) {
     "Enter a name"
   } else if (tolower(name) %in% tolower(taken)) {
-    "This name is already in use"
+    "Already in use"
   } else if (tolower(name) == tolower(add_profile_label)) {
-    "This name is reserved"
+    "Name is reserved"
   } else {
     ""
   }
@@ -431,7 +490,7 @@ read_user_settings <- function(profile = NULL) {
       logical(1L)
     )
   ]
-  utils::modifyList(get_default_user_settings(), stored)
+  within_limits(utils::modifyList(get_default_user_settings(), stored))
 }
 
 #' @export
@@ -525,6 +584,20 @@ sanitize_unidec_conf <- function(lines) {
   vapply(parts[keep], paste, character(1L), collapse = " ")
 }
 
+# read_unidec_conf(): The usable lines of an uploaded conf.dat ----
+# None when it is not one, or unreadable. A conf.dat is a few kB of text; anything far larger is refused
+# before it is read into memory.
+#' @export
+read_unidec_conf <- function(src) {
+  if (!file.exists(src) || file.size(src) > 1e6) {
+    return(character(0))
+  }
+  tryCatch(
+    sanitize_unidec_conf(readLines(src, warn = FALSE)),
+    error = function(e) character(0)
+  )
+}
+
 # unidec_conf_file(): Path of the active base configuration, "" if none ----
 #' @export
 unidec_conf_file <- function() {
@@ -540,22 +613,44 @@ unidec_conf_file <- function() {
   if (length(f)) f[1] else ""
 }
 
+# stored_unidec_conf(): The active base configuration, NULL if none ----
+#' @export
+stored_unidec_conf <- function() {
+  file <- unidec_conf_file()
+  if (nzchar(file)) {
+    list(name = basename(file), lines = readLines(file, warn = FALSE))
+  }
+}
+
+# Counts the changes of the stored base configuration, for the settings and
+# the deconvolution interface to follow each other
+unidec_conf_revision <- reactiveVal(0L)
+
+#' @export
+unidec_conf_changed <- function() {
+  unidec_conf_revision()
+}
+
 # save_unidec_conf(): Store an uploaded conf.dat as the base configuration ----
 # Returns the stored path, or "" when the file holds nothing usable (not a
 # conf.dat, or unreadable) so the caller can report it.
 #' @export
 save_unidec_conf <- function(src, name = basename(src)) {
-  # A conf.dat is a few kB of text; anything far larger is not one, and is
-  # refused before it is read into memory.
-  if (!file.exists(src) || file.size(src) > 1e6) {
-    return("")
-  }
-  kept <- tryCatch(
-    sanitize_unidec_conf(readLines(src, warn = FALSE)),
-    error = function(e) character(0)
-  )
+  store_unidec_conf(read_unidec_conf(src), name)
+}
+
+#' @export
+store_unidec_conf <- function(kept, name) {
   if (!length(kept)) {
     return("")
+  }
+  # What is saved last applies: single parameters saved before give way
+  saved <- read_user_settings()$deconv_unidec
+  if (any(names(saved) %in% names(conf_values(kept)))) {
+    update_user_setting(
+      "deconv_unidec",
+      saved[!names(saved) %in% names(conf_values(kept))]
+    )
   }
   unlink(unidec_conf_dir(), recursive = TRUE)
   dir.create(unidec_conf_dir(), recursive = TRUE, showWarnings = FALSE)
@@ -564,26 +659,12 @@ save_unidec_conf <- function(src, name = basename(src)) {
     gsub("[^A-Za-z0-9._-]", "_", basename(name))
   )
   writeLines(kept, dest)
+  unidec_conf_revision(isolate(unidec_conf_revision()) + 1L)
   dest
-}
-
-# conf_run_copy(): Snapshot of the base configuration for one run ----
-# A run reads the file per sample, in a detached process, while the Settings
-# modal stays open -- and an upload or Clear there deletes the stored file.
-# Copying it into the run's own folder keeps the run on the configuration it
-# started with. `run_dir` has to be the caller's own: tempdir() is shared by
-# every browser tab of the R process, so runs started from two tabs would
-# overwrite each other's copy there. Returns "" when there is none.
-#' @export
-conf_run_copy <- function(src, run_dir = tempdir()) {
-  if (!length(src) || !nzchar(src) || !file.exists(src)) {
-    return("")
-  }
-  dest <- file.path(run_dir, "unidec_base_conf.dat")
-  if (file.copy(src, dest, overwrite = TRUE)) dest else src
 }
 
 #' @export
 clear_unidec_conf <- function() {
   unlink(unidec_conf_dir(), recursive = TRUE)
+  unidec_conf_revision(isolate(unidec_conf_revision()) + 1L)
 }

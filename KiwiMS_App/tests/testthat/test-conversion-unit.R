@@ -15,6 +15,7 @@ box::use(
     get_conversion_factor,
     make_unit_view,
     process_uploaded_table,
+    read_hot,
     unit_symbol,
     compound_mass_entries,
     ensure_trace,
@@ -80,6 +81,7 @@ box::use(
     config_mass_range,
     config_units,
     fill_declaration_table,
+    fill_sample_cells,
     match_declared_in_sample,
     normalize_config_units,
     read_config_file,
@@ -2293,9 +2295,9 @@ test_that("the statistics plots leave out a sample without a value, without a wa
     expect_no_warning(built <- plotly::plotly_build(stats_scatter(hs, show = show)))
     expect_equal(sum(vapply(built$x$data, drawn, numeric(1))), 5)
 
-    for (inner in c("Box", "Points")) {
+    for (points in c(FALSE, TRUE)) {
       expect_no_warning(built <- plotly::plotly_build(
-        stats_violin(hs, inner = inner, show = show)
+        stats_violin(hs, show_points = points, show = show)
       ))
       expect_false(anyNA(unlist(lapply(built$x$data, `[[`, "y"))))
     }
@@ -2313,14 +2315,14 @@ test_that("the hit rate distribution draws boxes, and points where a box would l
     `% Unmatched` = c(10, 12, 14, 16, 0, 45, 30, 60, 60),
     check.names = FALSE
   )
-  for (inner in c("Box", "Points")) {
-    built <- plotly::plotly_build(stats_violin(hs, inner = inner))$x$data
+  for (points in c(FALSE, TRUE)) {
+    built <- plotly::plotly_build(stats_violin(hs, show_points = points))$x$data
     types <- vapply(built, function(t) t$type, "")
     expect_false("violin" %in% types)
     of <- function(nm) Filter(function(t) identical(t$name, nm), built)
     # A box only where there are quartiles to show, with its mean on it
     expect_equal(of("P")[[1]]$type, "box")
-    expect_equal(isTRUE(of("P")[[1]]$boxmean), inner != "Points")
+    expect_true(isTRUE(of("P")[[1]]$boxmean))
     expect_false(isTRUE(of("P")[[1]]$boxpoints))
     expect_equal(of("Q")[[1]]$type, "scatter")
     expect_equal(of("R")[[1]]$type, "scatter")
@@ -2845,4 +2847,48 @@ test_that("k_obs fits are found again when the concentration reads 2.50", {
   expect_false(is.null(fit))
   expect_equal(unname(fit$Params["kinact", "Estimate"]), 0.1, tolerance = 1e-3)
   expect_equal(unname(fit$Params["KI", "Estimate"]), 5, tolerance = 1e-3)
+})
+
+test_that("a table with rows inserted since its last render is read", {
+  # The row headers are those of the last render: one row, now three
+  input <- list(
+    data = list(list("A", 100), list(NULL, NULL), list(NULL, NULL)),
+    changes = list(event = "afterCreateRow", ind = 1, ct = 1),
+    params = list(
+      rClass = "data.frame",
+      rColHeaders = list("Protein", "Mass 1"),
+      rRowHeaders = list("1"),
+      rColClasses = list(Protein = "character", `Mass 1` = "numeric"),
+      columns = list(list(type = "text"), list(type = "numeric"))
+    )
+  )
+  tab <- read_hot(input)
+  expect_equal(nrow(tab), 3)
+  expect_equal(tab$`Mass 1`, c(100, NA, NA))
+})
+
+test_that("the config fills the empty cells of the samples table only", {
+  tbl <- data.frame(
+    Sample = c("a", "b", "c"),
+    Protein = c("", "Mine", NA),
+    `Compound 1` = c("", "Other", "X"),
+    `Compound 2` = c("", "", ""),
+    Concentration = c(NA, 5, NA),
+    Time = NA_real_,
+    check.names = FALSE
+  )
+  config <- tbl
+  config$Protein <- "P"
+  config$`Compound 1` <- "X"
+  config$`Compound 2` <- "Y"
+  config$Concentration <- c(0, 1, 2)
+  config$Time <- c(3, 4, NA)
+  res <- fill_sample_cells(tbl, config)
+  expect_equal(res$table$Protein, c("P", "Mine", "P"))
+  expect_equal(res$table$`Compound 1`, c("X", "Other", "X"))
+  # Not beside a compound the config does not have there
+  expect_equal(res$table$`Compound 2`, c("Y", "", "Y"))
+  expect_equal(res$table$Concentration, c(0, 5, 2))
+  expect_equal(res$table$Time, c(3, 4, NA))
+  expect_length(fill_sample_cells(res$table, config)$filled, 0)
 })

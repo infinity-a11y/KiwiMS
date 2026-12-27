@@ -3,6 +3,7 @@
 # Shows the native Windows folder picker and writes the chosen path to -OutFile.
 # With -Filter it lists matching files as well as folders, so a single sample
 # file can be chosen too; -FilesOnly then leaves the Select Folder button out.
+# With -Save it asks for a file to write; -InitialDir is then the proposed file.
 #
 # This exists because shinyFiles walks the directory tree in the R process:
 # traverseDirs() calls dir_ls() plus a dir.exists() stat on every entry, for
@@ -25,6 +26,7 @@ param(
     [string]$Title = 'Select folder',
     [string]$Filter = '',
     [switch]$FilesOnly,
+    [switch]$Save,
     [switch]$SelfTest
 )
 
@@ -420,7 +422,24 @@ try {
     # Covers both branches: either dialog is an owned popup of the anchor.
     $timer.Start()
 
-    if ($HaveModern) {
+    if ($Save) {
+        $sfd = New-Object System.Windows.Forms.SaveFileDialog
+        try {
+            $sfd.Title = $Title
+            $sfd.Filter = $Filter
+            # A run adds to an existing database, which the app says
+            $sfd.OverwritePrompt = $false
+            if ($InitialDir) {
+                $sfd.InitialDirectory = [System.IO.Path]::GetDirectoryName($InitialDir)
+                $sfd.FileName = [System.IO.Path]::GetFileName($InitialDir)
+            }
+            if ($sfd.ShowDialog($anchor) -eq [System.Windows.Forms.DialogResult]::OK) {
+                $result = $sfd.FileName
+            }
+        }
+        finally { $sfd.Dispose() }
+    }
+    elseif ($HaveModern) {
         $result = [KiwiMS.FolderDialog]::Show($InitialDir, $Title, $Filter, $FilesOnly, $anchor.Handle)
     }
     elseif ($FilesOnly) {

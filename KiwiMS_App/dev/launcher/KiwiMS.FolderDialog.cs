@@ -15,7 +15,16 @@
 //
 // Usage:  KiwiMS.FolderDialog.exe --out <file> [--initial <dir>] [--title <text>]
 //                                 [--filter <WinForms filter> [--files-only]]
+//         KiwiMS.FolderDialog.exe --out <file> --save [--initial <file>] [--title <text>]
+//                                 [--filter <WinForms filter>]
+//         KiwiMS.FolderDialog.exe --raise <dir>
 //         KiwiMS.FolderDialog.exe --selftest
+//
+// --save asks for a file to write, existing or not; --initial then names the
+// proposed one.
+//
+// --raise puts the Explorer window showing <dir> above the browser, once it is
+// there: exit code 0, or 1 when none showed up within 5 s.
 //
 // Protocol (unchanged from the script): writes two lines to <file> - "OK" plus
 // the path, or "CANCEL" on its own - UTF-8 without BOM, to a sibling .part
@@ -334,17 +343,69 @@ namespace KiwiMS {
     }
   }
 
+  public static class ExplorerWindow {
+
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(
+      IntPtr hWnd, IntPtr after, int X, int Y, int cx, int cy, uint flags);
+
+    const int SW_SHOWNOACTIVATE = 4;
+    const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010;
+    static readonly IntPtr HWND_TOPMOST = new IntPtr(-1), HWND_NOTOPMOST = new IntPtr(-2);
+
+    static string Normal(string path) {
+      return Path.GetFullPath(path).TrimEnd('\\');
+    }
+
+    static IntPtr Find(string dir) {
+      dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+      foreach (dynamic w in shell.Windows()) {
+        // Throws for windows that show no folder on disk, or are just closing
+        try {
+          string path = w.Document.Folder.Self.Path;
+          if (String.Equals(Normal(path), dir, StringComparison.OrdinalIgnoreCase)) {
+            return new IntPtr(Convert.ToInt64(w.HWND));
+          }
+        } catch { }
+      }
+      return IntPtr.Zero;
+    }
+
+    // Windows lets a background process neither activate a window nor pass the
+    // focus on, but it may make one topmost. Topmost for a moment only: the
+    // window ends up above the browser and behaves like any other from then on.
+    public static bool Raise(string dir) {
+      dir = Normal(dir);
+      for (int i = 0; i < 50; i++) {
+        IntPtr h = Find(dir);
+        if (h != IntPtr.Zero) {
+          if (IsIconic(h)) ShowWindow(h, SW_SHOWNOACTIVATE);
+          const uint flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
+          return SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, flags) &&
+                 SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        }
+        System.Threading.Thread.Sleep(100);
+      }
+      return false;
+    }
+  }
+
   static class Program {
 
     [STAThread]
     static int Main(string[] args) {
       string outFile = null, initialDir = null, title = "Select folder";
       string filter = null;
-      bool selfTest = false, filesOnly = false;
+      bool selfTest = false, filesOnly = false, save = false;
       for (int i = 0; i < args.Length; i++) {
         string a = args[i];
         if (a == "--selftest") { selfTest = true; }
         else if (a == "--files-only") { filesOnly = true; }
+        else if (a == "--save") { save = true; }
+        else if (i + 1 < args.Length && a == "--raise") {
+          try { return ExplorerWindow.Raise(args[i + 1]) ? 0 : 1; } catch { return 1; }
+        }
         else if (i + 1 < args.Length && a == "--out") { outFile = args[++i]; }
         else if (i + 1 < args.Length && a == "--initial") { initialDir = args[++i]; }
         else if (i + 1 < args.Length && a == "--title") { title = args[++i]; }
@@ -360,7 +421,7 @@ namespace KiwiMS {
 
       string result = null;
       try {
-        result = Pick(initialDir, title, filter, filesOnly);
+        result = Pick(initialDir, title, filter, filesOnly, save);
       } catch {
         result = null;
       }
@@ -376,11 +437,27 @@ namespace KiwiMS {
       }
     }
 
+    // Without a question for an existing file: a run adds to its database, which
+    // the sidebar and the start dialog say.
+    static string SaveAs(string initial, string title, string filter, Form owner) {
+      using (var dlg = new SaveFileDialog()) {
+        dlg.Title = title;
+        dlg.Filter = filter;
+        dlg.OverwritePrompt = false;
+        if (!String.IsNullOrEmpty(initial)) {
+          dlg.InitialDirectory = Path.GetDirectoryName(initial);
+          dlg.FileName = Path.GetFileName(initial);
+        }
+        return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.FileName : null;
+      }
+    }
+
     // Started by a background process while the browser has focus, so the
     // dialog needs an owner that is itself topmost, or it opens behind the
     // browser. The owner is invisible through Opacity, centred, never parked
     // off-screen or hidden: the dialog may position itself relative to it.
-    static string Pick(string initialDir, string title, string filter, bool filesOnly) {
+    static string Pick(string initialDir, string title, string filter, bool filesOnly,
+                       bool save) {
       Application.EnableVisualStyles();
       using (var anchor = new Form()) {
         anchor.TopMost = true;
@@ -406,6 +483,7 @@ namespace KiwiMS {
           anchor.Show();
           anchor.Activate();
           timer.Start();
+          if (save) return SaveAs(initialDir, title, filter, anchor);
           try {
             return FolderDialog.Show(initialDir, title, filter, filesOnly, anchor.Handle);
           } catch (COMException) {

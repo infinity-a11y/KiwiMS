@@ -59,6 +59,7 @@ box::use(
     logic /
     helper_functions[config_mass_range, get_kiwims_version],
   app / logic / help_modal[bind_help],
+  app / logic / folder_picker[open_folder],
   app / logic / help_pages[deconvolution_help],
   app / logic / plot_download[setup_plot_dl],
   app / logic / report[report_server, report_toggle],
@@ -85,8 +86,21 @@ box::use(
       active_settings_profile_changed,
       update_user_setting,
       read_user_settings,
-      unidec_conf_file,
-      conf_run_copy
+      read_unidec_conf,
+      store_unidec_conf,
+      stored_unidec_conf,
+      unidec_conf_changed
+    ],
+  app /
+    logic /
+    unidec_params[
+      changed_values,
+      conf_values,
+      run_conf,
+      unidec_defaults,
+      unidec_params,
+      unidec_problem,
+      unidec_values
     ],
   app / logic / conversion_functions[multiple_spectra],
   app / logic / palette[sample_colors],
@@ -109,7 +123,16 @@ box::use(
       ms_duplicate_samples,
       describe_duplicate_samples
     ],
-  app / logic / ui_components[key, shortcut, status_line, with_spinner]
+  app /
+    logic /
+    ui_components[
+      asset_url,
+      key,
+      save_button,
+      shortcut,
+      status_line,
+      with_spinner
+    ]
 )
 
 #' @export
@@ -118,7 +141,7 @@ ui <- function(id) {
 
   shiny$tagList(
     shiny$tags$head(
-      shiny$tags$script(src = "static/js/deconvolution.js")
+      shiny$tags$script(src = asset_url("static/js/deconvolution.js"))
     ),
     as_fill_carrier(shiny$div(
       id = ns("deconvolution_ui_container"),
@@ -210,7 +233,7 @@ server <- function(
       continue_conversion = NULL,
       stale_unidec_output = character(0),
       overwrite = character(0),
-      duplicated = "Overwrite Samples"
+      duplicated = "Skip Samples"
     )
 
     # Observers created anew on every deconvolution start, one slot per role.
@@ -253,7 +276,7 @@ server <- function(
     run_target_files <- function() {
       dir_path <- deconvolution_sidebar_vars$dir()
 
-      if (is.null(dir_path) || !nzchar(dir_path)) {
+      if (!length(dir_path) || !nzchar(dir_path)) {
         return(character(0))
       }
 
@@ -290,7 +313,7 @@ server <- function(
     # folder, or the picker's selection (everything while it is empty).
     planned_inputs <- function() {
       dir_path <- deconvolution_sidebar_vars$dir()
-      if (is.null(dir_path) || !nzchar(dir_path)) {
+      if (!length(dir_path) || !nzchar(dir_path)) {
         return(character(0))
       }
       # A Thermo .raw or an mzML is a file, so dir.exists() alone would treat a
@@ -354,54 +377,10 @@ server <- function(
     sample_cap_message <- decon_sample_cap_message
 
     ### Analysis name ----
-    # The name as entered: what is checked, shown as the path and run with
+    # The name of the database file: what is checked, shown and run with
     analysis_name <- function() {
-      trimws(input$analysis_name %||% "")
+      deconvolution_sidebar_vars$analysis_name()
     }
-
-    ### Smart analysis name suggestion ----
-    # Base session name, e.g. "KiwiMS_2026-04-03_id1234"
-    session_base_name <- gsub("\\.log$", "", basename(log_path))
-
-    # Compute the lowest non-existing name in the target folder
-    smart_analysis_name <- shiny$reactive({
-      reset_button() # re-evaluate after reset so file.exists() sees newly created .db files
-      dir_path <- deconvolution_sidebar_vars$dir()
-      base <- if (
-        !is.null(dir_path) &&
-          length(dir_path) == 1 &&
-          !is.na(dir_path) &&
-          nzchar(dir_path)
-      ) {
-        ms_sample_base(dir_path)
-      } else {
-        session_base_name
-      }
-      # A drive root ("D:/") has no name to suggest
-      if (!is.null(analysis_name_problem(base))) {
-        base <- session_base_name
-      }
-      target <- deconvolution_sidebar_vars$targetpath()
-      if (
-        is.null(target) ||
-          length(target) == 0 ||
-          !nzchar(target) ||
-          !dir.exists(target)
-      ) {
-        return(base)
-      }
-      if (!file.exists(file.path(target, paste0(base, ".db")))) {
-        return(base)
-      }
-      n <- 2L
-      repeat {
-        candidate <- paste0(base, "_", n)
-        if (!file.exists(file.path(target, paste0(candidate, ".db")))) {
-          return(candidate)
-        }
-        n <- n + 1L
-      }
-    })
 
     # Tentative destination (live) = targetpath / analysis_name
     effective_dest <- shiny$reactive({
@@ -415,8 +394,7 @@ server <- function(
     # Locked destination — set once when deconvolute_start_conf fires
     analysis_dest <- shiny$reactiveVal(NULL)
     # Locked analysis name (the run's database is <name>.db), set with it.
-    # The name input belongs to the start interface: a page reloaded during or
-    # after the run (session_restore.R) no longer has it.
+    # The sidebar goes on to the next free name.
     run_name <- shiny$reactiveVal(NULL)
     run_db_file <- function() {
       file.path(analysis_dest(), paste0(run_name(), ".db"))
@@ -537,23 +515,6 @@ server <- function(
       })
     })
 
-    # Update the text input when the output path or input path changes
-    shiny$observeEvent(
-      list(
-        deconvolution_sidebar_vars$targetpath(),
-        deconvolution_sidebar_vars$dir()
-      ),
-      {
-        suggested <- smart_analysis_name()
-        shiny$updateTextInput(
-          session,
-          "analysis_name",
-          value = suggested,
-          placeholder = suggested
-        )
-      }
-    )
-
     ### Deconvolution parameters, kept for the session ----
     # The initiation card is torn down and re-rendered whenever the interface
     # switches to a run and back, which used to drop the entered parameters
@@ -597,13 +558,162 @@ server <- function(
         }
       }
       session_params(NULL)
+      use_stored_conf()
+      deconvolution_sidebar_vars$show_defaults()
       shinyWidgets::show_toast(
-        "Parameters reset to their defaults",
+        "Parameters and folders reset to their defaults",
         text = NULL,
         type = "success",
         timer = 3000,
         timerProgressBar = TRUE
       )
+    })
+
+    ### UniDec configuration and further parameters ----
+    # The base configuration of the next run, list(name, lines) or NULL: the
+    # stored one, unless another was loaded for this session
+    unidec_conf <- shiny$reactiveVal(shiny$isolate(stored_unidec_conf()))
+
+    # The parameters of unidec_params.R. Kept here, as the inputs
+    # are gone during a run.
+    unidec <- shiny$reactiveVal(unidec_values(
+      conf_values(shiny$isolate(unidec_conf())$lines),
+      read_user_settings()$deconv_unidec
+    ))
+
+    set_unidec <- function(values) {
+      unidec(values)
+      for (p in unidec_params) {
+        id <- paste0("ud_", p$key)
+        if (is.null(p$choices)) {
+          shiny$updateNumericInput(session, id, value = values[[p$key]])
+        } else {
+          shiny$updateSelectInput(session, id, selected = values[[p$key]])
+        }
+      }
+    }
+
+    use_stored_conf <- function() {
+      conf <- stored_unidec_conf()
+      unidec_conf(conf)
+      set_unidec(unidec_values(
+        conf_values(conf$lines),
+        read_user_settings()$deconv_unidec
+      ))
+    }
+    shiny$observeEvent(
+      list(unidec_conf_changed(), active_settings_profile_changed()),
+      use_stored_conf(),
+      ignoreInit = TRUE
+    )
+
+    lapply(names(unidec_params), function(key) {
+      id <- paste0("ud_", key)
+      shiny$observeEvent(
+        input[[id]],
+        {
+          value <- suppressWarnings(as.numeric(input[[id]]))
+          # A blank field is UniDec's default
+          if (is.na(value)) {
+            value <- unidec_defaults[[key]]
+          }
+          values <- unidec()
+          values[[key]] <- value
+          unidec(values)
+        },
+        ignoreInit = TRUE
+      )
+      shiny$observeEvent(input[[paste0("save_", id, "_btn")]], {
+        saved <- read_user_settings()$deconv_unidec
+        saved[[key]] <- unidec()[[key]]
+        update_user_setting("deconv_unidec", saved)
+        shinyWidgets::show_toast(
+          paste("Default saved:", unidec_params[[key]]$label),
+          text = NULL,
+          type = "success",
+          timer = 3000,
+          timerProgressBar = TRUE
+        )
+      })
+    })
+
+    # A refused file leaves the configuration as it was, but its name in the
+    # file input
+    conf_refused <- shiny$reactiveVal(0L)
+
+    output$conf_ui <- shiny$renderUI({
+      conf_refused()
+      unidec_conf_changed()
+      conf <- unidec_conf()
+      save <- save_button(ns, "save_conf_btn")
+      clear <- shiny$actionButton(
+        ns("clear_conf_btn"),
+        NULL,
+        icon = shiny$icon("xmark"),
+        class = "icon-button",
+        `aria-label` = "Remove UniDec configuration"
+      )
+      shiny$tagList(
+        tooltip(
+          shiny$fileInput(
+            ns("conf_file"),
+            NULL,
+            accept = c(".dat", ".txt"),
+            buttonLabel = "UniDec config",
+            placeholder = conf$name %||% "None"
+          ),
+          paste(
+            "Optional _conf.dat of UniDec, for the advanced",
+            "settings. The ranges, the peak parameters and the sample",
+            "rate stay as set here."
+          ),
+          placement = "bottom"
+        ),
+        if (!is.null(conf)) {
+          shiny$tagList(
+            if (identical(conf, stored_unidec_conf())) disabled(save) else save,
+            tooltip(clear, "Remove", placement = "top")
+          )
+        }
+      )
+    })
+
+    shiny$observeEvent(input$conf_file, {
+      lines <- read_unidec_conf(input$conf_file$datapath)
+      if (!length(lines)) {
+        shinyWidgets::show_toast(
+          "No UniDec parameters found in that file; it was not applied.",
+          text = NULL,
+          type = "error",
+          timer = 4000,
+          timerProgressBar = TRUE
+        )
+        conf_refused(conf_refused() + 1L)
+        return()
+      }
+      unidec_conf(list(name = input$conf_file$name, lines = lines))
+      set_unidec(unidec_values(
+        read_user_settings()$deconv_unidec,
+        conf_values(lines)
+      ))
+    })
+
+    shiny$observeEvent(input$save_conf_btn, {
+      conf <- unidec_conf()
+      store_unidec_conf(conf$lines, conf$name)
+      shinyWidgets::show_toast(
+        "UniDec configuration saved as default",
+        text = NULL,
+        type = "success",
+        timer = 3000,
+        timerProgressBar = TRUE
+      )
+    })
+
+    # For this session; the stored one is cleared in the Settings
+    shiny$observeEvent(input$clear_conf_btn, {
+      unidec_conf(NULL)
+      set_unidec(unidec_values(read_user_settings()$deconv_unidec))
     })
 
     ### Deconvolution interface (init or running, one output) ----
@@ -613,8 +723,8 @@ server <- function(
       active_settings_profile_changed()
       deconvolution_init_ui(
         ns,
-        analysis_name_default = shiny$isolate(smart_analysis_name()),
-        values = shiny$isolate(session_params())
+        values = shiny$isolate(session_params()),
+        unidec = shiny$isolate(unidec())
       )
     })
 
@@ -625,12 +735,12 @@ server <- function(
         !is.null(deconvolution_sidebar_vars$dir()) &&
         length(deconvolution_sidebar_vars$dir()) > 0
       if (!files_ok) {
-        return("Select target file(s) from the sidebar to start ...")
+        return("Select an input to start ...")
       }
 
       target <- deconvolution_sidebar_vars$targetpath()
       if (is.null(target) || length(target) == 0 || !nzchar(target)) {
-        return("Select an output path from the sidebar to start ...")
+        return("Select an output file to start ...")
       }
 
       if (!is.null(input$startz) && !is.null(input$endz)) {
@@ -720,16 +830,17 @@ server <- function(
         }
       }
 
-      name_problem <- analysis_name_problem(analysis_name())
-      if (!is.null(name_problem)) {
-        return(name_problem)
+      problem <- unidec_problem(unidec()) %||%
+        analysis_name_problem(analysis_name())
+      if (!is.null(problem)) {
+        return(problem)
       }
 
       sel <- deconvolution_sidebar_vars$selected()
       if (!is.null(sel) && sel == "folder") {
         dir_path <- deconvolution_sidebar_vars$dir()
         if (length(dir_path) == 0 || !nzchar(dir_path)) {
-          return("Select target file(s) from the sidebar to start ...")
+          return("Select an input to start ...")
         }
         is_raw_itself <- is_ms_input(dir_path)
         if (!is_raw_itself && length(list_ms_inputs(dir_path)) == 0) {
@@ -740,32 +851,39 @@ server <- function(
       NULL
     })
 
-    ### Analysis name path feedback ----
-    output$analysis_name_feedback <- shiny$renderUI({
+    ### Hint above the form ----
+    # Styled as the hints of the declaration tables, see table_info()
+    output$start_hint <- shiny$renderUI({
       msg <- deconv_validation_msg()
-
       if (!is.null(msg)) {
-        return(status_line("warn", msg))
+        # A missing input is the next step, anything else a problem
+        next_step <- grepl("^Select an ", msg)
+        return(shiny$div(
+          class = paste("hint-box", if (!next_step) "table-info-red"),
+          shiny$span(title = msg, msg)
+        ))
       }
 
-      # All valid — show DB file path feedback
-      target <- deconvolution_sidebar_vars$targetpath()
-      full_path <- file.path(target, paste0(analysis_name(), ".db"))
-
-      db_exists <- file.exists(full_path)
+      full_path <- file.path(
+        deconvolution_sidebar_vars$targetpath(),
+        paste0(analysis_name(), ".db")
+      )
       shiny$div(
-        shiny$div(
-          class = "small fst-italic",
-          if (db_exists) {
-            "Will extend existing analysis:"
-          } else {
-            "Will be saved as:"
-          }
-        ),
-        shiny$tags$pre(
-          class = "border border-success rounded p-1",
-          title = full_path,
-          full_path
+        class = "hint-box table-info-green",
+        tooltip(
+          shiny$span(
+            class = "has-hint",
+            tabindex = "0",
+            if (file.exists(full_path)) {
+              "Ready to start \u2013 will extend"
+            } else {
+              "Ready to start \u2013 will be saved as"
+            },
+            basename(full_path)
+          ),
+          full_path,
+          placement = "bottom",
+          options = list(customClass = "tooltip-wide")
         )
       )
     })
@@ -806,11 +924,7 @@ server <- function(
     shiny$observeEvent(input$open_dest, {
       dest <- analysis_dest()
       if (!is.null(dest) && dir.exists(dest)) {
-        if (.Platform$OS.type == "windows") {
-          shell.exec(dest)
-        } else {
-          utils::browseURL(dest)
-        }
+        open_folder(dest)
       }
     })
 
@@ -1112,7 +1226,7 @@ server <- function(
         ns("deconvolute_start"),
         "Start",
         icon = shiny$icon("circle-play"),
-        class = "btn-primary"
+        class = "btn-primary btn-lg w-100"
       )
       if (!is.null(deconv_validation_msg())) disabled(btn) else btn
     })
@@ -1131,7 +1245,7 @@ server <- function(
     )
     shiny$outputOptions(
       output,
-      "analysis_name_feedback",
+      "start_hint",
       suspendWhenHidden = FALSE
     )
 
@@ -1994,7 +2108,10 @@ server <- function(
               list(rows = metrics_fn(), caption = metrics_caption)
             },
             if (!isFALSE(input$spectrum_params)) {
-              list(rows = decon_param_rows(run_params), caption = "Parameters")
+              list(
+                rows = decon_param_rows(run_params, brief = TRUE),
+                caption = "Parameters"
+              )
             }
           )
         )
@@ -2102,10 +2219,10 @@ server <- function(
         # to disk. Surface a hint instead of leaving a blank plot.
         is_raw_toggle <- isTRUE(as.logical(input$toggle_result))
         hint_text <- if (is_raw_toggle) {
-          if (!isTRUE(read_user_settings()$deconv_keep_raw_output)) {
+          if (!shiny$isolate(deconvolution_sidebar_vars$keep_raw_output())) {
             paste0(
               "No raw m/z spectrum available.<br>",
-              "Enable \"Keep UniDec output files\" in Settings<br>before running ",
+              "Enable \"Keep UniDec output files\" in the sidebar<br>before running ",
               "deconvolution to store raw spectra for this view."
             )
           } else {
@@ -2235,6 +2352,7 @@ server <- function(
 
     #### Confirmation modal ----
     shiny$observeEvent(input$deconvolute_start, {
+      deconvolution_sidebar_vars$check_files()
       shiny$showModal(
         shiny$div(
           class = "deconvolute-modal",
@@ -2302,7 +2420,7 @@ server <- function(
       if (
         !is.null(dest_dir) &&
           dir.exists(dest_dir) &&
-          isTRUE(read_user_settings()$deconv_keep_raw_output)
+          deconvolution_sidebar_vars$keep_raw_output()
       ) {
         stale <- character(0)
         for (s in sample_bases) {
@@ -2341,6 +2459,14 @@ server <- function(
       }
 
       if (!is.null(db_path_chk) && file.exists(db_path_chk)) {
+        warnings_list <- c(
+          warnings_list,
+          list(status_line(
+            "warn",
+            "Results are added to the existing database",
+            shiny$tags$b(basename(db_path_chk))
+          ))
+        )
         done_samples <- tryCatch(
           {
             con_w <- DBI::dbConnect(
@@ -2369,8 +2495,7 @@ server <- function(
             list(status_line(
               "warn",
               shiny$tags$b(length(dup_bases)),
-              "sample(s) queried for deconvolution are already present in the",
-              "existing analysis database. Please choose how to proceed:"
+              "sample(s) already in it. Please choose how to proceed:"
             ))
           )
         }
@@ -2409,8 +2534,8 @@ server <- function(
       shiny$radioButtons(
         ns("decon_select"),
         "",
-        choices = c("Overwrite Samples", "Skip Samples"),
-        selected = "Overwrite Samples"
+        choices = c("Skip Samples", "Overwrite Samples"),
+        selected = "Skip Samples"
       )
     })
 
@@ -2649,6 +2774,7 @@ server <- function(
 
     #### Deconvolution start ----
     shiny$observeEvent(input$deconvolute_start_conf, {
+      deconvolution_sidebar_vars$check_files()
       # Hard cap. Continue is disabled over the cap (see message_ui); this is
       # the safety net should it ever be pressed anyway. The dialog stays open
       # and its red line says why, so no toast (it would sit behind the dialog).
@@ -2741,7 +2867,7 @@ server <- function(
 
       # Handle duplicate samples already present (done) in an existing DB
       if (length(reactVars$overwrite) > 0) {
-        choice <- reactVars$duplicated %||% "Overwrite Samples"
+        choice <- reactVars$duplicated %||% "Skip Samples"
         if (choice == "Skip Samples") {
           # Remove already-done samples from the queue
           raw_dirs <- raw_dirs[
@@ -2853,12 +2979,15 @@ server <- function(
           # Blank bounds stay NA (open window); NULL would break data.frame().
           time_start = input$time_start %||% NA_real_,
           time_end = input$time_end %||% NA_real_,
-          # Base UniDec configuration this run imports, "" when none is set
-          # (Settings > Deconvolution Input Values). Copied next to config.rds
-          # first: the run reads it per sample in a detached process, while an
-          # upload or Clear in the still-open Settings modal deletes the
-          # original out from under it.
-          conf_file = conf_run_copy(unidec_conf_file(), temp)
+          # The configuration this run imports, "" for UniDec's defaults; its
+          # name and the further parameters changed are for the results
+          conf_file = run_conf(unidec_conf()$lines, unidec(), temp),
+          conf_name = unidec_conf()$name %||% "",
+          unidec = paste(
+            names(changed_values(unidec())),
+            changed_values(unidec()),
+            collapse = "\n"
+          )
         ),
         dirs = raw_dirs,
         selected = run_selected
@@ -2966,7 +3095,7 @@ server <- function(
                 analysis_dest(),
                 paste0(run_name(), ".db")
               ),
-              as.character(isTRUE(read_user_settings()$deconv_keep_raw_output))
+              as.character(deconvolution_sidebar_vars$keep_raw_output())
             ),
             # "2>&1" shares stdout's handle. Naming the same file for both
             # opened it twice, each handle with its own write position, so
@@ -3104,10 +3233,7 @@ server <- function(
         if (!is.null(reactVars$process_observer)) {
           reactVars$process_observer$destroy()
         }
-        if (
-          deconvolution_sidebar_vars$selected() == "folder" &&
-            !is.null(reactVars$results_observer)
-        ) {
+        if (!is.null(reactVars$results_observer)) {
           reactVars$results_observer$destroy()
         }
 
@@ -3127,8 +3253,8 @@ server <- function(
           active_settings_profile_changed()
           deconvolution_init_ui(
             ns,
-            analysis_name_default = smart_analysis_name(),
-            values = shiny$isolate(session_params())
+            values = shiny$isolate(session_params()),
+            unidec = shiny$isolate(unidec())
           )
         })
 
@@ -3192,10 +3318,7 @@ server <- function(
       if (!is.null(reactVars$progress_observer)) {
         reactVars$progress_observer$destroy()
       }
-      if (
-        deconvolution_sidebar_vars$selected() == "folder" &&
-          !is.null(reactVars$results_observer)
-      ) {
+      if (!is.null(reactVars$results_observer)) {
         reactVars$results_observer$destroy()
       }
       if (!is.null(reactVars$process_observer)) {
@@ -3393,7 +3516,13 @@ server <- function(
             title = "Processing Files ..."
           )
         )
-        attach_run(restore$record$raw_dirs, restore$record$run_selected)
+        # Once the interface is on its way to the page: the update of a run
+        # that ended during the reload is sent once, and was lost before it
+        session$onFlushed(function() {
+          shiny$isolate(
+            attach_run(restore$record$raw_dirs, restore$record$run_selected)
+          )
+        })
         refresh_results(keep = TRUE)
       } else {
         reactVars$is_running <- FALSE

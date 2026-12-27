@@ -16,7 +16,8 @@ box::use(
     save_unidec_conf,
     unidec_conf_file,
     update_user_setting,
-    conf_run_copy,
+    clear_unidec_conf,
+    stored_unidec_conf,
     resolve_kinetics_settings,
     save_user_settings,
     set_active_settings_profile,
@@ -53,7 +54,7 @@ test_that("the preferred assignment defaults to the first rule", {
 })
 
 test_that("the defaults carry the current settings version", {
-  expect_identical(get_default_user_settings()$settings_version, 3L)
+  expect_identical(get_default_user_settings()$settings_version, 4L)
   # So a file saved now is not migrated again. Asserted on the merged result,
   # the form the application reads.
   d <- get_default_user_settings()
@@ -143,7 +144,7 @@ test_that("a migrated file saved again keeps the new defaults", {
   # update_user_setting() writes the merged list back; reading that again must
   # not migrate anything a second time.
   once <- merged(list(deconv_endz = 50, deconv_peakthresh = 0.07, deconv_time_start = 0.5, deconv_time_end = 1.5))
-  expect_identical(once$settings_version, 3L)
+  expect_identical(once$settings_version, 4L)
   expect_equal(merged(once), once)
 })
 
@@ -182,16 +183,14 @@ test_that("a file with nothing usable sanitises to nothing", {
   expect_length(sanitize_unidec_conf(c("", "hello world", "<html>")), 0)
 })
 
-test_that("a run copies the base configuration out of the settings folder", {
-  src <- withr::local_tempfile(lines = "mzsig 0.85")
-  run_dir <- withr::local_tempdir()
-  copied <- conf_run_copy(src, run_dir)
-  expect_identical(copied, file.path(run_dir, "unidec_base_conf.dat"))
-  # The run keeps its copy when the stored file is replaced or cleared
-  unlink(src)
-  expect_true(file.exists(copied))
-  expect_identical(conf_run_copy("", run_dir), "")
-  expect_identical(conf_run_copy(src, run_dir), "")
+test_that("saving a base configuration replaces single parameters saved before", {
+  update_user_setting("deconv_unidec", list(mzsig = 2, numit = 50))
+  src <- withr::local_tempfile(lines = c("mzsig 0.5", "zzsig 1"))
+  save_unidec_conf(src, "a_conf.dat")
+  expect_identical(read_user_settings()$deconv_unidec, list(numit = 50))
+  expect_identical(stored_unidec_conf()$lines, c("mzsig 0.5", "zzsig 1"))
+  clear_unidec_conf()
+  expect_null(stored_unidec_conf())
 })
 
 test_that("a stored version is replaced by the current one", {
@@ -200,7 +199,7 @@ test_that("a stored version is replaced by the current one", {
   # read, so a value the operator set back to an old default would be reverted
   # for good.
   once <- merged(list(deconv_endz = 50, settings_version = 1L))
-  expect_identical(once$settings_version, 3L)
+  expect_identical(once$settings_version, 4L)
 
   deliberate <- once
   deliberate$deconv_endz <- 50
@@ -250,6 +249,19 @@ test_that("an unusable stored threshold falls back to the built-in value", {
   expect_equal(ks$ki_max_rel_se, 0.5)
 })
 
+# ---- Limits -------------------------------------------------------------------
+
+test_that("a stored value outside its limits is read as the limit", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  update_user_setting("max_multiples", 500)
+  update_user_setting("deconv_massbins", 0)
+  s <- read_user_settings()
+  expect_equal(s$max_multiples, 20)
+  expect_equal(s$deconv_massbins, 0.1)
+  expect_true(is.na(s$deconv_time_start))
+  expect_equal(s$peak_tolerance, 3)
+})
+
 # ---- Profiles ---------------------------------------------------------------
 
 # write_legacy_settings(): a settings file as releases before profiles wrote it
@@ -268,7 +280,33 @@ test_that("a settings file written before profiles loads as the default", {
   expect_equal(read_user_settings()$peak_tolerance, 7)
   expect_equal(read_user_settings()$deconv_minmz, 500)
   # A pre-profile file is still carried up to the current version
-  expect_identical(read_user_settings()$settings_version, 3L)
+  expect_identical(read_user_settings()$settings_version, 4L)
+})
+
+test_that("every profile takes over the output folder they used to share", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  write_legacy_settings(list(
+    profiles = list(Default = list(settings_version = 3L), Other = list()),
+    active = "Other"
+  ))
+  shared <- file.path(
+    Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings", "default_dest_path.rds"
+  )
+  saveRDS(list(path = "C:/results", enabled = TRUE), shared)
+  expect_identical(read_user_settings()$deconv_output_dir, "C:/results")
+
+  # From then on it is the profile's own: cleared in one, kept in the other
+  update_user_setting("deconv_output_dir", "")
+  expect_identical(read_user_settings()$deconv_output_dir, "")
+  expect_identical(
+    read_user_settings(DEFAULT_SETTINGS_PROFILE)$deconv_output_dir,
+    "C:/results"
+  )
+
+  # A damaged file is no folder
+  write_legacy_settings(list())
+  writeLines("x", shared)
+  expect_identical(read_user_settings()$deconv_output_dir, "")
 })
 
 test_that("every profile is migrated, not just the active one", {
@@ -296,7 +334,7 @@ test_that("every profile is migrated, not just the active one", {
     }
     # The migration replaces the stored version with the current one, so the
     # steps do not run again -- the same for the active profile and the others
-    expect_identical(s$settings_version, 3L)
+    expect_identical(s$settings_version, 4L)
   }
 })
 
@@ -509,12 +547,12 @@ test_that("profiles are renamed and deleted, the default never", {
   expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
 })
 
-test_that("the profile list ends with the entry adding one", {
+test_that("the entry adding a profile follows the default one", {
   withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
   # A profile named like the entry's value is stored trimmed, so it stays apart
   save_user_settings(list(peak_tolerance = 9), ADD_SETTINGS_PROFILE)
   choices <- settings_profile_choices()
-  expect_identical(unname(choices[length(choices)]), ADD_SETTINGS_PROFILE)
+  expect_identical(unname(choices[1:2]), c(DEFAULT_SETTINGS_PROFILE, ADD_SETTINGS_PROFILE))
   expect_false(ADD_SETTINGS_PROFILE %in% list_settings_profiles())
   expect_false(anyDuplicated(choices) > 0)
 })
@@ -554,37 +592,45 @@ test_that("every default the Settings modal resets has an input and is saved", {
       perl = TRUE
     )
   }
-  reset_body <- function(fn) {
-    block <- body_of(paste0(fn, " <- function\\(\\) \\{"))
-    unique(unlist(regmatches(
-      block,
-      gregexpr("settings_[A-Za-z0-9_]+", block)
-    )))
-  }
   # Only the save handler counts as "read back": every key also has a
   # *_feedback renderUI that reads its input, so searching all of main.R would
   # pass even with the save branch deleted.
   save_body <- body_of("save_settings_fields <- function\\(profile = NULL\\) \\{")
-  expect_match(save_body, "current\\$deconv_peakthresh")
 
-  # do_reset_deconv() loops over deconv_param_settings
+  # Both handlers loop over the deconvolution parameters
   box::use(app / logic / deconvolution_ui[deconv_param_settings])
-  resets <- list(
-    do_reset_deconv = paste0("settings_", names(deconv_param_settings)),
-    do_reset_conv = reset_body("do_reset_conv")
-  )
-  for (fn in names(resets)) {
-    keys <- resets[[fn]]
-    expect_gt(length(keys), 0)
-    for (key in keys) {
-      expect_true(
-        grepl(paste0('(ns\\(|settings_number\\(\\s*)"', key, '"'), src),
-        info = paste(fn, key, "has no input in the modal")
-      )
-      expect_true(
-        grepl(paste0("input\\$", key, "\\b"), save_body),
-        info = paste(fn, key, "is never read back when saving")
-      )
-    }
+  expect_match(body_of("fill_deconv <- function\\(s, unidec\\) \\{"), "names\\(deconv_param_settings\\)")
+  expect_match(save_body, "names\\(deconv_param_settings\\)")
+  for (id in names(deconv_param_settings)) {
+    expect_match(
+      src,
+      sprintf('number\\(\\s*"%s"|settings_select\\(\\s*"settings_%s"', id, id),
+      info = paste(id, "has no input in the modal")
+    )
+  }
+
+  fill_conv <- body_of("fill_conv <- function\\(s\\) \\{")
+  keys <- unlist(regmatches(
+    fill_conv,
+    gregexpr("settings_[A-Za-z0-9_]+", fill_conv)
+  ))
+  expect_length(keys, 3)
+  for (key in keys) {
+    expect_match(
+      src,
+      paste0('settings_(number|select)\\(\\s*"', key, '"'),
+      info = paste(key, "has no input in the modal")
+    )
+    expect_match(
+      save_body,
+      paste0("input\\$", key, "\\b"),
+      info = paste(key, "is never read back when saving")
+    )
+  }
+
+  # Every group of the further parameters is shown
+  box::use(app / logic / unidec_params[unidec_params])
+  for (group in unique(vapply(unidec_params, `[[`, "", "group"))) {
+    expect_match(src, paste0('settings_unidec_rows("', group, '"'), fixed = TRUE)
   }
 })

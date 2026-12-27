@@ -63,6 +63,10 @@ code {
   --bs-btn-hover-color: var(--kiwi-indigo);
   --bs-btn-hover-bg: transparent;
   --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-color: var(--kiwi-indigo);
+  --bs-btn-active-bg: transparent;
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-active-shadow: none;
   --bs-btn-disabled-bg: transparent;
   --bs-btn-disabled-border-color: transparent;
 
@@ -80,7 +84,11 @@ code {
   }
 }
 
-// Choices as a row of buttons (radioGroupButtons)
+// Choices as a row of buttons (radioGroupButtons), all of one width
+.btn-group-justified > .btn {
+  flex: 1 1 0 !important; // over Bootstrap's .flex-fill
+}
+
 .btn-group .radiobtn,
 .bs-actionsbox .btn {
   --bs-btn-color: var(--kiwi-ink);
@@ -123,18 +131,6 @@ code {
   color: var(--bs-secondary-color);
 }
 
-// Label with the save and help buttons of its input at the right end
-.control-label:has(.label-tools) {
-  width: 100%;
-}
-
-.label-tools {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
 .form-control,
 .selectize-control .selectize-input,
 .bootstrap-select > .dropdown-toggle.btn {
@@ -147,6 +143,7 @@ code {
   line-height: 1.5;
   color: var(--kiwi-ink);
   text-overflow: ellipsis;
+  color-scheme: light; // the arrows of a number field, black otherwise
 }
 
 .form-control:focus,
@@ -207,7 +204,11 @@ code {
   }
 }
 
+// As wide as its longest choice, not cut at the width of the field
 .selectize-dropdown {
+  width: auto !important; // set inline by selectize
+  min-width: 100%;
+
   .option {
     white-space: nowrap;
   }
@@ -221,6 +222,7 @@ code {
 // Never wider than the room it is given; the choice is cut instead
 .bootstrap-select {
   width: 100% !important; // bootstrap-select's own rules are !important too
+  min-height: 0; // the button inside is the field
 
   > .dropdown-toggle.btn:focus {
     outline: 0 !important;
@@ -373,6 +375,11 @@ code {
   .shiny-input-container:not(:last-child) {
     margin-bottom: 0.7rem;
   }
+
+  // Room for the choice itself
+  .shiny-input-container:has(select) {
+    min-width: 11rem;
+  }
 }
 
 // Entries of a hover list, each with a bar in the colour of its state
@@ -447,6 +454,25 @@ code {
     flex: 1;
     white-space: nowrap;
   }
+
+  // Over a table: buttons that stand out from the pickers beside them
+  .toolbar & .btn {
+    --bs-btn-color: var(--kiwi-ink);
+    --bs-btn-bg: var(--kiwi-mint);
+    --bs-btn-border-color: var(--kiwi-mint);
+    --bs-btn-hover-bg: #fff;
+    --bs-btn-hover-border-color: #fff;
+    --bs-btn-disabled-color: var(--kiwi-ink);
+    --bs-btn-disabled-bg: var(--kiwi-mint);
+    --status-ok: var(--kiwi-ok-text);
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-width: 6rem;
+    font-weight: 500;
+  }
 }
 
 .tooltip-inner {
@@ -454,6 +480,12 @@ code {
   box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 35%);
   line-height: 1.4;
   text-align: left;
+}
+
+// Keeps the subscript off its symbol, as on the help pages
+.tooltip-inner sub,
+.settings-label-tooltip sub {
+  margin-left: 0.2em;
 }
 
 // Plots ----
