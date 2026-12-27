@@ -63,13 +63,13 @@
     }
   }
 
-  // The settings profile, beside the Settings button
+  // The settings profile, beside the Settings button: text with an arrow
   .nav-profile {
     align-self: center;
-    margin-inline: -4px 8px;
+    margin-inline: -12px 8px;
 
     .shiny-input-container {
-      width: 120px;
+      width: auto;
       margin: 0;
     }
 
@@ -78,10 +78,28 @@
     }
 
     select {
-      padding-block: 3px;
-      font-size: 13px;
+      field-sizing: content; // the arrow follows the name
+      width: auto;
+      max-width: 140px;
+      padding: 8px 22px 8px 5px;
+      border: 0;
+      background-color: transparent;
+      background-position: right 4px center;
+      background-size: 12px;
+      box-shadow: none;
+      font-size: 14px;
+      font-style: italic;
       text-overflow: ellipsis;
+      color: #000;
       cursor: pointer;
+
+      &:focus-visible {
+        outline: 1px solid #000;
+      }
+    }
+
+    option {
+      font-style: normal;
     }
   }
 
