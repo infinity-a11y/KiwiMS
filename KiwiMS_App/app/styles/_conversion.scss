@@ -213,9 +213,20 @@
 }
 
 .shortcut-bar {
+  column-gap: 0.7rem;
   justify-content: space-between;
   border-top: 1px solid var(--kiwi-line);
   background: var(--kiwi-shade);
+
+  // One line beside the sidebar at 1280px
+  @media (max-width: 1400px) {
+    column-gap: 0.5rem;
+    font-size: 0.72rem;
+
+    .shortcut-item {
+      gap: 0.2rem;
+    }
+  }
 }
 
 .table-legend-item,

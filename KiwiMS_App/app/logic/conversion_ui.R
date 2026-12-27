@@ -1270,10 +1270,11 @@ keybind_menu_ui <- shiny::div(
   shortcut(key("Ctrl"), "+", key("C"), "Copy"),
   shortcut(key("Ctrl"), "+", key("V"), "Paste"),
   shortcut(key("Ctrl"), "+", key("X"), "Cut"),
-  shortcut(key("Ctrl"), "+", key("S"), "Save Table"),
+  shortcut(key("Ctrl"), "+", key("Z"), "/", key("Y"), "Undo / Redo"),
+  shortcut(key("Ctrl"), "+", key("S"), "Save"),
   shortcut(key("←"), key("↑"), key("→"), key("↓"), "Move"),
   shortcut(key("Tab"), "Move Columns"),
-  shortcut(key("Enter"), "Move Rows")
+  shortcut(key("Enter"), "Confirm / Move Rows")
 )
 
 legend_item <- function(class, description, cell = NULL) {
