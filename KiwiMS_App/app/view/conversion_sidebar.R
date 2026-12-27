@@ -1,7 +1,7 @@
 # app/view/conversion_sidebar.R
 
 box::use(
-  bslib[tooltip],
+  bslib[accordion, accordion_panel, tooltip],
   shiny[moduleServer, NS],
 )
 
@@ -206,12 +206,19 @@ server <- function(
           ),
           value = isTRUE(restore$run_kinact_ki)
         ),
-        shiny::checkboxInput(ns("edit_kinetics"), "Edit advanced settings"),
-        shiny::div(
-          class = "kinetics-params",
-          lapply(kinetics_fields, function(f) {
-            kinetics_row(f, restore$kinetics[[f$key]] %||% saved[[f$key]])
-          })
+        accordion(
+          class = "kinetics-accordion",
+          open = FALSE,
+          accordion_panel(
+            "Parameters",
+            shiny::checkboxInput(ns("edit_kinetics"), "Edit advanced settings"),
+            shiny::div(
+              class = "kinetics-params",
+              lapply(kinetics_fields, function(f) {
+                kinetics_row(f, restore$kinetics[[f$key]] %||% saved[[f$key]])
+              })
+            )
+          )
         )
       )
 
@@ -555,7 +562,14 @@ server <- function(
               problem <- kinetics_problem(f, input[[f$key]])
               if (!is.null(problem)) {
                 shinyjs::runjs(sprintf(
-                  "document.getElementById('%s').focus();",
+                  "var field = $(document.getElementById('%s'));
+                   var panel = field.closest('.collapse:not(.show)');
+                   if (panel.length) {
+                     panel.one('shown.bs.collapse', function() { field.trigger('focus'); });
+                     bootstrap.Collapse.getOrCreateInstance(panel[0]).show();
+                   } else {
+                     field.trigger('focus');
+                   }",
                   ns(f$key)
                 ))
                 shinyWidgets::show_toast(

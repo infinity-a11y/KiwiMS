@@ -445,12 +445,35 @@
   top: 2.9rem;
 }
 
+// Folds the kinetics thresholds of the sidebar away, flush with its inputs
+.kinetics-accordion {
+  --bs-accordion-bg: transparent;
+  --bs-accordion-btn-bg: transparent;
+  --bs-accordion-active-bg: transparent;
+  --bs-accordion-active-color: inherit;
+  --bs-accordion-border-width: 0;
+  --bs-accordion-btn-padding-x: 0;
+  --bs-accordion-btn-padding-y: 0.35rem;
+  --bs-accordion-body-padding-x: 0;
+  --bs-accordion-body-padding-y: 0.35rem;
+  --bs-accordion-btn-icon-width: 0.9rem;
+
+  .accordion-button {
+    font-size: 0.85rem;
+
+    &:not(.collapsed) {
+      box-shadow: none;
+    }
+  }
+}
+
 // The kinetics thresholds in the sidebar, closer together than its other
 // inputs
 .kinetics-params {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  padding-top: 0.35rem;
 
   .param-row {
     grid-template-columns: minmax(0, 1fr) 5.5rem auto;
