@@ -24,11 +24,21 @@
   }
 }
 
-// Rows as high as their parameters need; the form scrolls where they do not fit
+// The height goes to every row alike until its parameters fit, so only the card
+// with the most of them scrolls where there is not enough
 .deconvolution-init .card-grid {
-  --bslib-grid--row-heights: minmax(max-content, auto);
+  --bslib-grid--row-heights: minmax(0, auto);
+}
 
-  overflow-y: auto;
+// Closer together on low screens
+@media (height <= 820px) {
+  .param-card > .card-body {
+    padding-block: 0.2rem !important;
+  }
+
+  .param-row {
+    padding-block: 0.1rem;
+  }
 }
 
 .hint-slot {
@@ -52,7 +62,6 @@
   margin-top: auto;
   border-top: 1px solid rgb(53 53 122 / 45%);
   border-bottom: 0;
-  padding-top: 0.75rem;
   background: var(--kiwi-sage);
 
   // Label and name in one line

@@ -474,6 +474,213 @@ sample_rate_page <- function() {
   )
 }
 
+charge_assignment_page <- function() {
+  help_modal(
+    "Charge Assignment",
+    shiny::p(
+      "UniDec gives every data point of the m/z spectrum a charge state, and ",
+      "with it a mass. These parameters add knowledge that helps where ",
+      "several charge states would fit. The defaults suit most intact ",
+      "protein spectra."
+    ),
+    help_section(
+      "Point Smoothing",
+      shiny::p(
+        "Averages the assignment over this many data points on each side, as ",
+        "the points of one peak share their charge. Raise it for noisy or ",
+        "densely sampled spectra; 0 switches it off."
+      )
+    ),
+    help_section(
+      "Artifact Suppression",
+      shiny::p(
+        "Favors the most likely charge of a data point over the others ",
+        "(softmax). It reduces artefacts such as peaks at half or twice the ",
+        "protein mass, but strong values can also remove small real species. ",
+        "0 switches it off."
+      )
+    ),
+    help_section(
+      "Native Charge Offset",
+      shiny::p(
+        "Limits the charge states to a window around the charge expected of ",
+        "a natively folded protein of mass ",
+        mvar("M"),
+        ":"
+      ),
+      help_formula(
+        mvar("z", "native"),
+        op("="),
+        "0.0467 · ",
+        mvar("M"),
+        shiny::tags$sup("0.533")
+      ),
+      shiny::p(
+        "for example 12+ for 33,000 Da. With Low = -3 and High = 3, only ",
+        "charges of about 9+ to 15+ are then considered at that mass. The ",
+        "defaults of -1000 and 1000 set no limit."
+      ),
+      help_note(
+        "Keep the defaults for denatured proteins, for example from reversed ",
+        "phase LC-MS: they carry far more charges than native ones."
+      )
+    ),
+    help_section(
+      "Isotope Distributions",
+      shiny::p(
+        "Includes the isotope pattern in the deconvolution and reports the ",
+        "monoisotopic or the average mass. Only useful if the spectrum ",
+        "resolves the isotopes."
+      )
+    ),
+    help_section(
+      "Charge Scaling",
+      shiny::p(
+        "Divides intensities by the charge. Detectors measuring an image ",
+        "current, such as an Orbitrap, give a stronger signal for higher ",
+        "charge states."
+      )
+    ),
+    help_link(
+      paste0(unidec_wiki, "Deconvolution-Parameters"),
+      "UniDec Wiki – Deconvolution Parameters"
+    )
+  )
+}
+
+mz_axis_page <- function() {
+  help_modal(
+    "m/z Axis and Intensities",
+    shiny::p(
+      "How the measured m/z spectrum is prepared before it is ",
+      "deconvoluted. By default it is only scaled to a maximum of 1."
+    ),
+    help_section(
+      "m/z Axis",
+      shiny::p(
+        "How data points are merged when an m/z bin size is set (Retention ",
+        "time and data preparation); with a bin size of 0 it has no effect."
+      ),
+      help_defs(
+        help_def(
+          "Nonlinear",
+          "Averages every so many data points into one and keeps the spacing ",
+          "of the instrument. Recommended, as it distorts the data least."
+        ),
+        help_def(
+          "Linear m/z",
+          "Sums the signal in steps of constant m/z width."
+        ),
+        help_def(
+          "Linear resolution",
+          "Sums the signal in steps that widen with m/z, so that the ",
+          "resolution stays constant."
+        ),
+        help_def(
+          "Interpolated",
+          "Reads the signal between the data points instead of summing it. ",
+          "Only for bins finer than the measured spacing."
+        )
+      )
+    ),
+    help_section(
+      "Intensity Threshold and Data Reduction",
+      shiny::p(
+        "Both remove weak data points. The threshold is a height: 0.01 ",
+        "removes everything below 1 % of the tallest point. The reduction is ",
+        "a share: 10 % removes the weakest tenth of all data points, however ",
+        "strong they are."
+      ),
+      help_note(
+        "Small species disappear first. Too high a value reads as 0 % ",
+        "binding, or as 100 % when the unbound protein is lost."
+      )
+    ),
+    help_section(
+      "Normalize Intensities",
+      shiny::p(
+        "Scales the spectrum to a maximum of 1. Switched off, the measured ",
+        "intensities are kept, and the intensity threshold has to be given ",
+        "on their scale."
+      )
+    ),
+    help_section(
+      "Acceleration Voltage [kV]",
+      shiny::p(
+        "Corrects for the lower efficiency with which the detector of a ",
+        "time-of-flight instrument registers ions of high m/z. Enter the ",
+        "acceleration voltage of the instrument; 0 applies no correction."
+      )
+    ),
+    help_link(
+      paste0(unidec_wiki, "Data-Processing"),
+      "UniDec Wiki – Data Processing"
+    )
+  )
+}
+
+mass_spectrum_page <- function() {
+  help_modal(
+    "Mass Spectrum",
+    shiny::p(
+      "How the result of the deconvolution becomes the mass spectrum from ",
+      "which the peaks are picked."
+    ),
+    help_section(
+      "m/z to Mass",
+      shiny::p("How the signal is transferred to the mass axis:"),
+      help_defs(
+        help_def(
+          "Integrate",
+          "Adds each m/z data point to the nearest mass. Best when the mass ",
+          "axis is coarser than the data (large sample rate)."
+        ),
+        help_def(
+          "Interpolate",
+          "Reads the signal for each mass from the m/z axis. Best when the ",
+          "mass axis is finer than the data (small sample rate)."
+        ),
+        help_def("Smart", "Chooses between the two. Recommended.")
+      )
+    ),
+    help_section(
+      "Peaks of the Spectrum",
+      shiny::p(
+        shiny::strong("Profile"),
+        " shows peaks with the expected peak width and shape, close to the ",
+        "measured data. ",
+        shiny::strong("Centroid"),
+        " shows the bare result of the deconvolution, with narrower peaks. ",
+        "Both are the same with a peak width of 0."
+      )
+    ),
+    help_section(
+      "Peak Width Factor",
+      shiny::p(
+        "Multiplies the peak width (Resolution and peak shape) for the ",
+        "deconvolution. 1 uses it as entered; larger values allow for peaks ",
+        "broader than expected."
+      )
+    ),
+    help_section(
+      "Relative Peak Threshold",
+      shiny::p(
+        "On, the threshold of the peak parameters is a fraction of the ",
+        "tallest peak. Off, it is an intensity on the scale of the ",
+        "deconvoluted spectrum."
+      ),
+      help_note(
+        "Switch it off only together with a suitable threshold: the same ",
+        "number can then accept every peak or none."
+      )
+    ),
+    help_link(
+      paste0(unidec_wiki, "Peak-Selection-and-Plotting#raw-vs-centroid"),
+      "UniDec Wiki – Raw vs. Centroid"
+    )
+  )
+}
+
 decon_spectrum_page <- function() {
   help_modal(
     "Spectrum",
@@ -657,6 +864,9 @@ deconvolution_help <- list(
   retention_time_tooltip_bttn = retention_time_page,
   peak_parameter_tooltip_bttn = peak_parameters_page,
   sample_rate_tooltip_bttn = sample_rate_page,
+  charge_assignment_tooltip_bttn = charge_assignment_page,
+  mz_axis_tooltip_bttn = mz_axis_page,
+  mass_spectrum_tooltip_bttn = mass_spectrum_page,
   mass_spectra_tooltip_bttn = decon_spectrum_page,
   well_plate_tooltip_bttn = well_plate_page
 )

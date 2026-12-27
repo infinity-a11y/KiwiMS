@@ -13,7 +13,7 @@ box::use(
   app / logic / report[report_toggle],
   app /
     logic /
-    ui_components[card_grid, panel, result_card, save_button],
+    ui_components[card_grid, panel, result_card, save_button, sidebar_section],
   app / logic / unidec_params[unidec_params],
   app / logic / user_settings[read_user_settings],
 )
@@ -112,10 +112,13 @@ unidec_rows <- function(ns, group, values) {
 # the sidebar. Its outputs and inputs belong to the main module.
 #' @export
 deconvolution_start_ui <- function(ns) {
-  shiny$div(
-    class = "sidebar-section start-section",
-    shiny$textInput(ns("analysis_name"), "Analysis"),
-    shiny$uiOutput(ns("deconvolute_start_ui"))
+  htmltools::tagAppendAttributes(
+    sidebar_section(
+      "Start Deconvolution",
+      shiny$textInput(ns("analysis_name"), "Analysis"),
+      shiny$uiOutput(ns("deconvolute_start_ui"))
+    ),
+    class = "start-section"
   )
 }
 
@@ -260,21 +263,21 @@ deconvolution_init_ui <- function(ns, values = NULL, unidec) {
           ns,
           "Charge assignment",
           "How the data points of the m/z spectrum are assigned to charge states.",
-          NULL,
+          "charge_assignment_tooltip_bttn",
           unidec_rows(ns, "assignment", unidec)
         ),
         param_card(
           ns,
           "m/z axis and intensities",
           "How the m/z spectrum is prepared before the deconvolution.",
-          NULL,
+          "mz_axis_tooltip_bttn",
           unidec_rows(ns, "preparation", unidec)
         ),
         param_card(
           ns,
           "Mass spectrum",
           "How the deconvoluted spectrum and its peaks are calculated.",
-          NULL,
+          "mass_spectrum_tooltip_bttn",
           unidec_rows(ns, "spectrum", unidec)
         )
       )
