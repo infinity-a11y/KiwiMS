@@ -16,7 +16,7 @@ box::use(
   app / logic / deconvolution_ui[deconv_param_settings, deconvolution_start_ui],
   app /
     logic /
-    ui_components[number_field, status_line, with_spinner, workspace],
+    ui_components[number_field, status_line, sym, with_spinner, workspace],
   app / logic / update_check[fetch_remote_version, update_state],
   app / view / conversion_main,
   app / view / conversion_sidebar,
@@ -219,6 +219,13 @@ ui <- function(id) {
       shiny$tags$script(
         src = paste0(
           "static/js/number_limits.js?v=",
+          get_kiwims_version()["version"]
+        )
+      ),
+      # Subscripts of the kinetic parameters in tooltips
+      shiny$tags$script(
+        src = paste0(
+          "static/js/tooltip_symbols.js?v=",
           get_kiwims_version()["version"]
         )
       ),
@@ -2285,7 +2292,7 @@ server <- function(id) {
       ),
       list(
         key = "kinetics_ki_max_rel_se",
-        label = "Max. relative SE of KI",
+        label = shiny$tagList("Max. relative SE of", sym("K", "I")),
         tip = "Largest relative standard error of KI at which kinact and KI are still reported separately. 0.5 means ±50 %.",
         min = 0,
         max = 5,
@@ -2296,7 +2303,7 @@ server <- function(id) {
       ),
       list(
         key = "kinetics_ki_max_over_conc",
-        label = "Max. KI / highest concentration",
+        label = shiny$tagList("Max.", sym("K", "I"), "/ highest concentration"),
         tip = "How far above the highest tested concentration KI may lie and still be reported separately. Beyond it KI is an extrapolation.",
         min = 0,
         max = 100,

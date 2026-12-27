@@ -490,6 +490,12 @@ code {
   text-align: left;
 }
 
+// Keeps the subscript off its symbol, as on the help pages
+.tooltip-inner sub,
+.settings-label-tooltip sub {
+  margin-left: 0.2em;
+}
+
 // Plots ----
 
 .js-plotly-plot .plotly svg {
