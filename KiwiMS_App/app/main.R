@@ -2350,11 +2350,11 @@ server <- function(id) {
     }
 
     # A collapsible section of rows, with the button that resets them
-    settings_section <- function(name, title, ..., open = FALSE) {
+    settings_section <- function(name, title, ...) {
       body_id <- ns(paste0("settings_", name, "_body"))
       shiny$tagList(
         shiny$div(
-          class = paste("settings-collapse-header", if (!open) "collapsed"),
+          class = "settings-collapse-header collapsed",
           `data-bs-toggle` = "collapse",
           `data-bs-target` = paste0("#", body_id),
           title,
@@ -2362,7 +2362,7 @@ server <- function(id) {
         ),
         shiny$div(
           id = body_id,
-          class = if (open) "collapse show" else "collapse",
+          class = "collapse",
           settings_table(
             ...,
             shiny$tags$tr(
@@ -2382,14 +2382,8 @@ server <- function(id) {
       )
     }
 
-    # initial_path: the output folder to fill in, from the sidebar's gear
-    # button. That is in the General section, so it opens with it.
-    open_settings_modal <- function(initial_path = NULL) {
-      base <- if (length(initial_path) == 1L && nzchar(initial_path)) {
-        initial_path
-      } else {
-        dest_settings()$path
-      }
+    open_settings_modal <- function() {
+      base <- dest_settings()$path
       us <- read_user_settings()
       # The modal opens on the selected profile, whatever was left half typed
       profile_edit(NULL)
@@ -2415,7 +2409,6 @@ server <- function(id) {
           settings_section(
             "general",
             "General",
-            open = !is.null(initial_path),
             settings_row(
               "Input Path",
               shiny$textInput(
@@ -3073,17 +3066,21 @@ server <- function(id) {
       optional = TRUE
     )
 
-    # Stores the modal's fields in a profile, NULL being the selected one. A
-    # name not in use yet creates that profile and selects it.
-    save_settings_fields <- function(profile = NULL) {
-      # --- Output path ---
-      path <- settings_dest_picked()
+    # Stores the default output folder, "" for none
+    save_default_dest <- function(path) {
       if (!dir.exists(settings_dir)) {
         dir.create(settings_dir, recursive = TRUE)
       }
       new_dest <- list(path = path, enabled = nzchar(path))
       saveRDS(new_dest, dest_settings_file)
       dest_settings(new_dest)
+    }
+
+    # Stores the modal's fields in a profile, NULL being the selected one. A
+    # name not in use yet creates that profile and selects it.
+    save_settings_fields <- function(profile = NULL) {
+      # --- Output path ---
+      save_default_dest(settings_dest_picked())
 
       # --- Numeric defaults — only overwrite keys whose input passes validation.
       # Empty/invalid fields are left at their stored value (or built-in default).
@@ -3293,11 +3290,21 @@ server <- function(id) {
       ignoreInit = TRUE
     )
 
-    # Settings opened from sidebar gear button — pre-fill with currently active path
+    # Save default output folder, as for the input
     shiny$observeEvent(
-      deconvolution_sidebar_vars$open_settings_clicked(),
+      deconvolution_sidebar_vars$save_output_dir_clicked(),
       {
-        open_settings_modal(deconvolution_sidebar_vars$targetpath())
+        p <- deconvolution_sidebar_vars$targetpath()
+        if (length(p) == 1L && nzchar(p) && dir.exists(p)) {
+          save_default_dest(p)
+          shinyWidgets::show_toast(
+            title = "Default output folder saved.",
+            text = NULL,
+            type = "success",
+            timer = 3000,
+            timerProgressBar = TRUE
+          )
+        }
       },
       ignoreNULL = TRUE,
       ignoreInit = TRUE

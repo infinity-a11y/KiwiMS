@@ -357,7 +357,7 @@ server <- function(
       ),
       open_config_clicked = shiny::reactive(input$open_config_btn),
       magic_fill_clicked = shiny::reactive(input$magic_fill_btn),
-      open_settings_clicked = shiny::reactive(input$save_output_dir),
+      save_output_dir_clicked = shiny::reactive(input$save_output_dir),
       save_input_dir_clicked = shiny::reactive(input$save_input_dir)
     )
   })
