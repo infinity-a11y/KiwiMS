@@ -357,16 +357,16 @@ settings_not_saved <- function(...) {
 
 #' @export
 list_settings_profiles <- function() {
-  names(read_settings_store()$profiles)
+  union(DEFAULT_SETTINGS_PROFILE, names(read_settings_store()$profiles))
 }
 
-#' Choices of the profile list: every profile, then the entry adding one
+#' Choices of the profile list: the default, the entry adding one, the others
 #' @export
 settings_profile_choices <- function() {
   profiles <- list_settings_profiles()
   stats::setNames(
-    c(profiles, ADD_SETTINGS_PROFILE),
-    c(profiles, add_profile_label)
+    append(profiles, ADD_SETTINGS_PROFILE, 1),
+    append(profiles, add_profile_label, 1)
   )
 }
 
@@ -380,9 +380,9 @@ settings_profile_name_problem <- function(name, renaming = NULL) {
   if (!nzchar(name)) {
     "Enter a name"
   } else if (tolower(name) %in% tolower(taken)) {
-    "This name is already in use"
+    "Already in use"
   } else if (tolower(name) == tolower(add_profile_label)) {
-    "This name is reserved"
+    "Name is reserved"
   } else {
     ""
   }

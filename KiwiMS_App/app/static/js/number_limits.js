@@ -4,7 +4,7 @@
 // that may stay blank. Values the server sets are left to its own checks.
 (function () {
   function labelOf(el) {
-    var row = el.closest('.param-row, tr');
+    var row = el.closest('.param-row, .settings-param, tr');
     var label = row ? row.firstElementChild
       : el.closest('.shiny-input-container').querySelector('label');
     return label ? label.innerText.trim() : '';

@@ -97,6 +97,17 @@ html body.swal2-toast-shown .swal2-container {
   max-width: min(32rem, calc(100vw - 2rem));
 }
 
+// Notifications, likewise. The id twice, as in the rule of bslib.
+body #shiny-notification-panel#shiny-notification-panel {
+  z-index: 100000;
+}
+
+// Clear of the buttons of an open dialog
+body.modal-open #shiny-notification-panel#shiny-notification-panel {
+  top: 0.5rem;
+  bottom: auto;
+}
+
 // Start of a deconvolution: wide enough for whole file names and never taller
 // than the window. The list of files takes the height the rest leaves and
 // scrolls.
@@ -292,8 +303,51 @@ html body.swal2-toast-shown .swal2-container {
 
 // Settings ----
 
-.settings-modal .modal-dialog {
-  max-width: min(max(62rem, 65vw), 95vw);
+.settings-modal {
+  .modal-dialog {
+    max-width: min(max(62rem, 65vw), 95vw);
+  }
+
+  // Opening a section must not shift the fields by the width of the scrollbar
+  .modal-body {
+    scrollbar-gutter: stable;
+  }
+
+  // The list of a native select opens above everything. Where the browser
+  // allows it, it is styled like the other lists.
+  select.form-control {
+    cursor: pointer;
+
+    &,
+    &::picker(select) {
+      appearance: base-select;
+    }
+
+    // The arrow is the background image of the field
+    &::picker-icon {
+      display: none;
+    }
+
+    &::picker(select) {
+      border: 1px solid rgb(20 21 31 / 35%);
+      border-radius: 4px;
+      background: #f1f3f1;
+      box-shadow: 0 0.3rem 1rem rgb(0 0 0 / 40%);
+    }
+
+    option {
+      padding: 0.3rem 0.7rem;
+
+      &::checkmark {
+        display: none;
+      }
+
+      &:checked {
+        background: var(--kiwi-indigo);
+        color: #fff;
+      }
+    }
+  }
 }
 
 .settings-label-tooltip {
@@ -334,7 +388,81 @@ html body.swal2-toast-shown .swal2-container {
   overflow-wrap: anywhere;
 }
 
-.settings-collapse-header {
+// Top-aligned: the list stays in place when the cell beside it grows
+.settings-profile {
+  td {
+    vertical-align: top;
+  }
+
+  .settings-table-label {
+    line-height: 2.2rem;
+  }
+}
+
+.settings-profile-name {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+
+  > .shiny-input-container {
+    flex: 1;
+    min-width: 0;
+  }
+
+  > .shiny-html-output {
+    flex: 0 0 7.5rem;
+  }
+}
+
+// Two columns of parameters, grouped as in the deconvolution interface
+.settings-params {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 2rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.settings-param-title {
+  margin-bottom: 0.25rem;
+  padding-block: 0.25rem;
+  border-bottom: 1px solid var(--bs-border-color);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.settings-param {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 48%);
+  align-items: center;
+  column-gap: 0.75rem;
+  min-height: 2.8rem;
+  font-weight: 500;
+
+  > .shiny-input-container,
+  > .settings-param-field,
+  > .btn {
+    grid-area: 1 / 2 / span 2;
+    margin: 0;
+  }
+
+  &:not(:has(.status-err)) > span {
+    grid-area: 1 / 1 / span 2;
+  }
+
+  // Only what is wrong, below the label
+  > .shiny-html-output {
+    grid-area: 2 / 1;
+    font-size: 0.75rem;
+    font-weight: 400;
+
+    // Not the output itself: Shiny does not fill a hidden one
+    .status-ok {
+      display: none;
+    }
+  }
+}
+
+.settings-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -345,8 +473,11 @@ html body.swal2-toast-shown .swal2-container {
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  cursor: pointer;
   user-select: none;
+
+  &[data-bs-toggle] {
+    cursor: pointer;
+  }
 
   .settings-collapse-icon {
     transition: transform 0.2s ease;

@@ -521,12 +521,12 @@ test_that("profiles are renamed and deleted, the default never", {
   expect_identical(active_settings_profile(), DEFAULT_SETTINGS_PROFILE)
 })
 
-test_that("the profile list ends with the entry adding one", {
+test_that("the entry adding a profile follows the default one", {
   withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
   # A profile named like the entry's value is stored trimmed, so it stays apart
   save_user_settings(list(peak_tolerance = 9), ADD_SETTINGS_PROFILE)
   choices <- settings_profile_choices()
-  expect_identical(unname(choices[length(choices)]), ADD_SETTINGS_PROFILE)
+  expect_identical(unname(choices[1:2]), c(DEFAULT_SETTINGS_PROFILE, ADD_SETTINGS_PROFILE))
   expect_false(ADD_SETTINGS_PROFILE %in% list_settings_profiles())
   expect_false(anyDuplicated(choices) > 0)
 })
@@ -566,37 +566,45 @@ test_that("every default the Settings modal resets has an input and is saved", {
       perl = TRUE
     )
   }
-  reset_body <- function(fn) {
-    block <- body_of(paste0(fn, " <- function\\(\\) \\{"))
-    unique(unlist(regmatches(
-      block,
-      gregexpr("settings_[A-Za-z0-9_]+", block)
-    )))
-  }
   # Only the save handler counts as "read back": every key also has a
   # *_feedback renderUI that reads its input, so searching all of main.R would
   # pass even with the save branch deleted.
   save_body <- body_of("save_settings_fields <- function\\(profile = NULL\\) \\{")
-  expect_match(save_body, "current\\$deconv_peakthresh")
 
-  # do_reset_deconv() loops over deconv_param_settings
+  # Both handlers loop over the deconvolution parameters
   box::use(app / logic / deconvolution_ui[deconv_param_settings])
-  resets <- list(
-    do_reset_deconv = paste0("settings_", names(deconv_param_settings)),
-    do_reset_conv = reset_body("do_reset_conv")
-  )
-  for (fn in names(resets)) {
-    keys <- resets[[fn]]
-    expect_gt(length(keys), 0)
-    for (key in keys) {
-      expect_true(
-        grepl(paste0('(ns\\(|settings_number\\(\\s*)"', key, '"'), src),
-        info = paste(fn, key, "has no input in the modal")
-      )
-      expect_true(
-        grepl(paste0("input\\$", key, "\\b"), save_body),
-        info = paste(fn, key, "is never read back when saving")
-      )
-    }
+  expect_match(body_of("fill_deconv <- function\\(s, unidec\\) \\{"), "names\\(deconv_param_settings\\)")
+  expect_match(save_body, "names\\(deconv_param_settings\\)")
+  for (id in names(deconv_param_settings)) {
+    expect_match(
+      src,
+      sprintf('number\\(\\s*"%s"|settings_select\\(\\s*"settings_%s"', id, id),
+      info = paste(id, "has no input in the modal")
+    )
+  }
+
+  fill_conv <- body_of("fill_conv <- function\\(s\\) \\{")
+  keys <- unlist(regmatches(
+    fill_conv,
+    gregexpr("settings_[A-Za-z0-9_]+", fill_conv)
+  ))
+  expect_length(keys, 3)
+  for (key in keys) {
+    expect_match(
+      src,
+      paste0('settings_(number|select)\\(\\s*"', key, '"'),
+      info = paste(key, "has no input in the modal")
+    )
+    expect_match(
+      save_body,
+      paste0("input\\$", key, "\\b"),
+      info = paste(key, "is never read back when saving")
+    )
+  }
+
+  # Every group of the further parameters is shown
+  box::use(app / logic / unidec_params[unidec_params])
+  for (group in unique(vapply(unidec_params, `[[`, "", "group"))) {
+    expect_match(src, paste0('settings_unidec_rows("', group, '"'), fixed = TRUE)
   }
 })
