@@ -269,7 +269,7 @@ server <- function(
     run_target_files <- function() {
       dir_path <- deconvolution_sidebar_vars$dir()
 
-      if (is.null(dir_path) || !nzchar(dir_path)) {
+      if (!length(dir_path) || !nzchar(dir_path)) {
         return(character(0))
       }
 
@@ -306,7 +306,7 @@ server <- function(
     # folder, or the picker's selection (everything while it is empty).
     planned_inputs <- function() {
       dir_path <- deconvolution_sidebar_vars$dir()
-      if (is.null(dir_path) || !nzchar(dir_path)) {
+      if (!length(dir_path) || !nzchar(dir_path)) {
         return(character(0))
       }
       # A Thermo .raw or an mzML is a file, so dir.exists() alone would treat a
@@ -616,8 +616,9 @@ server <- function(
       }
       session_params(NULL)
       use_stored_conf()
+      deconvolution_sidebar_vars$show_defaults()
       shinyWidgets::show_toast(
-        "Parameters reset to their defaults",
+        "Parameters and folders reset to their defaults",
         text = NULL,
         type = "success",
         timer = 3000,
@@ -2275,10 +2276,10 @@ server <- function(
         # to disk. Surface a hint instead of leaving a blank plot.
         is_raw_toggle <- isTRUE(as.logical(input$toggle_result))
         hint_text <- if (is_raw_toggle) {
-          if (!isTRUE(read_user_settings()$deconv_keep_raw_output)) {
+          if (!shiny$isolate(deconvolution_sidebar_vars$keep_raw_output())) {
             paste0(
               "No raw m/z spectrum available.<br>",
-              "Enable \"Keep UniDec output files\" in Settings<br>before running ",
+              "Enable \"Keep UniDec output files\" in the sidebar<br>before running ",
               "deconvolution to store raw spectra for this view."
             )
           } else {
@@ -2475,7 +2476,7 @@ server <- function(
       if (
         !is.null(dest_dir) &&
           dir.exists(dest_dir) &&
-          isTRUE(read_user_settings()$deconv_keep_raw_output)
+          deconvolution_sidebar_vars$keep_raw_output()
       ) {
         stale <- character(0)
         for (s in sample_bases) {
@@ -3142,7 +3143,7 @@ server <- function(
                 analysis_dest(),
                 paste0(run_name(), ".db")
               ),
-              as.character(isTRUE(read_user_settings()$deconv_keep_raw_output))
+              as.character(deconvolution_sidebar_vars$keep_raw_output())
             ),
             # "2>&1" shares stdout's handle. Naming the same file for both
             # opened it twice, each handle with its own write position, so
@@ -3280,10 +3281,7 @@ server <- function(
         if (!is.null(reactVars$process_observer)) {
           reactVars$process_observer$destroy()
         }
-        if (
-          deconvolution_sidebar_vars$selected() == "folder" &&
-            !is.null(reactVars$results_observer)
-        ) {
+        if (!is.null(reactVars$results_observer)) {
           reactVars$results_observer$destroy()
         }
 
@@ -3368,10 +3366,7 @@ server <- function(
       if (!is.null(reactVars$progress_observer)) {
         reactVars$progress_observer$destroy()
       }
-      if (
-        deconvolution_sidebar_vars$selected() == "folder" &&
-          !is.null(reactVars$results_observer)
-      ) {
+      if (!is.null(reactVars$results_observer)) {
         reactVars$results_observer$destroy()
       }
       if (!is.null(reactVars$process_observer)) {

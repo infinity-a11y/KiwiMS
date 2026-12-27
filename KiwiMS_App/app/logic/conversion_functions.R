@@ -5381,7 +5381,7 @@ log_kinact_ki_results <- function(results, units) {
       round(100 * ks$plateau_min_reached)
     ),
     # The remaining thresholds in force for this fit, so the log keeps the
-    # settings it was produced with (Settings → Kinetics can change them)
+    # settings it was produced with (they can be changed for every run)
     sprintf(
       paste(
         "     ├─ Limits: curvature p < %s, plateau spread ≤ %s %% points,",
@@ -5919,11 +5919,18 @@ run_complexes <- function(hits_summary, sample_table = NULL) {
   pairs
 }
 
-# k_obs and kinact/KI of every complex. `reason` says why a complex has no
+# k_obs and kinact/KI of every complex. `settings` are the kinetics thresholds
+# of the run (resolve_kinetics_settings()). `reason` says why a complex has no
 # k_obs: the prerequisites of check_filter_hits() failed, or no concentration
 # could be fitted.
 #' @export
-complex_kinetics <- function(hits_summary, sample_table, conc_time, units) {
+complex_kinetics <- function(
+  hits_summary,
+  sample_table,
+  conc_time,
+  units,
+  settings = resolve_kinetics_settings()
+) {
   complexes <- run_complexes(hits_summary, sample_table)
   several <- nrow(complexes) > 1
 
@@ -5944,7 +5951,8 @@ complex_kinetics <- function(hits_summary, sample_table, conc_time, units) {
         complexes$protein[k],
         complexes$compound[k],
         conc_time,
-        units
+        units,
+        settings
       ),
       message = function(m) {
         log <<- c(log, conditionMessage(m))
@@ -5973,7 +5981,14 @@ complex_kinetics <- function(hits_summary, sample_table, conc_time, units) {
 }
 
 # k_obs and kinact/KI of one complex, logging every step
-fit_complex <- function(hits, protein, compound, conc_time, units) {
+fit_complex <- function(
+  hits,
+  protein,
+  compound,
+  conc_time,
+  units,
+  settings
+) {
   # The design of this complex's own samples
   log_binding_kinetics(
     concentrations = hits[[conc_time[1]]],
@@ -6032,7 +6047,8 @@ fit_complex <- function(hits, protein, compound, conc_time, units) {
   entry$binding_kobs_result <- kobs
   entry$kinact_ki_result <- add_kinact_ki_result(
     list(binding_kobs_result = kobs),
-    units = units
+    units = units,
+    settings = settings
   )
   entry
 }
@@ -6088,7 +6104,7 @@ add_proteoform_fit <- function(result_list, conc_time, units) {
       units = units,
       conc_time = conc_time,
       concentrations_select = rownames(kobs$kobs_result_table),
-      settings = result_list$kinact_ki_result$Settings
+      settings = result_list$settings$kinetics
     ),
     error = function(e) NULL
   )

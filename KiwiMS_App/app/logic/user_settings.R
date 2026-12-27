@@ -62,6 +62,7 @@ get_default_user_settings <- function() {
     deconv_unidec = list(),
     deconv_keep_raw_output = FALSE,
     deconv_input_dir = "",
+    deconv_output_dir = "",
     # Kinetics fitting thresholds (conversion_constants.R documents what each
     # one does). They are heuristic but conservative defaults, not constants of
     # the method, so the analyst can change them; resolve_kinetics_settings()
@@ -74,7 +75,7 @@ get_default_user_settings <- function() {
     kinetics_bootstrap_n = 999,
     kinetics_bootstrap_min_success = 0.8,
     # Version of the stored defaults; see migrate_settings().
-    settings_version = 3L
+    settings_version = 4L
   )
 }
 
@@ -137,6 +138,17 @@ resolve_kinetics_settings <- function(s = read_user_settings()) {
   out
 }
 
+# The default output folder as stored before it was part of the profiles, NULL
+# if there is none
+shared_output_dir <- function() {
+  file <- file.path(dirname(settings_path()), "default_dest_path.rds")
+  if (!file.exists(file)) {
+    return(NULL)
+  }
+  path <- tryCatch(suppressWarnings(readRDS(file))$path, error = function(e) NULL)
+  if (is.character(path) && length(path) == 1L && !is.na(path)) path
+}
+
 # migrate_settings(): Bring settings saved by an older release up to date ----
 # update_user_setting() saves the full merged list, so every default of the
 # release that wrote the file was persisted for anyone who ever saved a
@@ -152,6 +164,8 @@ resolve_kinetics_settings <- function(s = read_user_settings()) {
 #   3. The kinetics thresholds became settings. Older files carry no
 #      kinetics_ key at all, so they pick the defaults up on merging; there is
 #      nothing to drop, and the step only marks where they appeared.
+#   4. The default output folder became a setting of the profile. It was one
+#      for all profiles, in a file of its own, so each of them takes it over.
 #' @export
 migrate_settings <- function(stored) {
   version <- suppressWarnings(as.integer(stored$settings_version))
@@ -176,6 +190,9 @@ migrate_settings <- function(stored) {
     if (is_old("deconv_peakthresh", 0.07)) {
       stored$deconv_peakthresh <- NULL
     }
+  }
+  if (version < 4L && is.null(stored$deconv_output_dir)) {
+    stored$deconv_output_dir <- shared_output_dir()
   }
 
   stored$deconv_time_window_notice_seen <- NULL
@@ -225,6 +242,15 @@ active_settings_profile_changed <- function() {
 
 bump_active_profile <- function() {
   active_profile_revision(isolate(active_profile_revision()) + 1L)
+}
+
+# Counts every write of the settings, for the fields that follow them
+settings_revision <- reactiveVal(0L)
+
+#' Reactive dependency on the stored settings
+#' @export
+settings_changed <- function() {
+  settings_revision()
 }
 
 # The settings file as saved before the current one, see write_settings_store()
@@ -333,6 +359,7 @@ write_settings_store <- function(store) {
   ) {
     settings_not_saved(path, " cannot be replaced.")
   }
+  settings_revision(isolate(settings_revision()) + 1L)
   invisible(NULL)
 }
 

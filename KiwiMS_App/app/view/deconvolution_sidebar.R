@@ -44,6 +44,13 @@ box::use(
       status_line,
       workspace_sidebar,
     ],
+  app /
+    logic /
+    user_settings[
+      active_settings_profile_changed,
+      read_user_settings,
+      settings_changed
+    ],
 )
 
 # A path to choose: what is known about it (`check`), the button opening the
@@ -90,6 +97,26 @@ ui <- function(id, start) {
         "save_output_dir",
         "targetpath_selected",
         "Select the output path for deconvolution results"
+      ),
+      div(
+        class = "file-row",
+        checkboxInput(
+          ns("keep_raw_output"),
+          tooltip(
+            tags$span(
+              class = "settings-label-tooltip",
+              "Keep UniDec output files"
+            ),
+            paste(
+              "Keeps the UniDec working files of every sample",
+              "(<sample>_rawdata.txt and the <sample>_rawdata_unidecfiles",
+              "folder) in the output folder. Needed for the raw m/z view. Off,",
+              "the results are kept in the analysis database only."
+            ),
+            placement = "top"
+          )
+        ),
+        save_button(ns, "save_keep_raw")
       )
     ),
     uiOutput(ns("config_status_ui")),
@@ -103,31 +130,72 @@ server <- function(
   reset_button,
   config_file,
   config_filename,
-  default_dest_path = shiny::reactive(NULL),
-  default_input_path = shiny::reactive(NULL),
   restore = NULL
 ) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
 
-    # A page reloaded after a dropped connection starts from the paths its
-    # last session had chosen (`restore`, see park() below)
-    selected <- shiny::reactiveVal(restore$selected %||% "")
-
-    # Collection of reactive vars
-    rootdir <- shiny::reactiveVal(restore$rootdir %||% character())
-    targetpath <- shiny::reactiveVal(restore$targetpath %||% character())
+    # A page reloaded after a dropped connection starts from what its last
+    # session had chosen (`restore`, see park() below)
+    rootdir <- shiny::reactiveVal(character())
+    targetpath <- shiny::reactiveVal(character())
+    selected <- shiny::reactive(if (length(rootdir())) "folder" else "")
     use_config_once <- restore$use_config
+
+    # The fields with a stored default. They take it at the start, with every
+    # profile picked, on "Reset to default" and when the default itself changes.
+    # A profile without a default folder leaves none selected.
+    show_folder <- function(shown) {
+      function(path) {
+        shown(if (nzchar(path) && dir.exists(path)) path else character())
+      }
+    }
+    show_default <- list(
+      deconv_input_dir = show_folder(rootdir),
+      deconv_output_dir = show_folder(targetpath),
+      deconv_keep_raw_output = function(value) {
+        shiny::updateCheckboxInput(
+          session,
+          "keep_raw_output",
+          value = isTRUE(value)
+        )
+      }
+    )
+    stored <- list()
+    show_defaults <- function(changed_only = FALSE) {
+      now <- read_user_settings()[names(show_default)]
+      for (key in names(now)) {
+        if (!changed_only || !identical(now[[key]], stored[[key]])) {
+          show_default[[key]](now[[key]])
+        }
+      }
+      stored <<- now
+    }
+    show_defaults()
+    if (!is.null(restore)) {
+      rootdir(restore$rootdir)
+      targetpath(restore$targetpath)
+      show_default$deconv_keep_raw_output(restore$keep_raw_output)
+    }
+    shiny::observeEvent(
+      settings_changed(),
+      show_defaults(changed_only = TRUE),
+      ignoreInit = TRUE
+    )
+    shiny::observeEvent(
+      active_settings_profile_changed(),
+      show_defaults(),
+      ignoreInit = TRUE
+    )
 
     # Where the dialog opens: whatever is already chosen, else the configured
     # default, else the user's profile. Deliberately not validated with
     # dir.exists() - that is a stat, and a stat on a disconnected share is
     # exactly the multi-second block this module exists to avoid. The shell
     # treats an unreachable start folder as advisory and opens at This PC.
-    opening_dir <- function(current, configured) {
+    opening_dir <- function(current, default) {
       function() {
-        for (candidate in list(current, configured)) {
-          value <- shiny::isolate(candidate())
+        for (value in list(shiny::isolate(current()), stored[[default]])) {
           if (length(value) == 1L && !is.na(value) && nzchar(value)) {
             return(value)
           }
@@ -143,7 +211,7 @@ server <- function(
       session,
       "folder",
       title = "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML",
-      initial_dir = opening_dir(rootdir, default_input_path),
+      initial_dir = opening_dir(rootdir, "deconv_input_dir"),
       # Without a filter the shell dialog lists folders only, so a Thermo .raw,
       # mzML or mzXML sample was invisible even though the app reads it.
       filter = ms_file_filter()
@@ -154,45 +222,15 @@ server <- function(
       session,
       "target_folder",
       title = "Select the output path",
-      initial_dir = opening_dir(targetpath, default_dest_path)
+      initial_dir = opening_dir(targetpath, "deconv_output_dir")
     )
 
-    # Apply default output path once on init (if configured)
-    shiny::observe({
-      def <- default_dest_path()
-      tp <- targetpath()
-      if (
-        length(def) == 1L &&
-          nzchar(def) &&
-          dir.exists(def) &&
-          (length(tp) == 0L || !nzchar(tp))
-      ) {
-        targetpath(def)
-      }
+    # At the start the pickers have no path, which would wipe the shown one
+    shiny::observeEvent(root_dir(), {
+      if (length(root_dir())) rootdir(root_dir())
     })
-
-    # Apply default input path once on init (if configured)
-    shiny::observe({
-      def <- default_input_path()
-      rd <- rootdir()
-      if (
-        length(def) == 1L &&
-          nzchar(def) &&
-          dir.exists(def) &&
-          (length(rd) == 0L || !nzchar(rd))
-      ) {
-        rootdir(def)
-        selected("folder")
-      }
-    })
-
-    # Only a chosen path is taken: at start the pickers have none, which would
-    # wipe a restored one
-    shiny::observe({
-      r <- root_dir()
-      if (length(r) && nzchar(r)) rootdir(r)
-      p <- target_path()
-      if (length(p) && nzchar(p)) targetpath(p)
+    shiny::observeEvent(target_path(), {
+      if (length(target_path())) targetpath(target_path())
     })
 
     # Render file selection information field (reacts to rootdir for default path on startup)
@@ -269,18 +307,6 @@ server <- function(
       if (length(tp) > 0 && nzchar(tp)) tp else "Nothing selected"
     })
 
-    # dir_check and path_selected above already re-render from rootdir(), so the
-    # click handler that used to re-assign both outputs here has been dropped.
-    # With shinyFiles, input$folder only changed once a directory was actually
-    # chosen; an actionButton fires on every click including Cancel, and the old
-    # handler would then have repainted the panel as "nothing selected" and
-    # wiped a configured default path off the screen.
-    shiny::observeEvent(root_dir(), {
-      if (length(root_dir()) && nzchar(root_dir())) {
-        selected("folder")
-      }
-    })
-
     # Experiment configuration status panel
     output$config_status_ui <- renderUI({
       active <- !is.null(config_file())
@@ -342,19 +368,22 @@ server <- function(
       shiny::isolate(list(
         rootdir = rootdir(),
         targetpath = targetpath(),
-        selected = selected(),
-        use_config = input$use_config
+        use_config = input$use_config,
+        keep_raw_output = input$keep_raw_output
       ))
     }
 
     reactiveValues(
       park = park,
+      show_defaults = show_defaults,
       dir = rootdir,
       targetpath = targetpath,
       selected = selected,
       use_config = shiny::reactive(
         isTRUE(input$use_config) && !is.null(config_file())
       ),
+      keep_raw_output = shiny::reactive(isTRUE(input$keep_raw_output)),
+      save_keep_raw_clicked = shiny::reactive(input$save_keep_raw),
       open_config_clicked = shiny::reactive(input$open_config_btn),
       magic_fill_clicked = shiny::reactive(input$magic_fill_btn),
       save_output_dir_clicked = shiny::reactive(input$save_output_dir),

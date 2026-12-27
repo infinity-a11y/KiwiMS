@@ -61,6 +61,16 @@
     &.active {
       font-weight: 600;
     }
+
+    // As wide as when it is active, so the entries beside it stay in place
+    &[data-value]::after {
+      content: attr(data-value);
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+      font-weight: 600;
+    }
   }
 
   // The settings profile, beside the Settings button: text with an arrow
@@ -203,9 +213,16 @@
   font-weight: 600;
 
   // Clear of the collapse toggle
-  .sidebar-content> :first-child & {
+  .sidebar-content> :first-child &,
+  .results-menu & {
     padding-right: 3rem;
   }
+}
+
+// Above the settings of the finished run, which are locked
+.sidebar-content> :has(> .results-menu),
+.results-menu {
+  order: -1;
 }
 
 // Cards ----

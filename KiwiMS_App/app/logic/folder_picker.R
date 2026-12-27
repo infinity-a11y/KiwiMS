@@ -280,6 +280,8 @@ folder_picker <- function(
     enable(id)
 
     if (identical(res$status, "ok")) {
+      # Cleared first, so that picking the same folder again counts as a pick
+      selected(character())
       selected(res$path)
     } else if (identical(res$status, "error")) {
       message("[WARN] Folder dialog exited without returning a selection.")

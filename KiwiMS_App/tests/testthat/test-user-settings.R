@@ -54,7 +54,7 @@ test_that("the preferred assignment defaults to the first rule", {
 })
 
 test_that("the defaults carry the current settings version", {
-  expect_identical(get_default_user_settings()$settings_version, 3L)
+  expect_identical(get_default_user_settings()$settings_version, 4L)
   # So a file saved now is not migrated again. Asserted on the merged result,
   # the form the application reads.
   d <- get_default_user_settings()
@@ -144,7 +144,7 @@ test_that("a migrated file saved again keeps the new defaults", {
   # update_user_setting() writes the merged list back; reading that again must
   # not migrate anything a second time.
   once <- merged(list(deconv_endz = 50, deconv_peakthresh = 0.07, deconv_time_start = 0.5, deconv_time_end = 1.5))
-  expect_identical(once$settings_version, 3L)
+  expect_identical(once$settings_version, 4L)
   expect_equal(merged(once), once)
 })
 
@@ -199,7 +199,7 @@ test_that("a stored version is replaced by the current one", {
   # read, so a value the operator set back to an old default would be reverted
   # for good.
   once <- merged(list(deconv_endz = 50, settings_version = 1L))
-  expect_identical(once$settings_version, 3L)
+  expect_identical(once$settings_version, 4L)
 
   deliberate <- once
   deliberate$deconv_endz <- 50
@@ -280,7 +280,33 @@ test_that("a settings file written before profiles loads as the default", {
   expect_equal(read_user_settings()$peak_tolerance, 7)
   expect_equal(read_user_settings()$deconv_minmz, 500)
   # A pre-profile file is still carried up to the current version
-  expect_identical(read_user_settings()$settings_version, 3L)
+  expect_identical(read_user_settings()$settings_version, 4L)
+})
+
+test_that("every profile takes over the output folder they used to share", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  write_legacy_settings(list(
+    profiles = list(Default = list(settings_version = 3L), Other = list()),
+    active = "Other"
+  ))
+  shared <- file.path(
+    Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings", "default_dest_path.rds"
+  )
+  saveRDS(list(path = "C:/results", enabled = TRUE), shared)
+  expect_identical(read_user_settings()$deconv_output_dir, "C:/results")
+
+  # From then on it is the profile's own: cleared in one, kept in the other
+  update_user_setting("deconv_output_dir", "")
+  expect_identical(read_user_settings()$deconv_output_dir, "")
+  expect_identical(
+    read_user_settings(DEFAULT_SETTINGS_PROFILE)$deconv_output_dir,
+    "C:/results"
+  )
+
+  # A damaged file is no folder
+  write_legacy_settings(list())
+  writeLines("x", shared)
+  expect_identical(read_user_settings()$deconv_output_dir, "")
 })
 
 test_that("every profile is migrated, not just the active one", {
@@ -308,7 +334,7 @@ test_that("every profile is migrated, not just the active one", {
     }
     # The migration replaces the stored version with the current one, so the
     # steps do not run again -- the same for the active profile and the others
-    expect_identical(s$settings_version, 3L)
+    expect_identical(s$settings_version, 4L)
   }
 })
 

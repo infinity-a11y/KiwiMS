@@ -16,7 +16,8 @@ box::use(
   app / logic / deconvolution_ui[deconv_param_settings, deconvolution_start_ui],
   app /
     logic /
-    ui_components[number_field, status_line, sym, with_spinner, workspace],
+    ui_components[number_field, status_line, with_spinner, workspace],
+  app / logic / kinetics_fields[kinetics_fields, kinetics_problem],
   app / logic / update_check[fetch_remote_version, update_state],
   app / view / conversion_main,
   app / view / conversion_sidebar,
@@ -2227,21 +2228,6 @@ server <- function(id) {
     config_modal_from_conversion <- shiny$reactiveVal(FALSE)
     config_apply_trigger <- shiny$reactiveVal(0L)
 
-    # User settings persistence
-    settings_dir <- file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "settings")
-    dest_settings_file <- file.path(settings_dir, "default_dest_path.rds")
-    dest_settings <- shiny$reactiveVal(
-      # A damaged file must not keep KiwiMS from starting
-      tryCatch(
-        {
-          stored <- readRDS(dest_settings_file)
-          stopifnot(is.character(stored$path), length(stored$path) == 1L)
-          list(path = stored$path, enabled = isTRUE(stored$enabled))
-        },
-        condition = function(e) list(path = "", enabled = FALSE)
-      )
-    )
-
     # A settings label with an on-hover explanation, styled like every other
     # hover tooltip in the app instead of a bespoke CSS-only popup
     settings_label_tooltip <- function(label, text) {
@@ -2252,110 +2238,7 @@ server <- function(id) {
       )
     }
 
-    # Kinetics fitting thresholds. One spec drives the modal rows, their
-    # feedback and the save, because the seven fields differ only in their
-    # bounds. strict_min/strict_max mark bounds the value must stay inside
-    # (an alpha of 0 or 1 decides nothing).
-    kinetics_fields <- list(
-      list(
-        key = "kinetics_curvature_alpha",
-        label = "Curvature significance level",
-        tip = "Significance level of the F-test that prefers the curved (hyperbolic) global model over the straight line. Below it, kinact and KI are told apart; above it only kinact/KI is reported.",
-        min = 0,
-        max = 1,
-        step = 0.01,
-        strict_min = TRUE,
-        strict_max = TRUE,
-        integer = FALSE
-      ),
-      list(
-        key = "kinetics_plateau_min_reached",
-        label = "Own plateau from [fraction reached]",
-        tip = "Fraction of its plateau a concentration's curve must reach within the measured time to get a plateau of its own in the global fit. Curves still rising share one plateau.",
-        min = 0,
-        max = 1,
-        step = 0.05,
-        strict_min = TRUE,
-        strict_max = TRUE,
-        integer = FALSE
-      ),
-      list(
-        key = "kinetics_plateau_max_spread",
-        label = "Max. plateau spread [% points]",
-        tip = "Spread between the fitted plateaus above which the 'Plateaus differ' warning is raised. The kinetic model assumes one maximum occupancy.",
-        min = 0,
-        max = 100,
-        step = 1,
-        strict_min = TRUE,
-        strict_max = FALSE,
-        integer = FALSE
-      ),
-      list(
-        key = "kinetics_ki_max_rel_se",
-        label = shiny$tagList("Max. relative SE of", sym("K", "I")),
-        tip = "Largest relative standard error of KI at which kinact and KI are still reported separately. 0.5 means ±50 %.",
-        min = 0,
-        max = 5,
-        step = 0.05,
-        strict_min = TRUE,
-        strict_max = FALSE,
-        integer = FALSE
-      ),
-      list(
-        key = "kinetics_ki_max_over_conc",
-        label = shiny$tagList("Max.", sym("K", "I"), "/ highest concentration"),
-        tip = "How far above the highest tested concentration KI may lie and still be reported separately. Beyond it KI is an extrapolation.",
-        min = 0,
-        max = 100,
-        step = 0.5,
-        strict_min = TRUE,
-        strict_max = FALSE,
-        integer = FALSE
-      ),
-      list(
-        key = "kinetics_bootstrap_n",
-        label = "Bootstrap refits",
-        tip = "Residual-bootstrap refits behind the 95 % confidence intervals. 999 makes the interval ends whole order statistics; more refits cost fit time.",
-        min = 99,
-        max = 9999,
-        step = 100,
-        strict_min = FALSE,
-        strict_max = FALSE,
-        integer = TRUE
-      ),
-      list(
-        key = "kinetics_bootstrap_min_success",
-        label = "Min. converged refits [fraction]",
-        tip = "Fraction of the bootstrap refits that must converge before a confidence interval is reported at all.",
-        min = 0,
-        max = 1,
-        step = 0.05,
-        strict_min = TRUE,
-        strict_max = FALSE,
-        integer = FALSE
-      )
-    )
-
     kinetics_input_id <- function(f) paste0("settings_", f$key)
-
-    kinetics_value_ok <- function(f, v) {
-      !is.null(v) &&
-        length(v) == 1L &&
-        !is.na(v) &&
-        (if (f$strict_min) v > f$min else v >= f$min) &&
-        (if (f$strict_max) v < f$max else v <= f$max) &&
-        (!f$integer || v == floor(v))
-    }
-
-    kinetics_range_msg <- function(f) {
-      sprintf(
-        "Must be %s %s and %s %s",
-        if (f$strict_min) "greater than" else "at least",
-        f$min,
-        if (f$strict_max) "below" else "at most",
-        f$max
-      )
-    }
 
     # A row of the settings modal: `feedback` is the output that says whether
     # the value is valid, `tip` explains the label on hover
@@ -2496,7 +2379,6 @@ server <- function(id) {
     }
 
     open_settings_modal <- function() {
-      base <- dest_settings()$path
       us <- read_user_settings()
       unidec <- stored_unidec()
       unidec_shown <<- unidec
@@ -2558,7 +2440,7 @@ server <- function(id) {
               shiny$textInput(
                 ns("settings_dest_path"),
                 label = NULL,
-                value = base,
+                value = us$deconv_output_dir,
                 placeholder = "Absolute folder path"
               ),
               "settings_dest_path_display"
@@ -2761,13 +2643,17 @@ server <- function(id) {
     unidec_shown <- NULL
 
     # These put the values of a settings list into the fields of the modal
-    fill_general <- function(s, dest) {
+    fill_general <- function(s) {
       shiny$updateTextInput(
         session,
         "settings_input_path",
         value = s$deconv_input_dir
       )
-      shiny$updateTextInput(session, "settings_dest_path", value = dest)
+      shiny$updateTextInput(
+        session,
+        "settings_dest_path",
+        value = s$deconv_output_dir
+      )
       shiny$updateCheckboxInput(
         session,
         "settings_keep_raw_output",
@@ -2831,7 +2717,7 @@ server <- function(id) {
     show_stored_settings <- function() {
       s <- read_user_settings()
       unidec_shown <<- stored_unidec()
-      fill_general(s, dest_settings()$path)
+      fill_general(s)
       fill_deconv(s, unidec_shown)
       fill_conv(s)
       fill_kinetics(s)
@@ -2860,7 +2746,7 @@ server <- function(id) {
       clear_unidec_conf()
     }
 
-    shiny$observeEvent(input$reset_general, fill_general(d, ""))
+    shiny$observeEvent(input$reset_general, fill_general(d))
     shiny$observeEvent(input$reset_deconv, reset_deconv())
     shiny$observeEvent(input$reset_conv, fill_conv(d))
     shiny$observeEvent(input$reset_kinetics, fill_kinetics(d))
@@ -3035,6 +2921,14 @@ server <- function(id) {
     shiny$observeEvent(input$settings_profile_delete, profile_edit("delete"))
     shiny$observeEvent(input$settings_profile_cancel, show_active_profile())
 
+    rename_shown_profile <- function() {
+      rename_settings_profile(
+        active_settings_profile(),
+        input$settings_profile_name
+      )
+      show_nav_profile()
+    }
+
     shiny$observeEvent(input$settings_profile_ok, {
       edit <- profile_edit()
       if (identical(edit, "delete")) {
@@ -3043,17 +2937,12 @@ server <- function(id) {
         show_stored_settings()
         show_active_profile()
       } else if (!is.null(edit) && !nzchar(settings_profile_problem())) {
-        if (edit == "add") {
-          if (settings_refused()) {
-            return()
-          }
-          save_settings_fields(input$settings_profile_name)
+        if (edit == "rename") {
+          rename_shown_profile()
+        } else if (settings_refused()) {
+          return()
         } else {
-          rename_settings_profile(
-            active_settings_profile(),
-            input$settings_profile_name
-          )
-          show_nav_profile()
+          save_settings_fields(input$settings_profile_name)
         }
         show_active_profile()
       }
@@ -3062,7 +2951,7 @@ server <- function(id) {
     # Resolve typed/pasted path from the text input
     settings_dest_picked <- shiny$reactive({
       p <- input$settings_dest_path
-      trimws(if (!is.null(p)) p else dest_settings()$path)
+      trimws(if (!is.null(p)) p else read_user_settings()$deconv_output_dir)
     })
 
     settings_input_path_picked <- shiny$reactive({
@@ -3202,11 +3091,7 @@ server <- function(id) {
     })
     lapply(kinetics_fields, function(f) {
       field_feedback(kinetics_input_id(f), function(v) {
-        if (f$integer && v != floor(v)) {
-          "Must be a whole number"
-        } else if (!kinetics_value_ok(f, v)) {
-          kinetics_range_msg(f)
-        }
+        kinetics_problem(f, v)
       })
     })
 
@@ -3306,7 +3191,8 @@ server <- function(id) {
       problems <- lapply(settings_checks, function(check) check())
       # A folder that is not there; one stored before may be offline for now
       paths <- c(settings_input_path_picked(), settings_dest_picked())
-      stored <- c(read_user_settings()$deconv_input_dir, dest_settings()$path)
+      s <- read_user_settings()
+      stored <- c(s$deconv_input_dir, s$deconv_output_dir)
       bad <- nzchar(paths) &
         paths != stored &
         (!dir.exists(paths) | c(has_ms_extension(paths[1]), FALSE))
@@ -3337,24 +3223,13 @@ server <- function(id) {
       TRUE
     }
 
-    # Stores the default output folder, "" for none
-    save_default_dest <- function(path) {
-      if (!dir.exists(settings_dir)) {
-        dir.create(settings_dir, recursive = TRUE)
-      }
-      new_dest <- list(path = path, enabled = nzchar(path))
-      saveRDS(new_dest, dest_settings_file)
-      dest_settings(new_dest)
-    }
-
     # Stores the modal's fields in a profile, NULL being the selected one. A
     # name not in use yet creates that profile and selects it. The fields have
     # passed settings_refused().
     save_settings_fields <- function(profile = NULL) {
-      save_default_dest(settings_dest_picked())
-
       current <- read_user_settings()
       current$deconv_input_dir <- settings_input_path_picked()
+      current$deconv_output_dir <- settings_dest_picked()
       current$deconv_keep_raw_output <- isTRUE(input$settings_keep_raw_output)
 
       # A blank elution time reads as NA, which is stored: an open window
@@ -3381,21 +3256,35 @@ server <- function(id) {
     }
 
     shiny$observeEvent(input$save_settings, {
-      # Saving now would write to the old profile while a new name is typed
-      if (!is.null(profile_edit())) {
+      # With a name being typed, saving also creates or renames the profile
+      edit <- profile_edit() %||% ""
+      problem <- if (edit == "delete") {
+        "Confirm or cancel deleting the profile first"
+      } else if (nzchar(edit) && nzchar(settings_profile_problem())) {
+        paste0("Not saved: Profile name \u2013 ", settings_profile_problem())
+      }
+      if (!is.null(problem)) {
         show_toast(
-          title = "Finish or cancel the change in the Profile row first.",
+          title = paste0(problem, "."),
           text = NULL,
           type = "warning",
           timer = 4000,
           timerProgressBar = TRUE
         )
+        runjs(sprintf(
+          "$(document.getElementById('%s')).trigger('focus');",
+          ns("settings_profile_name")
+        ))
         return()
       }
       if (settings_refused()) {
         return()
       }
-      save_settings_fields()
+      if (edit == "rename") {
+        rename_shown_profile()
+      }
+      save_settings_fields(if (edit == "add") input$settings_profile_name)
+      profile_edit(NULL)
 
       shiny$removeModal()
       shinyWidgets::show_toast(
@@ -3418,14 +3307,6 @@ server <- function(id) {
       reset_button = reset_button,
       config_file = configfile,
       config_filename = config_filename,
-      default_dest_path = shiny$reactive({
-        s <- dest_settings()
-        if (nzchar(s$path) && dir.exists(s$path)) s$path else NULL
-      }),
-      default_input_path = shiny$reactive({
-        p <- read_user_settings()$deconv_input_dir
-        if (length(p) == 1L && nzchar(p) && dir.exists(p)) p else NULL
-      }),
       restore = restored$decon_sidebar
     )
 
@@ -3461,13 +3342,31 @@ server <- function(id) {
       ignoreInit = TRUE
     )
 
+    shiny$observeEvent(
+      deconvolution_sidebar_vars$save_keep_raw_clicked(),
+      {
+        update_user_setting(
+          "deconv_keep_raw_output",
+          deconvolution_sidebar_vars$keep_raw_output()
+        )
+        shinyWidgets::show_toast(
+          title = "Default saved: Keep UniDec output files",
+          text = NULL,
+          type = "success",
+          timer = 3000,
+          timerProgressBar = TRUE
+        )
+      },
+      ignoreInit = TRUE
+    )
+
     # Save default output folder, as for the input
     shiny$observeEvent(
       deconvolution_sidebar_vars$save_output_dir_clicked(),
       {
         p <- deconvolution_sidebar_vars$targetpath()
         if (length(p) == 1L && nzchar(p) && dir.exists(p)) {
-          save_default_dest(p)
+          update_user_setting("deconv_output_dir", p)
           shinyWidgets::show_toast(
             title = "Default output folder saved.",
             text = NULL,

@@ -250,8 +250,10 @@ body.modal-open #shiny-notification-panel#shiny-notification-panel {
   }
 }
 
-// Green like the "Active" badge while the config can be applied
+// Green like the "Active" badge while the config can be applied, and a
+// declaration table be saved
 .config-apply-btn:not(:disabled),
+.table-buttons [id*="-confirm_"]:not(:disabled),
 #app-conversion_main-use_config:not(:disabled) {
   --bs-btn-color: #365f14;
   --bs-btn-bg: #dcebc9;
@@ -492,7 +494,9 @@ body.modal-open #shiny-notification-panel#shiny-notification-panel {
   display: flex;
   gap: 0.75rem;
 
-  &:not(:first-child) {
+  // Below the name or the question, not beside the tooltip's own elements
+  p + &,
+  .settings-profile-name + & {
     margin-top: 0.5rem;
   }
 

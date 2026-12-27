@@ -118,8 +118,8 @@ ratio_title <- function() {
 
 # The ± and the bracketed interval on the kinact, KI and kinact/KI cards
 global_error_note <- function(symbol) {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   shiny::p(
     shiny::strong("± on the card"),
@@ -129,10 +129,10 @@ global_error_note <- function(symbol) {
     "not the spread of the measurements. The bracketed ",
     shiny::strong("95 % CI"),
     " is a bootstrap interval from repeated refits of the same fit with ",
-    "resampled residuals (currently ",
+    "resampled residuals (",
     ks$bootstrap_n,
-    "; Settings → Kinetics, and the fit log records what a result was ",
-    "fitted with). It is the more ",
+    " by default; the fit log records what a result was fitted with). It is ",
+    "the more ",
     "reliable range of the two, because it does not assume the estimate is ",
     "normally distributed."
   )
@@ -147,14 +147,14 @@ replicate_note <- function() {
   )
 }
 
-# The kinetics pages quote the thresholds in force, which need not be the ones
+# The kinetics pages quote the saved thresholds, which need not be the ones
 # the result on screen was fitted with: a result keeps the thresholds of its
 # run (compute_kinact_ki() stores them) until it is fitted again.
 kinetics_settings_note <- function() {
   help_note(
-    "The limits quoted here are the current settings (Settings → Kinetics). ",
-    "A fit made before they were changed keeps the limits it ran with; the ",
-    "protocol log of that run records them."
+    "The limits quoted here are the saved defaults (Settings → Kinetics ",
+    "Parameter). A run uses those of the Kinetic Analysis section in the ",
+    "sidebar; its protocol log records them."
   )
 }
 
@@ -1821,8 +1821,8 @@ binding_analysis_page <- function() {
 }
 
 kinact_page <- function() {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   help_modal(
     k_inact(),
@@ -2023,8 +2023,8 @@ diag_residuals_page <- function() {
 }
 
 diag_plateaus_page <- function() {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   help_modal(
     "Plateau per Concentration",
@@ -2277,8 +2277,8 @@ plateau_page <- function() {
 }
 
 completion_page <- function() {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   help_modal(
     "Curve Completion",

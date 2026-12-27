@@ -4984,7 +4984,7 @@ server <- function(
                   },
                   # The thresholds the pooled fit used, not the ones in force:
                   # the settings may have changed since it ran
-                  settings = view_results()$kinact_ki_result$Settings
+                  settings = view_results()$settings$kinetics
                 )
               })
 
@@ -7180,7 +7180,8 @@ server <- function(
         # Add kinact/KI results to result list
         result_list$kinact_ki_result <- add_kinact_ki_result(
           result_list,
-          units = units_adapt
+          units = units_adapt,
+          settings = result_list$settings$kinetics
         )
 
         # Assign modified results to reactive variable

@@ -444,3 +444,24 @@
 .scroll-button-arrow-down {
   top: 2.9rem;
 }
+
+// The kinetics thresholds in the sidebar, closer together than its other
+// inputs
+.kinetics-params {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+
+  .param-row {
+    grid-template-columns: minmax(0, 1fr) 5.5rem auto;
+    gap: 0.6rem;
+    width: 100%;
+    padding: 0;
+    font-size: 0.85rem;
+    line-height: 1.25;
+  }
+
+  sub {
+    margin-left: 0.2em;
+  }
+}

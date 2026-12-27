@@ -184,7 +184,7 @@ deconvolution_init_ui <- function(ns, values = NULL, unidec) {
             "Reset to default",
             icon = shiny$icon("rotate-left")
           ),
-          "Put every parameter back to its saved default",
+          "Put every parameter and the folders back to their saved defaults",
           placement = "top"
         ),
         # The next step, or what is wrong with the input
