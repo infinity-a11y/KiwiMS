@@ -9,11 +9,12 @@
 // Navbar ----
 // Sized in px: it stays as it is on every screen
 
-.bslib-page-navbar > .navbar {
+.bslib-page-navbar>.navbar {
   z-index: 1000;
-  padding: 8px 10.5px;
+  padding: 0.5rem;
   background: var(--kiwi-gradient-navbar);
   box-shadow: inset 0 0 20px 1px #ffffff63;
+  border-bottom: 2px solid #000000;
 
   .container-fluid {
     padding-inline: 12px;
@@ -36,10 +37,10 @@
   }
 
   // Tabs, buttons and links alike
-  .navbar-nav > li > :is(a, .nav-link) {
+  .navbar-nav>li> :is(a, .nav-link) {
     min-width: 100px;
-    padding: 8px 5px 16px;
-    margin-bottom: -7px;
+    padding: 8px 5px 8px;
+    margin-bottom: 0px;
     border-width: 0 0 2px;
     border-radius: 0;
     font-size: 14px;
@@ -58,7 +59,7 @@
   }
 
   // Not a link: the output around the update button
-  .navbar-nav > li > .shiny-html-output {
+  .navbar-nav>li>.shiny-html-output {
     padding-inline: 0;
   }
 }
@@ -99,49 +100,41 @@
   body.decon-run &:has(> .deconvolution-sidebar) {
     grid-template-columns: 0 minmax(0, 1fr);
 
-    > .sidebar,
-    > .collapse-toggle {
+    >.sidebar,
+    >.collapse-toggle {
       display: none;
     }
   }
 
   // Plots and tables are drawn anew once, when the sidebar is let go
   // (--main-width: static/js/hidden_outputs.js)
-  &.sidebar-resizing > .main > * {
+  &.sidebar-resizing>.main>* {
     width: var(--main-width);
   }
 
-  > .main {
+  >.main {
     overflow: hidden;
-    background: linear-gradient(
-        135deg,
+    background: linear-gradient(135deg,
         rgb(20 21 31 / 40%),
-        rgb(20 21 31 / 62%)
-      ),
+        rgb(20 21 31 / 62%)),
       var(--kiwi-gradient);
   }
 
-  > .collapse-toggle {
+  >.collapse-toggle {
     top: calc((var(--kiwi-bar-height) - 2rem) / 2);
     right: 0.5rem;
   }
 
   // The toggle moves to the start of the bar that heads the main area
-  &.sidebar-collapsed
-    > .main
-    :is(
-      .card-header:has(> .card-header-tabs),
-      .result-interface-panel--active
-        > .shiny-html-output
-        > .toolbar:first-child,
-      .deconvolution-init > .card-body > .toolbar
-    ) {
+  &.sidebar-collapsed>.main :is(.card-header:has(> .card-header-tabs),
+    .result-interface-panel--active > .shiny-html-output > .toolbar:first-child,
+    .deconvolution-init > .card-body > .toolbar) {
     padding-left: 3rem;
   }
 }
 
 // The top edge continues across the tabs
-.bslib-page-navbar > .navbar + div {
+.bslib-page-navbar>.navbar+div {
   border-top: none;
 }
 
@@ -165,7 +158,7 @@
   font-weight: 600;
 
   // Clear of the collapse toggle
-  .sidebar-content > :first-child & {
+  .sidebar-content> :first-child & {
     padding-right: 3rem;
   }
 }
@@ -187,7 +180,7 @@
   margin: 0;
   box-shadow: none;
 
-  > .card-header {
+  >.card-header {
     flex-shrink: 0;
     min-height: var(--kiwi-bar-height);
     border-bottom: 1px solid var(--kiwi-line);
@@ -218,7 +211,7 @@
     margin: 0;
   }
 
-  .card-header-tabs > li > a {
+  .card-header-tabs>li>a {
     display: flex;
     align-items: center;
     height: 100%;
@@ -255,7 +248,7 @@
   // Low enough for the bar to keep its height
   .form-control:not(.bootstrap-select),
   .selectize-input,
-  .bootstrap-select > .dropdown-toggle.btn {
+  .bootstrap-select>.dropdown-toggle.btn {
     min-height: 1.9rem;
     padding-block: 0.15rem;
   }
@@ -273,7 +266,7 @@
   height: 100%;
   min-height: 0;
 
-  > .bslib-grid-item {
+  >.bslib-grid-item {
     min-width: 0;
     min-height: 0;
   }
@@ -293,7 +286,7 @@
 
   height: 100%;
 
-  > .card-header {
+  >.card-header {
     min-height: 2.1rem;
     border-bottom-color: rgb(20 21 31 / 22%);
     font-weight: 500;
@@ -353,7 +346,7 @@
   color: inherit;
 }
 
-.stat-card > .card-body {
+.stat-card>.card-body {
   container-type: size;
 }
 
