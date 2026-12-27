@@ -5664,11 +5664,7 @@ server <- function(
                 group_by = grp,
                 theme = "light",
                 key = conversion_vars$color_key,
-                inner = if (is.null(input$stats_violin_inner)) {
-                  "Box"
-                } else {
-                  input$stats_violin_inner
-                },
+                show_points = isTRUE(input$stats_violin_show_points),
                 show = input$stats_show_metric %||% "Correct"
               )
             })
@@ -7026,11 +7022,7 @@ server <- function(
           group_by = grp,
           theme = theme,
           key = conversion_vars$color_key,
-          inner = if (is.null(input$stats_violin_inner)) {
-            "Box"
-          } else {
-            input$stats_violin_inner
-          },
+          show_points = isTRUE(input$stats_violin_show_points),
           show = input$stats_show_metric %||% "Correct"
         )
       },

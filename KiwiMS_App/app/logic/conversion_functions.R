@@ -13381,7 +13381,8 @@ confirm_ui_changes <- function(
   shiny::updateActionButton(
     session = session,
     paste0("confirm_", tab_low),
-    label = ifelse(tab != "Samples", "Saved", ""),
+    # An empty label would push the icon of the Samples button off centre
+    label = if (tab != "Samples") "Saved",
     icon = shiny::icon("check")
   )
 
@@ -13459,7 +13460,7 @@ edit_ui_changes <- function(
   shiny::updateActionButton(
     session = session,
     paste0("confirm_", tab_low),
-    label = ifelse(tab != "Samples", "Save", ""),
+    label = if (tab != "Samples") "Save",
     icon = shiny::icon("bookmark")
   )
 
@@ -16150,7 +16151,7 @@ stats_violin <- function(
   group_by = "Protein",
   theme = "light",
   key = NULL,
-  inner = "box",
+  show_points = FALSE,
   show = "Correct"
 ) {
   metric_col <- if (show == "Unmatched") "% Unmatched" else "% Correct"
@@ -16182,8 +16183,6 @@ stats_violin <- function(
   } else {
     "rgba(255,255,255,0.5)"
   }
-  show_box <- inner != "Points"
-  show_points <- inner == "Points"
 
   y_range <- NULL
   # Autoscale would stretch a float-noise spread across the whole axis
@@ -16261,7 +16260,7 @@ stats_violin <- function(
         hoverinfo = "skip",
         fillcolor = col_f,
         line = list(color = col, width = 1),
-        boxmean = show_box,
+        boxmean = TRUE,
         # Outliers come as their own scatter trace below: a box point would
         # inherit this trace's hoverinfo = "skip" and be dead to hover/click
         boxpoints = FALSE,

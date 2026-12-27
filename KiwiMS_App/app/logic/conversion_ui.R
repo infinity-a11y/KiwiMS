@@ -473,22 +473,28 @@ protocol_log_card <- function(ns) {
       "
       (function() {
         var cId = '%s', tId = '%s', bId = '%s';
+        // The text scrolls, not the box it is rendered into
+        function text() {
+          return document.getElementById(cId).querySelector('pre') ||
+            document.getElementById(cId);
+        }
         function setup() {
           var c = document.getElementById(cId);
           var t = document.getElementById(tId);
           var b = document.getElementById(bId);
           if (!c || !t || !b) { setTimeout(setup, 100); return; }
           function update() {
-            t.disabled = c.scrollTop <= 10;
-            b.disabled = (c.scrollHeight - c.scrollTop - c.clientHeight) <= 10;
+            var p = text();
+            t.disabled = p.scrollTop <= 10;
+            b.disabled = (p.scrollHeight - p.scrollTop - p.clientHeight) <= 10;
           }
-          c.addEventListener('scroll', update);
+          c.addEventListener('scroll', update, true); // does not bubble
           new MutationObserver(update).observe(c, { childList: true, subtree: true });
           t.addEventListener('click', function() {
-            c.scrollTo({ top: 0, behavior: 'smooth' });
+            text().scrollTo({ top: 0, behavior: 'smooth' });
           });
           b.addEventListener('click', function() {
-            c.scrollTo({ top: c.scrollHeight, behavior: 'smooth' });
+            text().scrollTo({ top: text().scrollHeight, behavior: 'smooth' });
           });
           update();
         }
@@ -616,7 +622,7 @@ summary_results_ui <- function(ns, batch_control) {
               "Group By",
               c("Protein", "Compound")
             ),
-            choice_buttons(ns("stats_violin_inner"), "Inner", c("Box", "Points"))
+            input_switch(ns("stats_violin_show_points"), "Show Points")
           )
         )
       )
@@ -1264,6 +1270,7 @@ keybind_menu_ui <- shiny::div(
   shortcut(key("Ctrl"), "+", key("C"), "Copy"),
   shortcut(key("Ctrl"), "+", key("V"), "Paste"),
   shortcut(key("Ctrl"), "+", key("X"), "Cut"),
+  shortcut(key("Ctrl"), "+", key("S"), "Save Table"),
   shortcut(key("←"), key("↑"), key("→"), key("↓"), "Move"),
   shortcut(key("Tab"), "Move Columns"),
   shortcut(key("Enter"), "Move Rows")

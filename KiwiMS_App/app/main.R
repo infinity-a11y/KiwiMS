@@ -207,6 +207,13 @@ ui <- function(id) {
           "static/js/hold.js?v=",
           get_kiwims_version()["version"]
         )
+      ),
+      # Ctrl+S in the declaration tables
+      shiny$tags$script(
+        src = paste0(
+          "static/js/declaration.js?v=",
+          get_kiwims_version()["version"]
+        )
       )
     ),
     shiny$div(id = "blocking-overlay"),

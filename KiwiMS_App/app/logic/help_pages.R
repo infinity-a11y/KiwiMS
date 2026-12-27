@@ -2749,9 +2749,9 @@ stats_violin_page <- function() {
     shiny::p(
       "The hit rate of the samples of each protein or compound (Settings → ",
       "Group By). A box spans the quartiles of a group, the whiskers its ",
-      "remaining samples; Inner draws the box with its mean (Box) or with ",
-      "every sample on it (Points). Samples far outside the box are drawn ",
-      "singly. Groups with under three samples, or with samples that all ",
+      "remaining samples, the dashed line is the mean. Show Points draws ",
+      "every sample on it; without, only those far outside the box are ",
+      "drawn. Groups with under three samples, or with samples that all ",
       "share a value, are drawn as points instead of a box. Groups that ",
       "stand out point at a protein or compound whose declaration misses ",
       "a species."

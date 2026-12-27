@@ -212,7 +212,11 @@ code {
   }
 }
 
+// As wide as its longest choice, not cut at the width of the field
 .selectize-dropdown {
+  width: auto !important; // set inline by selectize
+  min-width: 100%;
+
   .option {
     white-space: nowrap;
   }
@@ -378,6 +382,11 @@ code {
 
   .shiny-input-container:not(:last-child) {
     margin-bottom: 0.7rem;
+  }
+
+  // Room for the choice itself
+  .shiny-input-container:has(select) {
+    min-width: 11rem;
   }
 }
 

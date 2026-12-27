@@ -2294,9 +2294,9 @@ test_that("the statistics plots leave out a sample without a value, without a wa
     expect_no_warning(built <- plotly::plotly_build(stats_scatter(hs, show = show)))
     expect_equal(sum(vapply(built$x$data, drawn, numeric(1))), 5)
 
-    for (inner in c("Box", "Points")) {
+    for (points in c(FALSE, TRUE)) {
       expect_no_warning(built <- plotly::plotly_build(
-        stats_violin(hs, inner = inner, show = show)
+        stats_violin(hs, show_points = points, show = show)
       ))
       expect_false(anyNA(unlist(lapply(built$x$data, `[[`, "y"))))
     }
@@ -2314,14 +2314,14 @@ test_that("the hit rate distribution draws boxes, and points where a box would l
     `% Unmatched` = c(10, 12, 14, 16, 0, 45, 30, 60, 60),
     check.names = FALSE
   )
-  for (inner in c("Box", "Points")) {
-    built <- plotly::plotly_build(stats_violin(hs, inner = inner))$x$data
+  for (points in c(FALSE, TRUE)) {
+    built <- plotly::plotly_build(stats_violin(hs, show_points = points))$x$data
     types <- vapply(built, function(t) t$type, "")
     expect_false("violin" %in% types)
     of <- function(nm) Filter(function(t) identical(t$name, nm), built)
     # A box only where there are quartiles to show, with its mean on it
     expect_equal(of("P")[[1]]$type, "box")
-    expect_equal(isTRUE(of("P")[[1]]$boxmean), inner != "Points")
+    expect_true(isTRUE(of("P")[[1]]$boxmean))
     expect_false(isTRUE(of("P")[[1]]$boxpoints))
     expect_equal(of("Q")[[1]]$type, "scatter")
     expect_equal(of("R")[[1]]$type, "scatter")

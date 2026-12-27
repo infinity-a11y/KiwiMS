@@ -214,7 +214,7 @@ conv_report_view <- function(input, hits, units, key, raw) {
       scatter_group = group("stats_scatter_groupby"),
       scatter_full = off("stats_scatter_full_scale"),
       violin_group = group("stats_violin_groupby"),
-      violin_inner = input$stats_violin_inner %||% "Box",
+      violin_points = off("stats_violin_show_points"),
       box_points = input$stats_boxplot_show_points %||% (nrow(hits) <= 100),
       box_fit = off("stats_boxplot_fit_box")
     ),
@@ -1369,7 +1369,7 @@ conv_quality <- function(ctx, elements, part) {
           stats_violin(
             raw,
             group_by = view$violin_group, key = ctx$key,
-            inner = view$violin_inner, show = metric
+            show_points = view$violin_points, show = metric
           )
         }
       )
