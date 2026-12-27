@@ -3288,19 +3288,6 @@ server <- function(id) {
         )
         return()
       }
-      save_settings_fields()
-
-      shiny$removeModal()
-      shinyWidgets::show_toast(
-        # Shown as HTML
-        paste0(
-          "Settings saved to profile ",
-          htmltools::htmlEscape(active_settings_profile()),
-          "."
-        ),
-        text = NULL,
-        type = "success",
-        timer = 3000,
       # A folder that is not there; one stored before may be offline for now
       paths <- c(
         settings_input_path_picked(),
@@ -3320,6 +3307,19 @@ server <- function(id) {
         )
         return()
       }
+      save_settings_fields()
+
+      shiny$removeModal()
+      shinyWidgets::show_toast(
+        # Shown as HTML
+        paste0(
+          "Settings saved to profile ",
+          htmltools::htmlEscape(active_settings_profile()),
+          "."
+        ),
+        text = NULL,
+        type = "success",
+        timer = 3000,
         timerProgressBar = TRUE
       )
     })
