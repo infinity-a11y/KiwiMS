@@ -34,6 +34,11 @@
 
   .navbar-nav {
     gap: 16px;
+
+    // Room for all entries in one row at 1280px
+    @media (max-width: 1400px) {
+      gap: 4px;
+    }
   }
 
   // Tabs, buttons and links alike
@@ -55,6 +60,28 @@
 
     &.active {
       font-weight: 600;
+    }
+  }
+
+  // The settings profile, beside the Settings button
+  .nav-profile {
+    align-self: center;
+    margin-inline: -4px 8px;
+
+    .shiny-input-container {
+      width: 120px;
+      margin: 0;
+    }
+
+    label {
+      display: contents;
+    }
+
+    select {
+      padding-block: 3px;
+      font-size: 13px;
+      text-overflow: ellipsis;
+      cursor: pointer;
     }
   }
 

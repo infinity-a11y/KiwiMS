@@ -47,6 +47,7 @@ box::use(
       active_settings_profile,
       active_settings_profile_changed,
       delete_settings_profile,
+      list_settings_profiles,
       rename_settings_profile,
       set_active_settings_profile,
       settings_profile_choices,
@@ -1848,6 +1849,20 @@ ui <- function(id) {
           class = "nav-link"
         )
       ),
+      # The settings profile in use; the server fills it in
+      bslib$nav_item(
+        class = "nav-profile",
+        bslib$tooltip(
+          shiny$selectInput(
+            ns("nav_profile"),
+            shiny$span(class = "visually-hidden", "Settings profile"),
+            choices = NULL,
+            selectize = FALSE
+          ),
+          "Settings Profile",
+          placement = "bottom"
+        )
+      ),
       bslib$nav_item(
         shiny::actionButton(
           ns("help"),
@@ -2839,6 +2854,27 @@ server <- function(id) {
       ignoreInit = TRUE
     )
 
+    # The profile list of the navbar
+    show_nav_profile <- function() {
+      shiny$updateSelectInput(
+        session,
+        "nav_profile",
+        choices = list_settings_profiles(),
+        selected = active_settings_profile()
+      )
+    }
+    shiny$observe({
+      active_settings_profile_changed()
+      show_nav_profile()
+    })
+    shiny$observeEvent(input$nav_profile, {
+      if (!identical(input$nav_profile, active_settings_profile())) {
+        # Back to the profile in use if the switch fails
+        on.exit(show_nav_profile())
+        set_active_settings_profile(input$nav_profile)
+      }
+    })
+
     shiny$observeEvent(input$settings_profile_rename, profile_edit("rename"))
     shiny$observeEvent(input$settings_profile_delete, profile_edit("delete"))
     shiny$observeEvent(input$settings_profile_cancel, show_active_profile())
@@ -2857,6 +2893,7 @@ server <- function(id) {
             active_settings_profile(),
             input$settings_profile_name
           )
+          show_nav_profile()
         }
         show_active_profile()
       }
