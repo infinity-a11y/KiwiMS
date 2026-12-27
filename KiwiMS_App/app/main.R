@@ -2630,7 +2630,14 @@ server <- function(id) {
               ),
               settings_param_group(
                 "Peak parameters",
-                number("peakwindow", "Detection window [Da]", 1, 500, 1, whole = TRUE),
+                number(
+                  "peakwindow",
+                  "Detection window [Da]",
+                  1,
+                  500,
+                  1,
+                  whole = TRUE
+                ),
                 settings_param(
                   "settings_peaknorm",
                   "Peak normalization",
@@ -2663,7 +2670,10 @@ server <- function(id) {
                     shiny$uiOutput(ns("settings_conf_file_display"))
                   )
                 ),
-                shiny$div(class = "settings-param", settings_reset_button("deconv"))
+                shiny$div(
+                  class = "settings-param",
+                  settings_reset_button("deconv")
+                )
               )
             )
           ),
@@ -2718,12 +2728,6 @@ server <- function(id) {
                 )
               })
             )
-          ),
-          shiny$actionButton(
-            ns("reset_default"),
-            "Reset All Settings",
-            icon = shiny$icon("rotate-left"),
-            class = "w-100 mt-3"
           ),
           footer = shiny$tagList(
             shiny$modalButton("Dismiss"),
@@ -2853,12 +2857,6 @@ server <- function(id) {
     shiny$observeEvent(input$reset_deconv, reset_deconv())
     shiny$observeEvent(input$reset_conv, fill_conv(d))
     shiny$observeEvent(input$reset_kinetics, fill_kinetics(d))
-    shiny$observeEvent(input$reset_default, {
-      fill_general(d, "")
-      reset_deconv()
-      fill_conv(d)
-      fill_kinetics(d)
-    })
 
     # --- Settings profiles ---
     # What the profile row is asking for beside the list: NULL (nothing, it
@@ -3275,7 +3273,11 @@ server <- function(id) {
           function(v) {
             values <- entered_unidec()
             if (v < p$min || v > p$max) {
-              sprintf("Must be %s to %s", p$min, format(p$max, scientific = FALSE))
+              sprintf(
+                "Must be %s to %s",
+                p$min,
+                format(p$max, scientific = FALSE)
+              )
             } else if (
               # m/z bins are data points on a nonlinear axis
               (p$whole || p$key == "mzbins" && values$linflag == 2) &&
