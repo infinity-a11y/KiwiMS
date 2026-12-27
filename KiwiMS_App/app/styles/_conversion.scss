@@ -490,7 +490,7 @@
     gap: 0.5rem;
   }
 
-  // A choice takes two lines, as its label does
+  // Wide enough for the longest choice in one line
   .param-row:has(.bootstrap-select) {
     grid-template-columns: minmax(0, 1fr) 8.5rem auto;
   }
@@ -498,10 +498,6 @@
   .bootstrap-select > .dropdown-toggle.btn {
     font-size: 0.85rem;
     line-height: 1.25;
-
-    .filter-option-inner-inner {
-      white-space: normal;
-    }
   }
 
   sub {

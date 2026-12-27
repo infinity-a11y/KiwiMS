@@ -331,14 +331,17 @@ shift_multiple_limits <- list(
 hit_preference_rules <- list(
   stoichiometry = list(
     label = "Lowest stoichiometry",
+    option = "Stoichiometry",
     keys = c("multiple", "error", "shift")
   ),
   mass_error = list(
     label = "Closest mass",
+    option = "Mass",
     keys = c("error", "multiple", "shift")
   ),
   declared = list(
     label = "Declared shift order",
+    option = "Order",
     keys = c("shift", "multiple")
   )
 )

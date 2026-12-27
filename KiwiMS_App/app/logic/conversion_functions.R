@@ -2815,7 +2815,8 @@ hit_preference_rule <- function(rule) {
 hit_preference_choices <- function() {
   stats::setNames(
     names(hit_preference_rules),
-    vapply(hit_preference_rules, `[[`, character(1), "label")
+    # Short, to fit the sidebar; the help has the full names
+    vapply(hit_preference_rules, `[[`, character(1), "option")
   )
 }
 
