@@ -133,7 +133,7 @@ box::use(
     sym,
     tabset,
   ],
-  app / logic / user_settings[read_user_settings, user_settings_changed],
+  app / logic / user_settings[read_user_settings, settings_changed],
 )
 
 box::use(
@@ -273,8 +273,11 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           "Import a compound library to see how far the campaign has got."
         ))
       }
+      # Whole compounds and a whole percent: the bar beside this line counts
+      # compounds, and a decimal on either reads as a precision the count
+      # does not have.
       p(sprintf(
-        "%d of %d compounds measured (%.1f %%); %d remaining.",
+        "%d of %d compounds measured (%.0f %%); %d remaining.",
         pr$compounds_tested, pr$library_compounds,
         pr$percent, pr$remaining
       ))
@@ -1808,7 +1811,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       # value in the Settings modal and come back, and it still says the
       # session matches -- which is the single thing this panel exists to
       # answer, and it would be answering it wrongly.
-      user_settings_changed()
+      settings_changed()
       campaign_settings_table(path())
     })
 
@@ -1947,12 +1950,18 @@ empty_note <- function(title, ...) {
 }
 
 # Several of a long list
+# Several of a long list. A campaign library runs to thousands of compounds,
+# and an uncapped menu is as tall as the library: it pushes past the window
+# and takes the scrollbar of the page with it. `size` holds the menu to ten
+# rows and scrolls inside itself; `virtualScroll` draws only the rows that
+# are visible, so opening the menu on a large library stays instant.
 many_picker <- function(id, label, choices, selected) {
   pickerInput(
     id, label,
     choices = choices, selected = selected, multiple = TRUE,
     options = pickerOptions(
-      actionsBox = TRUE, liveSearch = TRUE, selectedTextFormat = "count > 3"
+      actionsBox = TRUE, liveSearch = TRUE, selectedTextFormat = "count > 3",
+      size = 10, virtualScroll = 100, dropupAuto = FALSE
     )
   )
 }

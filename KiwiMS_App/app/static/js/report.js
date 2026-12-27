@@ -15,6 +15,24 @@
     });
   }
 
+  // The box of a group: ticked with all of its elements, a dash with some
+  function updateGroups() {
+    document.querySelectorAll('.report-check-all').forEach(function (all) {
+      var boxes = usable(all);
+      var on = boxes.filter(function (b) { return b.checked; }).length;
+      all.checked = on > 0 && on === boxes.length;
+      all.indeterminate = on > 0 && on < boxes.length;
+    });
+  }
+
+  function usable(all) {
+    return Array.from(
+      all.closest('fieldset').querySelectorAll('.report-check:not(:disabled)')
+    );
+  }
+
+  $(document).on('show.bs.modal', updateGroups);
+
   document.addEventListener('click', function (e) {
     var toggle = e.target.closest('.report-toggle');
     if (!toggle) return;
@@ -26,13 +44,24 @@
   });
 
   document.addEventListener('change', function (e) {
-    if (e.target.classList && e.target.classList.contains('report-check')) {
-      mark(e.target, e.target.checked);
+    var box = e.target;
+    if (!box.classList) return;
+    if (box.classList.contains('report-check')) {
+      mark(box, box.checked);
+      updateGroups();
+    } else if (box.classList.contains('report-check-all')) {
+      usable(box).forEach(function (other) {
+        if (other.checked === box.checked) return;
+        other.checked = box.checked;
+        mark(other, box.checked);
+      });
     }
   });
 
   $(document).on('shiny:connected', function () {
     Shiny.addCustomMessageHandler('kiwi-report-state', function (msg) {
+      // Written, failed or cancelled: the block of the last step ends
+      if (msg.state !== 'running') $(document).trigger('kiwi:release', 'report');
       var dialog = document.getElementById(msg.dialog);
       if (!dialog) return;
       dialog.dataset.state = msg.state;

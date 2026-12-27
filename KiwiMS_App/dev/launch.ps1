@@ -420,7 +420,8 @@ finally {
         # Windows releases an abandoned mutex on its own when a process dies, so
         # this only matters for a clean exit - but releasing it before the handle
         # is collected keeps the next launch from waiting on nothing.
-        try { $instanceMutex.ReleaseMutex() } catch {}
+        try { $instanceMutex.ReleaseMutex() }
+        catch { Write-Verbose "Mutex not released: $($_.Exception.Message)" }
         $instanceMutex.Dispose()
     }
 }

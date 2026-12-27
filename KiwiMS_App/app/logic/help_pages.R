@@ -118,8 +118,8 @@ ratio_title <- function() {
 
 # The ± and the bracketed interval on the kinact, KI and kinact/KI cards
 global_error_note <- function(symbol) {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   shiny::p(
     shiny::strong("± on the card"),
@@ -129,10 +129,10 @@ global_error_note <- function(symbol) {
     "not the spread of the measurements. The bracketed ",
     shiny::strong("95 % CI"),
     " is a bootstrap interval from repeated refits of the same fit with ",
-    "resampled residuals (currently ",
+    "resampled residuals (",
     ks$bootstrap_n,
-    "; Settings → Kinetics, and the fit log records what a result was ",
-    "fitted with). It is the more ",
+    " by default; the fit log records what a result was fitted with). It is ",
+    "the more ",
     "reliable range of the two, because it does not assume the estimate is ",
     "normally distributed."
   )
@@ -147,14 +147,14 @@ replicate_note <- function() {
   )
 }
 
-# The kinetics pages quote the thresholds in force, which need not be the ones
+# The kinetics pages quote the saved thresholds, which need not be the ones
 # the result on screen was fitted with: a result keeps the thresholds of its
 # run (compute_kinact_ki() stores them) until it is fitted again.
 kinetics_settings_note <- function() {
   help_note(
-    "The limits quoted here are the current settings (Settings → Kinetics). ",
-    "A fit made before they were changed keeps the limits it ran with; the ",
-    "protocol log of that run records them."
+    "The limits quoted here are the saved defaults (Settings → Kinetics ",
+    "Parameter). A run uses those of the Kinetic Analysis section in the ",
+    "sidebar; its protocol log records them."
   )
 }
 
@@ -324,6 +324,22 @@ mz_range_page <- function() {
       "a mass is only seen if some charge state of the charge range places ",
       "it inside this window."
     ),
+    help_section(
+      "Background",
+      shiny::p(
+        "A background is subtracted once its amount is above 0. What the ",
+        "amount means depends on the kind:"
+      ),
+      help_defs(
+        help_def("Minimum", "1 switches it on."),
+        help_def("Line", "The data points averaged at each end."),
+        help_def(
+          "Curve",
+          "The width of the smoothed background; larger is gentler."
+        ),
+        help_def("Constant", "The intensity taken off.")
+      )
+    ),
     help_note(
       "To check the window, open a deconvoluted sample and switch its ",
       "Spectrum card to Raw m/z (Settings)."
@@ -454,7 +470,7 @@ peak_parameters_page <- function() {
 
 sample_rate_page <- function() {
   help_modal(
-    "Sample Rate (Resolution)",
+    "Sample Rate",
     shiny::p(
       "The spacing of the mass axis of the deconvoluted spectrum. With ",
       "0.5 Da, the spectrum has a point every 0.5 Da, and every peak mass is ",
@@ -470,6 +486,213 @@ sample_rate_page <- function() {
     help_link(
       paste0(unidec_wiki, "Deconvolution-Parameters#sample-rate"),
       "UniDec Wiki – Sample Rate"
+    )
+  )
+}
+
+charge_assignment_page <- function() {
+  help_modal(
+    "Charge Assignment",
+    shiny::p(
+      "UniDec gives every data point of the m/z spectrum a charge state, and ",
+      "with it a mass. These parameters add knowledge that helps where ",
+      "several charge states would fit. The defaults suit most intact ",
+      "protein spectra."
+    ),
+    help_section(
+      "Point Smoothing",
+      shiny::p(
+        "Averages the assignment over this many data points on each side, as ",
+        "the points of one peak share their charge. Raise it for noisy or ",
+        "densely sampled spectra; 0 switches it off."
+      )
+    ),
+    help_section(
+      "Artifact Suppression",
+      shiny::p(
+        "Favors the most likely charge of a data point over the others ",
+        "(softmax). It reduces artefacts such as peaks at half or twice the ",
+        "protein mass, but strong values can also remove small real species. ",
+        "0 switches it off."
+      )
+    ),
+    help_section(
+      "Native Charge Offset",
+      shiny::p(
+        "Limits the charge states to a window around the charge expected of ",
+        "a natively folded protein of mass ",
+        mvar("M"),
+        ":"
+      ),
+      help_formula(
+        mvar("z", "native"),
+        op("="),
+        "0.0467 · ",
+        mvar("M"),
+        shiny::tags$sup("0.533")
+      ),
+      shiny::p(
+        "for example 12+ for 33,000 Da. With Low = -3 and High = 3, only ",
+        "charges of about 9+ to 15+ are then considered at that mass. The ",
+        "defaults of -1000 and 1000 set no limit."
+      ),
+      help_note(
+        "Keep the defaults for denatured proteins, for example from reversed ",
+        "phase LC-MS: they carry far more charges than native ones."
+      )
+    ),
+    help_section(
+      "Isotope Distributions",
+      shiny::p(
+        "Includes the isotope pattern in the deconvolution and reports the ",
+        "monoisotopic or the average mass. Only useful if the spectrum ",
+        "resolves the isotopes."
+      )
+    ),
+    help_section(
+      "Charge Scaling",
+      shiny::p(
+        "Divides intensities by the charge. Detectors measuring an image ",
+        "current, such as an Orbitrap, give a stronger signal for higher ",
+        "charge states."
+      )
+    ),
+    help_link(
+      paste0(unidec_wiki, "Deconvolution-Parameters"),
+      "UniDec Wiki – Deconvolution Parameters"
+    )
+  )
+}
+
+mz_axis_page <- function() {
+  help_modal(
+    "m/z Axis and Intensities",
+    shiny::p(
+      "How the measured m/z spectrum is prepared before it is ",
+      "deconvoluted. By default it is only scaled to a maximum of 1."
+    ),
+    help_section(
+      "m/z Axis",
+      shiny::p(
+        "How data points are merged when an m/z bin size is set (Retention ",
+        "time and data preparation); with a bin size of 0 it has no effect."
+      ),
+      help_defs(
+        help_def(
+          "Nonlinear",
+          "Averages every so many data points into one and keeps the spacing ",
+          "of the instrument. Recommended, as it distorts the data least."
+        ),
+        help_def(
+          "Linear m/z",
+          "Sums the signal in steps of constant m/z width."
+        ),
+        help_def(
+          "Linear resolution",
+          "Sums the signal in steps that widen with m/z, so that the ",
+          "resolution stays constant."
+        ),
+        help_def(
+          "Interpolated",
+          "Reads the signal between the data points instead of summing it. ",
+          "Only for bins finer than the measured spacing."
+        )
+      )
+    ),
+    help_section(
+      "Intensity Threshold and Data Reduction",
+      shiny::p(
+        "Both remove weak data points. The threshold is a height: 0.01 ",
+        "removes everything below 1 % of the tallest point. The reduction is ",
+        "a share: 10 % removes the weakest tenth of all data points, however ",
+        "strong they are."
+      ),
+      help_note(
+        "Small species disappear first. Too high a value reads as 0 % ",
+        "binding, or as 100 % when the unbound protein is lost."
+      )
+    ),
+    help_section(
+      "Normalize Intensities",
+      shiny::p(
+        "Scales the spectrum to a maximum of 1. Switched off, the measured ",
+        "intensities are kept, and the intensity threshold has to be given ",
+        "on their scale."
+      )
+    ),
+    help_section(
+      "Acceleration Voltage [kV]",
+      shiny::p(
+        "Corrects for the lower efficiency with which the detector of a ",
+        "time-of-flight instrument registers ions of high m/z. Enter the ",
+        "acceleration voltage of the instrument; 0 applies no correction."
+      )
+    ),
+    help_link(
+      paste0(unidec_wiki, "Data-Processing"),
+      "UniDec Wiki – Data Processing"
+    )
+  )
+}
+
+mass_spectrum_page <- function() {
+  help_modal(
+    "Mass Spectrum",
+    shiny::p(
+      "How the result of the deconvolution becomes the mass spectrum from ",
+      "which the peaks are picked."
+    ),
+    help_section(
+      "m/z to Mass",
+      shiny::p("How the signal is transferred to the mass axis:"),
+      help_defs(
+        help_def(
+          "Integrate",
+          "Adds each m/z data point to the nearest mass. Best when the mass ",
+          "axis is coarser than the data (large sample rate)."
+        ),
+        help_def(
+          "Interpolate",
+          "Reads the signal for each mass from the m/z axis. Best when the ",
+          "mass axis is finer than the data (small sample rate)."
+        ),
+        help_def("Smart", "Chooses between the two. Recommended.")
+      )
+    ),
+    help_section(
+      "Peaks of the Spectrum",
+      shiny::p(
+        shiny::strong("Profile"),
+        " shows peaks with the expected peak width and shape, close to the ",
+        "measured data. ",
+        shiny::strong("Centroid"),
+        " shows the bare result of the deconvolution, with narrower peaks. ",
+        "Both are the same with a peak width of 0."
+      )
+    ),
+    help_section(
+      "Peak Width Factor",
+      shiny::p(
+        "Multiplies the peak width (Resolution and peak shape) for the ",
+        "deconvolution. 1 uses it as entered; larger values allow for peaks ",
+        "broader than expected."
+      )
+    ),
+    help_section(
+      "Relative Peak Threshold",
+      shiny::p(
+        "On, the threshold of the peak parameters is a fraction of the ",
+        "tallest peak. Off, it is an intensity on the scale of the ",
+        "deconvoluted spectrum."
+      ),
+      help_note(
+        "Switch it off only together with a suitable threshold: the same ",
+        "number can then accept every peak or none."
+      )
+    ),
+    help_link(
+      paste0(unidec_wiki, "Peak-Selection-and-Plotting#raw-vs-centroid"),
+      "UniDec Wiki – Raw vs. Centroid"
     )
   )
 }
@@ -584,20 +807,22 @@ decon_spectrum_page <- function() {
     help_section(
       "Base Configuration",
       shiny::p(
-        "The deconvolution form and the Settings cover the UniDec parameters ",
-        "a binding analysis usually needs. Every other one — the last four ",
-        "metrics above among them — keeps its UniDec default unless a base ",
-        "configuration is set under Settings → Deconvolution Input Values → ",
-        "Base configuration."
+        "The deconvolution form also shows the UniDec parameters a binding ",
+        "analysis rarely needs, the last four metrics above among them. Tick ",
+        "Edit advanced settings to change them. Each starts from its UniDec ",
+        "default."
       ),
       shiny::p(
-        "It takes a UniDec _conf.dat, the file UniDec writes beside its ",
-        "results, and imports it as the starting configuration of every ",
-        "sample of a run. The parameters the app shows are then set on top of ",
-        "it, so they win wherever both name the same parameter; a field left ",
-        "blank keeps the imported value. Only one file is kept, it applies as ",
-        "soon as it is uploaded, and Clear — or resetting the section — ",
-        "returns every run to the UniDec defaults."
+        "They can also come from a UniDec _conf.dat, the file UniDec writes ",
+        "beside its results: load it with UniDec config above the form, and ",
+        "save it there to apply it in later sessions as well. It fills the ",
+        "advanced parameters. The ranges, the peak parameters and the sample ",
+        "rate stay as set in the form."
+      ),
+      shiny::p(
+        "The saved file is also listed under Settings → Deconvolution Input ",
+        "Values → Base configuration. Only one is kept, and Clear, or ",
+        "resetting the section, returns to the UniDec defaults."
       ),
       shiny::p(
         "Lines whose parameter UniDec does not know, and lines naming a file ",
@@ -655,6 +880,9 @@ deconvolution_help <- list(
   retention_time_tooltip_bttn = retention_time_page,
   peak_parameter_tooltip_bttn = peak_parameters_page,
   sample_rate_tooltip_bttn = sample_rate_page,
+  charge_assignment_tooltip_bttn = charge_assignment_page,
+  mz_axis_tooltip_bttn = mz_axis_page,
+  mass_spectrum_tooltip_bttn = mass_spectrum_page,
   mass_spectra_tooltip_bttn = decon_spectrum_page,
   well_plate_tooltip_bttn = well_plate_page
 )
@@ -875,9 +1103,10 @@ samples_declaration_page <- function() {
       shiny::p(
         shiny::strong("Magic Fill"),
         " (sidebar) fills what is still empty and changes nothing else: the ",
+        "Samples table from the rows of the configuration, the Proteins and ",
+        "Compounds tables from its optional mass columns, and then the ",
         "protein and compounds of a sample from names found in the sample ",
-        "name itself, and the Proteins and Compounds tables from the ",
-        "optional mass columns of the configuration. A name is only taken ",
+        "name itself. Such a name is only taken ",
         "when the sample name spells it out exactly; nothing is guessed, and ",
         "a sample naming two proteins is left for you to decide."
       )
@@ -1609,8 +1838,8 @@ binding_analysis_page <- function() {
 }
 
 kinact_page <- function() {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   help_modal(
     k_inact(),
@@ -1811,8 +2040,8 @@ diag_residuals_page <- function() {
 }
 
 diag_plateaus_page <- function() {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   help_modal(
     "Plateau per Concentration",
@@ -2065,8 +2294,8 @@ plateau_page <- function() {
 }
 
 completion_page <- function() {
-  # The thresholds in force, not the built-in defaults: the analyst can
-  # change them in the settings modal (Kinetics)
+  # The saved thresholds, not the built-in ones: the analyst can change them
+  # in the settings modal
   ks <- resolve_kinetics_settings()
   help_modal(
     "Curve Completion",
@@ -2128,7 +2357,7 @@ hits_page <- function() {
       "Controls",
       help_defs(
         help_def(
-          "Display",
+          "View",
           shiny::strong("Adduct View", .noWS = "after"),
           ": one row per assignment of a peak. ",
           shiny::strong("Sample View", .noWS = "after"),
@@ -2537,9 +2766,9 @@ stats_violin_page <- function() {
     shiny::p(
       "The hit rate of the samples of each protein or compound (Settings → ",
       "Group By). A box spans the quartiles of a group, the whiskers its ",
-      "remaining samples; Inner draws the box with its mean (Box) or with ",
-      "every sample on it (Points). Samples far outside the box are drawn ",
-      "singly. Groups with under three samples, or with samples that all ",
+      "remaining samples, the dashed line is the mean. Show Points draws ",
+      "every sample on it; without, only those far outside the box are ",
+      "drawn. Groups with under three samples, or with samples that all ",
       "share a value, are drawn as points instead of a box. Groups that ",
       "stand out point at a protein or compound whose declaration misses ",
       "a species."

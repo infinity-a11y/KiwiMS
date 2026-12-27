@@ -234,28 +234,23 @@ hits_col_full_names <- c(
 #' @export
 warning_sym <- "\u26A0"
 
-# JS renderer for bar charts in tables
+# JS renderer for bar charts in tables. The number is in the larger part of its
+# bar, which is at least two labels wide (_tables.scss): it always fits
 #' @export
 chart_js <- '
 function(data, type, row, meta) {
-  if (type === "display") {
-    var val = parseFloat(data);
-    var label = isNaN(val) ? "" : val.toFixed(2);
-    var width = isNaN(val) ? 0 : val;
-    if (val >= 50) {
-      return "<div class=\'bar-chart-bar\'>" +
-               "<div class=\'bar\' style=\'width:" + width + "%\'>" +
-                 "<span class=\'bar-label-inside\'>" + label + "</span>" +
-               "</div>" +
-             "</div>";
-    } else {
-      return "<div class=\'bar-chart-bar\'>" +
-               "<div class=\'bar\' style=\'width:" + width + "%\'></div>" +
-               "<span class=\'bar-label-outside\'>" + label + "</span>" +
-             "</div>";
-    }
-  }
-  return data;
+  if (type !== "display") return data;
+  var val = parseFloat(data);
+  if (isNaN(val)) return "<div class=\'bar-chart-bar\'></div>";
+  var width = Math.min(100, Math.max(0, val));
+  var label = val.toFixed(1);
+  var inside = width >= 50;
+  return "<div class=\'bar-chart-bar\'>" +
+           "<div class=\'bar\' style=\'width:" + width + "%\'>" +
+             (inside ? "<span class=\'bar-label-inside\'>" + label + "</span>" : "") +
+           "</div>" +
+           (inside ? "" : "<span class=\'bar-label-outside\'>" + label + "</span>") +
+         "</div>";
 }
 '
 
@@ -336,14 +331,17 @@ shift_multiple_limits <- list(
 hit_preference_rules <- list(
   stoichiometry = list(
     label = "Lowest stoichiometry",
+    option = "Stoichiometry",
     keys = c("multiple", "error", "shift")
   ),
   mass_error = list(
     label = "Closest mass",
+    option = "Mass",
     keys = c("error", "multiple", "shift")
   ),
   declared = list(
     label = "Declared shift order",
+    option = "Order",
     keys = c("shift", "multiple")
   )
 )

@@ -230,7 +230,7 @@ kinetics_panel <- function(ns, proteoforms) {
     "Kinetics",
     card_grid(
       col_widths = c(6, 6),
-      row_heights = c(7, 3),
+      row_heights = c(13, 7),
       plot_card(
         ns,
         "Binding Curve",
@@ -473,22 +473,28 @@ protocol_log_card <- function(ns) {
       "
       (function() {
         var cId = '%s', tId = '%s', bId = '%s';
+        // The text scrolls, not the box it is rendered into
+        function text() {
+          return document.getElementById(cId).querySelector('pre') ||
+            document.getElementById(cId);
+        }
         function setup() {
           var c = document.getElementById(cId);
           var t = document.getElementById(tId);
           var b = document.getElementById(bId);
           if (!c || !t || !b) { setTimeout(setup, 100); return; }
           function update() {
-            t.disabled = c.scrollTop <= 10;
-            b.disabled = (c.scrollHeight - c.scrollTop - c.clientHeight) <= 10;
+            var p = text();
+            t.disabled = p.scrollTop <= 10;
+            b.disabled = (p.scrollHeight - p.scrollTop - p.clientHeight) <= 10;
           }
-          c.addEventListener('scroll', update);
+          c.addEventListener('scroll', update, true); // does not bubble
           new MutationObserver(update).observe(c, { childList: true, subtree: true });
           t.addEventListener('click', function() {
-            c.scrollTo({ top: 0, behavior: 'smooth' });
+            text().scrollTo({ top: 0, behavior: 'smooth' });
           });
           b.addEventListener('click', function() {
-            c.scrollTo({ top: c.scrollHeight, behavior: 'smooth' });
+            text().scrollTo({ top: text().scrollHeight, behavior: 'smooth' });
           });
           update();
         }
@@ -616,7 +622,7 @@ summary_results_ui <- function(ns, batch_control) {
               "Group By",
               c("Protein", "Compound")
             ),
-            choice_buttons(ns("stats_violin_inner"), "Inner", c("Box", "Points"))
+            input_switch(ns("stats_violin_show_points"), "Show Points")
           )
         )
       )
@@ -896,9 +902,20 @@ binding_results_ui <- function(
           report = shiny::uiOutput(ns("sample_report_toggle"), inline = TRUE),
           help = "annotated_spectrum_tooltip_bttn",
           settings = shiny::tagList(
-            input_switch(ns("sample_view_spectrum_fit"), "Fit Mass Range", TRUE),
-            input_switch(ns("sample_view_spectrum_diff"), "Show Distance", TRUE),
-            input_switch(ns("sample_view_spectrum_annotation"), "Annotate Mass"),
+            input_switch(
+              ns("sample_view_spectrum_fit"),
+              "Fit Mass Range",
+              TRUE
+            ),
+            input_switch(
+              ns("sample_view_spectrum_diff"),
+              "Show Distance",
+              TRUE
+            ),
+            input_switch(
+              ns("sample_view_spectrum_annotation"),
+              "Annotate Mass"
+            ),
             input_switch(ns("sample_view_spectrum_unmatched"), "Show Unmatched")
           )
         )
@@ -940,7 +957,7 @@ hits_results_ui <- function(ns, hits_summary, units, key = NULL) {
       class = "toolbar",
       shiny::radioButtons(
         ns("hits_per_adduct"),
-        "Display",
+        NULL,
         c("Adduct View", "Sample View")
       ),
       # Every variable the rows can differ in; opens on the experiment's main
@@ -1056,7 +1073,7 @@ hits_results_ui <- function(ns, hits_summary, units, key = NULL) {
 declaration_fileinput <- function(ns, table, locked) {
   file_input <- shiny::fileInput(
     ns(paste0(table, "_fileinput")),
-    if (table == "samples") "Select File",
+    NULL,
     accept = if (table == "samples") {
       ".db"
     } else {
@@ -1069,7 +1086,9 @@ declaration_fileinput <- function(ns, table, locked) {
   # As lock_file_input() does it
   htmltools::tagQuery(file_input)$find(".btn-file")$addClass(
     "custom-disable"
-  )$find("input")$addAttrs(disabled = NA)$resetSelected()$find(".input-group > .form-control")$addClass(
+  )$find("input")$addAttrs(disabled = NA)$resetSelected()$find(
+    ".input-group > .form-control"
+  )$addClass(
     "custom-disable"
   )$allTags()
 }
@@ -1140,16 +1159,11 @@ declaration_panel <- function(ns, title, status, legend, ...) {
       class = "toolbar",
       declaration_fileinput(ns, table, saved || table == "samples"),
       htmltools::tagAppendAttributes(
-        shiny::textOutput(ns(paste0(table, "_table_info"))),
+        shiny::uiOutput(ns(paste0(table, "_table_info"))),
         class = if (saved) "table-info-green"
       ),
       declaration_buttons(ns, table, saved),
       ...
-    ),
-    shiny::div(
-      class = "table-hints",
-      shiny::uiOutput(ns(paste0(table, "_table_hint"))),
-      if (table == "samples") shiny::uiOutput(ns("samples_table_exclusion"))
     ),
     rhandsontable::rHandsontableOutput(ns(paste0(table, "_table"))),
     legend,
@@ -1177,7 +1191,7 @@ conversion_declaration_ui <- function(
       ns,
       "Samples",
       samples_status,
-      sample_table_legend,
+      sample_table_legend(ns),
       conc_unit_input_ui(
         ns,
         id = "conc_unit",
@@ -1201,7 +1215,15 @@ conversion_declaration_ui <- function(
 # silently hands back the first unit. With `allow_empty` an empty placeholder
 # comes first, which keeps "nothing picked yet" distinguishable from a real
 # choice.
-unit_picker <- function(id, label, units, names, powers, selected, allow_empty) {
+unit_picker <- function(
+  id,
+  label,
+  units,
+  names,
+  powers,
+  selected,
+  allow_empty
+) {
   content <- sprintf(
     "<span class='unit-option'><b>%s</b><i>%s</i><span>%s</span></span>",
     units,
@@ -1234,7 +1256,7 @@ time_unit_input_ui <- function(
 ) {
   unit_picker(
     ns(id),
-    label = if (label) "Time Unit",
+    label = if (label) "Time",
     units = c("s", "min"),
     names = c("seconds", "minutes"),
     powers = "",
@@ -1253,7 +1275,7 @@ conc_unit_input_ui <- function(
 ) {
   unit_picker(
     ns(id),
-    label = if (label) "Conc. Unit",
+    label = if (label) "Conc.",
     units = c("M", "mM", "μM", "nM", "pM"),
     names = c("molar", "millimolar", "micromolar", "nanomolar", "picomolar"),
     powers = c("10⁰", "10⁻³", "10⁻⁶", "10⁻⁹", "10⁻¹²"),
@@ -1266,12 +1288,14 @@ conc_unit_input_ui <- function(
 
 keybind_menu_ui <- shiny::div(
   class = "shortcut-bar",
+  shortcut(key("Enter"), "Confirm / Move Rows"),
   shortcut(key("Ctrl"), "+", key("C"), "Copy"),
   shortcut(key("Ctrl"), "+", key("V"), "Paste"),
   shortcut(key("Ctrl"), "+", key("X"), "Cut"),
+  shortcut(key("Ctrl"), "+", key("Z"), "/", key("Y"), "Undo / Redo"),
+  shortcut(key("Ctrl"), "+", key("S"), "Save"),
   shortcut(key("←"), key("↑"), key("→"), key("↓"), "Move"),
-  shortcut(key("Tab"), "Move Columns"),
-  shortcut(key("Enter"), "Move Rows")
+  shortcut(key("Tab"), "Move Columns")
 )
 
 legend_item <- function(class, description, cell = NULL) {
@@ -1296,17 +1320,23 @@ table_legend <- shiny::div(
   )
 )
 
-sample_table_legend <- shiny::div(
-  class = "table-legend",
-  legend_item("duplicated-names", "duplicated compounds"),
-  legend_item("numeric-mass", "unknown name"),
-  legend_item(
-    "duplicated-mass",
-    "protein contains duplicated compound masses (proximity < peak tolerance)"
-  ),
-  legend_item(
-    "sample-excluded sample-excluded-name",
-    "excluded from the conversion (unticked)",
-    "Sample"
+# With the count of excluded samples
+sample_table_legend <- function(ns) {
+  shiny::div(
+    class = "table-legend",
+    legend_item("duplicated-names", "duplicated compounds"),
+    legend_item("numeric-mass", "unknown name"),
+    legend_item(
+      "duplicated-mass",
+      "protein contains duplicated compound masses (proximity < peak tolerance)"
+    ),
+    legend_item(
+      "sample-excluded sample-excluded-name",
+      shiny::tagList(
+        "excluded from the conversion (unticked)",
+        shiny::uiOutput(ns("samples_table_exclusion"), inline = TRUE)
+      ),
+      "Sample"
+    )
   )
-)
+}

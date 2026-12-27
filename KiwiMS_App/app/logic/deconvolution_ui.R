@@ -1,6 +1,6 @@
 # app/logic/deconvolution_ui.R
 box::use(
-  bslib[as_fill_carrier, card, card_body, card_header, input_switch, tooltip],
+  bslib[as_fill_carrier, card, card_body, input_switch, tooltip],
   plotly[plotlyOutput],
   shiny,
   shinyjs[disabled, hidden],
@@ -13,7 +13,14 @@ box::use(
   app / logic / report[report_toggle],
   app /
     logic /
-    ui_components[card_grid, panel, result_card, save_button],
+    ui_components[
+      card_grid,
+      number_field,
+      panel,
+      result_card,
+      save_button,
+    ],
+  app / logic / unidec_params[unidec_params],
   app / logic / user_settings[read_user_settings],
 )
 
@@ -34,6 +41,23 @@ deconv_param_settings <- c(
   peaknorm = "deconv_peaknorm",
   peakthresh = "deconv_peakthresh",
   massbins = "deconv_massbins"
+)
+
+# What each of them is, shown on hover
+#' @export
+deconv_param_hints <- c(
+  startz = "Lowest charge state a peak may be assigned to.",
+  endz = "Highest charge state a peak may be assigned to.",
+  minmz = "Lower end of the m/z range that is deconvoluted.",
+  maxmz = "Upper end of the m/z range that is deconvoluted.",
+  masslb = "Lowest mass the deconvoluted spectrum may contain.",
+  massub = "Highest mass the deconvoluted spectrum may contain.",
+  time_start = "Start of the retention time window whose scans are summed; blank = from the first scan.",
+  time_end = "End of the retention time window whose scans are summed; blank = to the last scan.",
+  peakwindow = "A peak is picked only if it is the tallest point within this distance on both sides.",
+  peaknorm = "Scale of the reported peak intensities: as is, tallest = 100, or sum = 100; binding ratios do not depend on it.",
+  peakthresh = "Lowest intensity of a picked peak, as a fraction of the tallest one.",
+  massbins = "Distance between two data points of the deconvoluted spectrum."
 )
 
 # The values the parameter inputs start from: the stored user settings, with
@@ -69,6 +93,57 @@ param_row <- function(ns, id, label, field, advanced = FALSE, hint = NULL) {
   )
 }
 
+# Further UniDec parameters (unidec_params.R): those of one group, each with
+# its value from `values`. Native selects, as the list of a selectize one is cut
+# off at the edge of the card.
+unidec_rows <- function(ns, group, values) {
+  lapply(
+    Filter(function(p) p$group == group, unidec_params),
+    function(p) {
+      id <- paste0("ud_", p$key)
+      field <- if (is.null(p$choices)) {
+        # Blank is UniDec's default
+        number_field(
+          ns(id),
+          NULL,
+          value = values[[p$key]],
+          min = p$min,
+          max = p$max,
+          step = p$step,
+          whole = p$whole,
+          optional = TRUE
+        )
+      } else {
+        shiny$selectInput(
+          ns(id),
+          NULL,
+          choices = p$choices,
+          selected = values[[p$key]],
+          selectize = FALSE
+        )
+      }
+      param_row(
+        ns,
+        id,
+        p$label,
+        field,
+        advanced = TRUE,
+        hint = sprintf("%s (UniDec: %s)", p$hint, p$key)
+      )
+    }
+  )
+}
+
+# The Start button, fixed at the end of the sidebar. It belongs to the main
+# module.
+#' @export
+deconvolution_start_ui <- function(ns) {
+  shiny$div(
+    class = "start-section",
+    shiny$uiOutput(ns("deconvolute_start_ui"))
+  )
+}
+
 # A card of parameters; `hint` explains its title on hover
 param_card <- function(ns, title, hint, help, ...) {
   result_card(
@@ -84,49 +159,37 @@ param_card <- function(ns, title, hint, help, ...) {
 # Deconvolution initiation interface
 # `values`: the parameters as last entered in this session, so that a
 # re-render (reset, end of a run) does not throw the user's input away.
+# `unidec`: the values of the further parameters.
 #' @export
-deconvolution_init_ui <- function(
-  ns,
-  analysis_name_default = "",
-  values = NULL
-) {
+deconvolution_init_ui <- function(ns, values = NULL, unidec) {
   defaults <- deconv_param_defaults(values)
   number <- function(id, label, min, max, step, advanced = FALSE) {
     param_row(
       ns,
       id,
       label,
-      shiny$numericInput(
+      number_field(
         ns(id),
         NULL,
         value = defaults[[id]],
         min = min,
         max = max,
-        step = step
+        step = step,
+        whole = id %in% c("startz", "endz", "peakwindow"),
+        optional = id %in% c("time_start", "time_end")
       ),
-      advanced = advanced
+      advanced = advanced,
+      hint = deconv_param_hints[[id]]
     )
   }
 
   card(
     class = "main-card deconvolution-init",
-    card_header("Configure Spectrum Deconvolution"),
     card_body(
       padding = 0,
       gap = 0,
       shiny$div(
         class = "toolbar",
-        shiny$tags$ol(
-          class = "instructions",
-          shiny$tags$li(
-            "Use the sidebar to select the sample(s) for processing \u2014",
-            "Thermo .raw files, Waters .raw folders, mzML or mzXML."
-          ),
-          shiny$tags$li(
-            "Check and configure parameters in the main panel and start",
-            "deconvolution."
-          )
-        ),
         shiny$checkboxInput(ns("show_advanced"), "Edit advanced settings"),
         tooltip(
           shiny$actionButton(
@@ -134,9 +197,12 @@ deconvolution_init_ui <- function(
             "Reset to default",
             icon = shiny$icon("rotate-left")
           ),
-          "Put every parameter back to its saved default",
+          "Put every parameter and the folders back to their saved defaults",
           placement = "top"
-        )
+        ),
+        # The next step, or what is wrong with the input
+        shiny$uiOutput(ns("start_hint"), class = "hint-slot"),
+        shiny$uiOutput(ns("conf_ui"), class = "conf-picker")
       ),
       card_grid(
         col_widths = c(4, 4, 4),
@@ -146,7 +212,8 @@ deconvolution_init_ui <- function(
           "The charge states UniDec may assign to the peaks of the m/z spectrum.",
           "charge_range_tooltip_bttn",
           number("startz", "Low", 1, 200, 1),
-          number("endz", "High", 1, 200, 1)
+          number("endz", "High", 1, 200, 1),
+          unidec_rows(ns, "charge", unidec)
         ),
         param_card(
           ns,
@@ -154,7 +221,8 @@ deconvolution_init_ui <- function(
           "The masses the deconvoluted spectrum may contain.",
           "mass_range_tooltip_bttn",
           number("masslb", "Low", 1, 2000000, 1),
-          number("massub", "High", 1, 2000000, 1)
+          number("massub", "High", 1, 2000000, 1),
+          unidec_rows(ns, "mass", unidec)
         ),
         param_card(
           ns,
@@ -174,14 +242,11 @@ deconvolution_init_ui <- function(
                 "Maximum" = 1,
                 "Sum" = 2
               ),
-              selected = as.character(defaults$peaknorm)
+              selected = as.character(defaults$peaknorm),
+              selectize = FALSE
             ),
             advanced = TRUE,
-            hint = paste(
-              "How the reported peak intensities are scaled: kept as is,",
-              "tallest peak = 100, or all peaks summing to 100. Binding ratios",
-              "do not depend on it."
-            )
+            hint = deconv_param_hints[["peaknorm"]]
           ),
           number("peakthresh", "Threshold", 0, 1, 0.01, TRUE)
         ),
@@ -191,38 +256,51 @@ deconvolution_init_ui <- function(
           "The m/z window of the measured spectrum that is deconvoluted.",
           "mz_range_tooltip_bttn",
           number("minmz", "Low", 1, 100000, 0.1),
-          number("maxmz", "High", 1, 100000, 0.1)
+          number("maxmz", "High", 1, 100000, 0.1),
+          unidec_rows(ns, "mz", unidec)
         ),
         param_card(
           ns,
-          "Retention time [min]",
+          "Retention time and data preparation",
           paste(
             "Scans within this window are summed for deconvolution. Leave a",
             "field blank to read from the first or to the last scan; both blank",
             "uses the whole acquisition."
           ),
           "retention_time_tooltip_bttn",
-          number("time_start", "Start", 0, 100, 0.05),
-          number("time_end", "End", 0, 100, 0.05)
+          number("time_start", "Start [min]", 0, 100, 0.05),
+          number("time_end", "End [min]", 0, 100, 0.05),
+          unidec_rows(ns, "scans", unidec)
         ),
         param_card(
           ns,
-          "Sample Rate (Resolution)",
-          "Spacing of the mass axis of the deconvoluted spectrum.",
+          "Resolution and peak shape",
+          "The mass axis of the deconvoluted spectrum, and the peaks expected in the m/z spectrum.",
           "sample_rate_tooltip_bttn",
-          number("massbins", "Size [Da]", 0.1, 10, 0.1, TRUE)
-        )
-      ),
-      shiny$div(
-        class = "toolbar toolbar-bottom",
-        shiny$textInput(
-          ns("analysis_name"),
-          "Analysis Name",
-          placeholder = analysis_name_default,
-          value = analysis_name_default
+          number("massbins", "Sample rate [Da]", 0.1, 10, 0.1, TRUE),
+          unidec_rows(ns, "resolution", unidec)
         ),
-        shiny$uiOutput(ns("analysis_name_feedback")),
-        shiny$uiOutput(ns("deconvolute_start_ui"))
+        param_card(
+          ns,
+          "Charge assignment",
+          "How the data points of the m/z spectrum are assigned to charge states.",
+          "charge_assignment_tooltip_bttn",
+          unidec_rows(ns, "assignment", unidec)
+        ),
+        param_card(
+          ns,
+          "m/z axis and intensities",
+          "How the m/z spectrum is prepared before the deconvolution.",
+          "mz_axis_tooltip_bttn",
+          unidec_rows(ns, "preparation", unidec)
+        ),
+        param_card(
+          ns,
+          "Mass spectrum",
+          "How the deconvoluted spectrum and its peaks are calculated.",
+          "mass_spectrum_tooltip_bttn",
+          unidec_rows(ns, "spectrum", unidec)
+        )
       )
     )
   )
@@ -249,7 +327,8 @@ deconvolution_status_controls <- function(ns, state = NULL) {
   report_button <- shiny$actionButton(
     ns("deconvolution_report"),
     "Report",
-    icon = shiny$icon("square-poll-vertical")
+    icon = shiny$icon("square-poll-vertical"),
+    `data-hold` = "report"
   )
   conversion_button <- shiny$actionButton(
     ns("forward_deconvolution"),

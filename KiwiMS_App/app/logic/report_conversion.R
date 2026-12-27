@@ -73,6 +73,7 @@ box::use(
       spectrum_plot
     ],
   app / logic / conversion_constants[hit_preference_rules],
+  app / logic / unidec_params[unidec_defaults],
   app /
     logic /
     report[
@@ -213,7 +214,7 @@ conv_report_view <- function(input, hits, units, key, raw) {
       scatter_group = group("stats_scatter_groupby"),
       scatter_full = off("stats_scatter_full_scale"),
       violin_group = group("stats_violin_groupby"),
-      violin_inner = input$stats_violin_inner %||% "Box",
+      violin_points = off("stats_violin_show_points"),
       box_points = input$stats_boxplot_show_points %||% (nrow(hits) <= 100),
       box_fit = off("stats_boxplot_fit_box")
     ),
@@ -506,12 +507,20 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
 # are in it as they were declared: any other markup is shown, not run
 #' @export
 log_html <- function(log) {
-  gsub(
+  log <- gsub(
     '<(?!/span>|span class="log-(warn|err)"( style="font-weight: bold;")?>)',
     "&lt;",
     gsub("<br>", "\n", log, fixed = TRUE),
     perl = TRUE
   )
+  # The rate constants with their subscripts; a "KI" in a name stays as it is
+  log <- gsub(
+    "(?<=kinact/|kinact, )KI\\b|\\bKI(?= [±≤=])",
+    "K<sub>I</sub>",
+    log,
+    perl = TRUE
+  )
+  gsub("\\bkinact\\b", "k<sub>inact</sub>", log, perl = TRUE)
 }
 
 # Summary ----
@@ -529,8 +538,8 @@ conv_tiles <- function(ctx, log = FALSE) {
       return(c("–", ""))
     }
     c(
-      sprintf("%.2f %%", mean(x)),
-      if (length(x) > 1) sprintf("± %.2f %% SD", stats::sd(x)) else ""
+      sprintf("%.1f %%", mean(x)),
+      if (length(x) > 1) sprintf("± %.1f %% SD", stats::sd(x)) else ""
     )
   }
   named <- function(x) {
@@ -1344,7 +1353,8 @@ conv_quality <- function(ctx, elements, part) {
             plotly::layout(
               legend = list(
                 orientation = "h", title = list(text = ""), xref = "paper",
-                x = 0, xanchor = "left", y = 1.02, yanchor = "bottom"
+                x = 0, xanchor = "left",
+                yref = "paper", y = 1.02, yanchor = "bottom"
               ),
               margin = list(r = 95)
             )
@@ -1367,7 +1377,7 @@ conv_quality <- function(ctx, elements, part) {
           stats_violin(
             raw,
             group_by = view$violin_group, key = ctx$key,
-            inner = view$violin_inner, show = metric
+            show_points = view$violin_points, show = metric
           )
         }
       )
@@ -1481,7 +1491,11 @@ conv_hits_table <- function(ctx) {
       "Binding values in % of the protein signal."
     ),
     # Concentrations and times as declared
-    digits = ifelse(names(tbl) %in% ctx$units, NA, 2),
+    digits = ifelse(
+      names(tbl) %in% ctx$units,
+      NA,
+      ifelse(endsWith(names(tbl), "[%]"), 1, 2)
+    ),
     wide = TRUE
   )
 }
@@ -1719,6 +1733,8 @@ conv_decon_params <- function(result_list) {
   if (is.null(config) || !is.data.frame(config) || !nrow(config)) {
     return(NULL)
   }
+  keys <- intersect(names(unidec_defaults), names(config))
+  config$unidec <- paste(keys, unlist(config[1, keys]), collapse = "\n")
   rows <- decon_param_rows(config)
   rows[rows$Parameter != "Retention Time [min]", , drop = FALSE]
 }

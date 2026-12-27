@@ -1,7 +1,7 @@
 # app/view/conversion_sidebar.R
 
 box::use(
-  bslib[tooltip],
+  bslib[accordion, accordion_panel, tooltip],
   shiny[moduleServer, NS],
 )
 
@@ -25,14 +25,15 @@ box::use(
   app / logic / conversion_constants[hit_preference_rules],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[conversion_sidebar_help],
-  app / logic / helper_functions[config_badge, config_icon],
+  app / logic / helper_functions[config_badge, config_button],
+  app / logic / kinetics_fields[kinetics_fields, kinetics_problem],
   app / logic / logging[write_log],
   app / logic / session_restore[when_bound],
   app /
     logic /
     ui_components[
       help_button,
-      label_with_tools,
+      number_field,
       save_button,
       sidebar_section,
       workspace_sidebar,
@@ -42,6 +43,8 @@ box::use(
     user_settings[
       active_settings_profile_changed,
       read_user_settings,
+      resolve_kinetics_settings,
+      settings_changed,
       update_user_setting
     ],
 )
@@ -52,7 +55,11 @@ ui <- function(id) {
 
   workspace_sidebar(
     shiny::uiOutput(ns("conversion_analysis_controls_ui")),
-    shiny::uiOutput(ns("conversion_result_controls_ui"))
+    shiny::uiOutput(ns("conversion_result_controls_ui")),
+    shiny::div(
+      class = "start-section",
+      shiny::uiOutput(ns("run_button_wrapper"))
+    )
   )
 }
 
@@ -90,12 +97,35 @@ server <- function(
 
     # Sidebar UI ----
 
-    # Label of a setting with the buttons storing and explaining it
-    setting_label <- function(label, save_id, help_id) {
-      label_with_tools(
-        label,
-        save_button(ns, save_id),
-        help_button(ns, help_id)
+    # A setting with the buttons storing and explaining it
+    setting_row <- function(label, field, save_id, help_id) {
+      shiny::div(
+        class = "param-row",
+        shiny::span(label),
+        field,
+        shiny::span(
+          class = "card-tools",
+          save_button(ns, save_id),
+          help_button(ns, help_id)
+        )
+      )
+    }
+
+    # A kinetics threshold: locked until "Edit advanced settings" is ticked
+    kinetics_row <- function(f, value) {
+      shiny::div(
+        class = "param-row",
+        tooltip(shiny::span(f$label), f$tip, placement = "right"),
+        shinyjs::disabled(number_field(
+          ns(f$key),
+          NULL,
+          value = value,
+          min = f$min,
+          max = f$max,
+          step = f$step,
+          whole = f$integer
+        )),
+        save_button(ns, paste0("save_", f$key))
       )
     }
 
@@ -116,45 +146,56 @@ server <- function(
         restore$hit_preference %||% saved$hit_preference
       )
 
-      sidebar_section(
+      binding_section <- sidebar_section(
         "Binding Analysis",
-        shiny::numericInput(
-          ns("peak_tolerance"),
-          setting_label(
+        shiny::div(
+          class = "sidebar-params",
+          setting_row(
             "Peak Tolerance [Da]",
+            number_field(
+              ns("peak_tolerance"),
+              NULL,
+              value = pt_default,
+              min = 0,
+              max = 20,
+              step = 0.1
+            ),
             "save_peak_tol_btn",
             "peak_tol_tooltip_bttn"
           ),
-          value = pt_default,
-          min = 0,
-          max = 20,
-          step = 0.1
-        ),
-        shiny::numericInput(
-          ns("max_multiples"),
-          setting_label(
+          setting_row(
             "Max. Stoichiometry",
+            number_field(
+              ns("max_multiples"),
+              NULL,
+              value = mm_default,
+              min = 1,
+              max = 20,
+              step = 1,
+              whole = TRUE
+            ),
             "save_max_mult_btn",
             "max_mult_tooltip_bttn"
           ),
-          value = mm_default,
-          min = 1,
-          max = 20,
-          step = 1
-        ),
-        # Same bootstrap-select picker as the unit selectors of the Samples
-        # table (conc_unit_input_ui())
-        shinyWidgets::pickerInput(
-          ns("hit_preference"),
-          setting_label(
+          # Same bootstrap-select picker as the unit selectors of the Samples
+          # table (conc_unit_input_ui())
+          setting_row(
             "Preferred Assignment",
+            shinyWidgets::pickerInput(
+              ns("hit_preference"),
+              NULL,
+              choices = hit_preference_choices(),
+              selected = hp_default,
+              options = shinyWidgets::pickerOptions(size = 10)
+            ),
             "save_hit_pref_btn",
             "hit_pref_tooltip_bttn"
-          ),
-          choices = hit_preference_choices(),
-          selected = hp_default,
-          options = shinyWidgets::pickerOptions(size = 10)
-        ),
+          )
+        )
+      )
+
+      kinetics_section <- sidebar_section(
+        "Kinetic Analysis",
         shiny::checkboxInput(
           ns("run_kinact_ki"),
           tooltip(
@@ -172,8 +213,71 @@ server <- function(
           ),
           value = isTRUE(restore$run_kinact_ki)
         ),
-        shiny::uiOutput(ns("run_button_wrapper"))
+        accordion(
+          class = "kinetics-accordion",
+          open = FALSE,
+          accordion_panel(
+            "Parameters",
+            shiny::checkboxInput(ns("edit_kinetics"), "Edit advanced settings"),
+            shiny::div(
+              class = "sidebar-params",
+              lapply(kinetics_fields, function(f) {
+                kinetics_row(f, restore$kinetics[[f$key]] %||% saved[[f$key]])
+              })
+            )
+          )
+        )
       )
+
+      shiny::tagList(binding_section, kinetics_section)
+    })
+
+    ## Kinetics thresholds ----
+    shiny::observe({
+      editable <- isTRUE(input$edit_kinetics) && analysis_status() == "pending"
+      for (f in kinetics_fields) {
+        shinyjs::toggleState(f$key, editable)
+      }
+    })
+
+    # The thresholds as entered, by their key in the user settings
+    entered_kinetics <- function() {
+      keys <- vapply(kinetics_fields, `[[`, "", "key")
+      stats::setNames(lapply(keys, function(key) input[[key]]), keys)
+    }
+
+    # A default changed in the settings applies to the next run
+    kinetics_saved <- read_user_settings()
+    shiny::observeEvent(
+      settings_changed(),
+      {
+        now <- read_user_settings()
+        for (f in kinetics_fields) {
+          if (!identical(now[[f$key]], kinetics_saved[[f$key]])) {
+            shiny::updateNumericInput(session, f$key, value = now[[f$key]])
+          }
+        }
+        kinetics_saved <<- now
+      },
+      ignoreInit = TRUE
+    )
+
+    lapply(kinetics_fields, function(f) {
+      shiny::observeEvent(input[[paste0("save_", f$key)]], {
+        value <- input[[f$key]]
+        problem <- kinetics_problem(f, value)
+        if (is.null(problem)) {
+          update_user_setting(f$key, value)
+          saved_toast("Default set to ", value)
+        } else {
+          shinyWidgets::show_toast(
+            "Not saved",
+            text = problem,
+            type = "error",
+            timer = 4000
+          )
+        }
+      })
     })
 
     ## Result controls UI ----
@@ -183,36 +287,40 @@ server <- function(
       if (analysis_status() == "pending") {
         shiny::uiOutput(ns("conversion_config_status_ui"))
       } else {
-        sidebar_section(
-          "Results Menu",
-          shiny::uiOutput(
-            ns("analysis_select_ui"),
-            class = "interface-select"
-          ),
-          # The complex picker hangs on the last interface, Kinetic Analysis,
-          # by a connecting line
-          shiny::div(
-            class = "d-flex",
-            shiny::div(id = "complex-picker-connector"),
+        htmltools::tagAppendAttributes(
+          sidebar_section(
+            "Results Menu",
+            shiny::uiOutput(
+              ns("analysis_select_ui"),
+              class = "interface-select"
+            ),
+            # The complex picker hangs on the last interface, Kinetic Analysis,
+            # by a connecting line
             shiny::div(
-              class = "complex-picker",
-              shinyWidgets::pickerInput(
-                ns("complex"),
-                NULL,
-                choices = complexes(),
-                selected = complex_default()
+              class = "d-flex",
+              shiny::div(id = "complex-picker-connector"),
+              shiny::div(
+                class = "complex-picker",
+                shinyWidgets::pickerInput(
+                  ns("complex"),
+                  NULL,
+                  choices = complexes(),
+                  selected = complex_default()
+                )
               )
+            ),
+            bslib::tooltip(
+              shiny::actionButton(
+                ns("report_conversion_results"),
+                "Report",
+                icon = shiny::icon("square-poll-vertical"),
+                `data-hold` = "report"
+              ),
+              "Create a report of these results",
+              placement = "top"
             )
           ),
-          bslib::tooltip(
-            shiny::actionButton(
-              ns("report_conversion_results"),
-              "Report",
-              icon = shiny::icon("square-poll-vertical")
-            ),
-            "Create a report of these results",
-            placement = "top"
-          )
+          class = "results-menu"
         )
       }
     })
@@ -221,21 +329,12 @@ server <- function(
     output$conversion_config_status_ui <- shiny::renderUI({
       sidebar_section(
         "Experiment Configuration",
-        shiny::p(
-          class = "small text-muted mb-0",
-          "Maps samples to experimental metadata to auto-fill the samples table."
-        ),
         if (is.null(config_file())) {
           config_badge("err", "Not loaded")
         } else {
           config_badge("ok", "Active", config_filename())
         },
-        shiny::actionButton(
-          ns("open_config_btn"),
-          "Configuration",
-          icon = config_icon(),
-          class = "w-100"
-        ),
+        config_button(ns),
         tooltip(
           shiny::actionButton(
             ns("magic_fill_btn"),
@@ -244,10 +343,9 @@ server <- function(
             class = "w-100"
           ),
           paste(
-            "Fills what is still empty: the protein and compound tables from",
-            "the mass columns of the config, and the protein and compounds of",
-            "a sample from names found in its sample name. Nothing already",
-            "filled in is changed."
+            "Fills what is still empty in the Proteins, Compounds and Samples",
+            "tables from the config, and from names found in the sample names.",
+            "Nothing already filled in is changed."
           ),
           placement = "top"
         )
@@ -296,18 +394,14 @@ server <- function(
     # that observer returns, so a server-side block would arrive together
     # with the unblock. Without it the app looks idle for the whole run, and
     # a second click queued meanwhile is processed afterwards as "Reset".
-    # The blur keeps Enter/Space from re-triggering the focused button.
-    block_on_click <- paste0(
-      "document.getElementById('blocking-overlay').style.display = 'block';",
-      " this.blur();"
-    )
+    # It comes down once the outcome is drawn (static/js/hold.js).
     output$run_button_wrapper <- shiny::renderUI({
       start_button <- shiny::actionButton(
         ns("run_binding_analysis"),
         "Start",
         icon = shiny::icon("circle-play"),
         class = "btn-primary w-100",
-        onclick = block_on_click
+        `data-hold` = "results"
       )
       if (isTRUE(conversion_main_vars$conversion_ready())) {
         start_button
@@ -316,7 +410,7 @@ server <- function(
         tooltip(
           shiny::div(shinyjs::disabled(start_button)),
           "Confirm all tables first",
-          placement = "bottom"
+          placement = "top"
         )
       }
     })
@@ -327,6 +421,7 @@ server <- function(
     lock_settings <- function(locked) {
       for (id in c(
         "run_kinact_ki",
+        "edit_kinetics",
         "peak_tolerance",
         "max_multiples",
         "hit_preference"
@@ -404,12 +499,6 @@ server <- function(
     shiny::observeEvent(
       input$run_binding_analysis,
       {
-        # Release the overlay the button's onclick put up, on every way out
-        # (refused run, no hits, results, reset, error)
-        on.exit(shinyjs::runjs(
-          'document.getElementById("blocking-overlay").style.display = "none";'
-        ))
-
         if (analysis_status() == "pending") {
           # The peak tolerance and the maximum stoichiometry can have changed
           # since the sample table was checked, so the mass ambiguities are
@@ -462,6 +551,35 @@ server <- function(
             )
             return(invisible(NULL))
           }
+
+          # The limits of the fields leave out what the fit cannot use, such as
+          # a significance level of 0
+          if (isTRUE(input$run_kinact_ki)) {
+            for (f in kinetics_fields) {
+              problem <- kinetics_problem(f, input[[f$key]])
+              if (!is.null(problem)) {
+                shinyjs::runjs(sprintf(
+                  "var field = $(document.getElementById('%s'));
+                   var panel = field.closest('.collapse:not(.show)');
+                   if (panel.length) {
+                     panel.one('shown.bs.collapse', function() { field.trigger('focus'); });
+                     bootstrap.Collapse.getOrCreateInstance(panel[0]).show();
+                   } else {
+                     field.trigger('focus');
+                   }",
+                  ns(f$key)
+                ))
+                shinyWidgets::show_toast(
+                  "Check the Kinetic Analysis settings",
+                  text = problem,
+                  type = "error",
+                  timer = 6000
+                )
+                return(invisible(NULL))
+              }
+            }
+          }
+          kinetics <- resolve_kinetics_settings(entered_kinetics())
 
           # Rule for peaks one compound fits in more than one way
           preference <- hit_preference_rule(input$hit_preference)
@@ -533,6 +651,7 @@ server <- function(
                   max_multiples = input$max_multiples,
                   hit_preference = preference,
                   kinact_ki = isTRUE(input$run_kinact_ki),
+                  kinetics = kinetics,
                   config_filename = config_filename(),
                   run_time = Sys.time()
                 )
@@ -572,7 +691,8 @@ server <- function(
                     result_with_hits$hits_summary,
                     sample_table = conversion_main_vars$input_list()$Samples_Table,
                     conc_time = conc_time,
-                    units = units
+                    units = units,
+                    settings = kinetics
                   )
 
                   # Every concentration of a complex skipped or failed to
@@ -854,6 +974,7 @@ server <- function(
         max_multiples = input$max_multiples,
         hit_preference = input$hit_preference,
         run_kinact_ki = input$run_kinact_ki,
+        kinetics = entered_kinetics(),
         analysis_select = input$analysis_select
       ))
     }

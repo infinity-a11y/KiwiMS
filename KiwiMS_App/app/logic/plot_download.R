@@ -122,12 +122,12 @@ plot_dl_popover <- function(ns, prefix) {
   ))
 }
 
-file_button <- function(ns, prefix, format, label) {
+file_button <- function(ns, prefix, format, label, icon = NULL) {
   shiny$downloadButton(
     ns(paste0("dl_", prefix, "_", format)),
     label,
     class = "btn-sm",
-    icon = NULL
+    icon = icon
   )
 }
 
@@ -621,9 +621,9 @@ table_dl_popover <- function(ns, prefix) {
 table_dl_buttons <- function(ns, prefix) {
   shiny$div(
     class = "export-buttons",
-    report_toggle(ns, prefix),
-    file_button(ns, prefix, "csv", "CSV"),
-    file_button(ns, prefix, "xlsx", "Excel")
+    report_toggle(ns, prefix, "Report"),
+    file_button(ns, prefix, "csv", "CSV", shiny$icon("file-csv")),
+    file_button(ns, prefix, "xlsx", "Excel", shiny$icon("file-excel"))
   )
 }
 

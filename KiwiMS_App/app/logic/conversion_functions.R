@@ -29,7 +29,6 @@ box::use(
       shift_multiple_limits
     ],
   app / logic / ms_formats[ms_sample_base],
-  app / logic / ui_components[status_line],
   app / logic / user_settings[resolve_kinetics_settings],
   app /
     logic /
@@ -892,6 +891,11 @@ set_selected_tab <- function(tab_name, session, id = "tabs") {
 # which has a definite height and overflow: hidden. Handsontable measures it
 # when it draws, so a table shown or resized since is drawn again. Attached once
 # per table instance, which outlives re-renders of the widget.
+# The rows scroll in an inner element. The container itself must not
+# (hot_table(overflow = "hidden")): Handsontable rounds sizes up to whole
+# pixels, so at a fractional height a second scroll bar appeared, and focusing
+# a cell redrew the table between press and release of the mouse button, which
+# lost the click on a checkbox.
 fill_height_js <- "function(el, x) {
     var hot = this.hot;
     if (hot._fillHeightAttached) return;
@@ -917,6 +921,15 @@ fill_height_js <- "function(el, x) {
       return true;
     };
   }"
+
+# The data of a declaration table's input. Its row names are left out:
+# hot_to_r() derives them from those of the last render, and a second row
+# inserted since made their number wrong and ended the session.
+#' @export
+read_hot <- function(input) {
+  input$params$rRowHeaders <- NULL
+  rhandsontable::hot_to_r(input)
+}
 
 # Render function for protein/compound declaration tables
 #' @export
@@ -1039,7 +1052,8 @@ prot_comp_handsontable <- function(
       allowRemoveColumn = FALSE,
       highlightCol = TRUE,
       highlightRow = TRUE,
-      stretchH = "all"
+      stretchH = "all",
+      overflow = "hidden"
     ) |>
     htmlwidgets::onRender(paste_hook_js) |>
     htmlwidgets::onRender(fill_height_js)
@@ -1222,7 +1236,8 @@ sample_handsontable <- function(
     ) |>
     rhandsontable::hot_table(
       contextMenu = FALSE,
-      stretchH = "all"
+      stretchH = "all",
+      overflow = "hidden"
     ) |>
     htmlwidgets::onRender(fill_height_js)
 
@@ -2800,7 +2815,8 @@ hit_preference_rule <- function(rule) {
 hit_preference_choices <- function() {
   stats::setNames(
     names(hit_preference_rules),
-    vapply(hit_preference_rules, `[[`, character(1), "label")
+    # Short, to fit the sidebar; the help has the full names
+    vapply(hit_preference_rules, `[[`, character(1), "option")
   )
 }
 
@@ -4079,9 +4095,9 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
       } else {
         d <- paired$binding - paired$binding_main
         sprintf(
-          "%+.2f%s (n = %d)",
+          "%+.1f%s (n = %d)",
           mean(d),
-          if (length(d) > 1) sprintf(" ± %.2f", stats::sd(d)) else "",
+          if (length(d) > 1) sprintf(" ± %.1f", stats::sd(d)) else "",
           length(d)
         )
       }
@@ -4215,7 +4231,7 @@ proteoform_kobs_plot <- function(entries, colors, units, theme = "light") {
         title = list(text = "Proteoform  ", font = list(color = font_color)),
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color)
+        font = list(size = 12, color = font_color)
       ),
       xaxis = c(
         list(
@@ -4689,7 +4705,7 @@ proteoform_paired_plot <- function(
         title = list(text = "Proteoform  ", font = list(color = font_color)),
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color)
+        font = list(size = 12, color = font_color)
       ),
       # x: the reference species, y: each other proteoform, in the same sample
       xaxis = axis(paste0("Binding of ", main_label, " (reference) [%]")),
@@ -5366,16 +5382,14 @@ log_kinact_ki_results <- function(results, units) {
       round(100 * ks$plateau_min_reached)
     ),
     # The remaining thresholds in force for this fit, so the log keeps the
-    # settings it was produced with (Settings → Kinetics can change them)
+    # settings it was produced with (they can be changed for every run)
+    "     ├─ Limits",
+    sprintf("     │  ├─ curvature p < %s", ks$curvature_alpha),
+    sprintf("     │  ├─ plateau spread ≤ %s %% points", ks$plateau_max_spread),
+    sprintf("     │  ├─ KI ± ≤ %s %%", ks$ki_max_rel_se * 100),
+    sprintf("     │  ├─ KI ≤ %s × highest conc.", ks$ki_max_over_conc),
     sprintf(
-      paste(
-        "     ├─ Limits: curvature p < %s, plateau spread ≤ %s %% points,",
-        "KI ± ≤ %s %%, KI ≤ %s × highest conc., ≥ %s %% of refits"
-      ),
-      ks$curvature_alpha,
-      ks$plateau_max_spread,
-      ks$ki_max_rel_se * 100,
-      ks$ki_max_over_conc,
+      "     │  └─ ≥ %s %% of refits converged",
       ks$bootstrap_min_success * 100
     ),
     sprintf(
@@ -5405,7 +5419,7 @@ log_kinact_ki_results <- function(results, units) {
           units[["Time"]]
         ),
         sprintf(
-          "     ├─ KI     = %s ± %s %s",
+          "     ├─ KI = %s ± %s %s",
           fmt_log(results$Params[2, 1]),
           fmt_log(results$Params[2, 2]),
           units[["Concentration"]]
@@ -5904,11 +5918,18 @@ run_complexes <- function(hits_summary, sample_table = NULL) {
   pairs
 }
 
-# k_obs and kinact/KI of every complex. `reason` says why a complex has no
+# k_obs and kinact/KI of every complex. `settings` are the kinetics thresholds
+# of the run (resolve_kinetics_settings()). `reason` says why a complex has no
 # k_obs: the prerequisites of check_filter_hits() failed, or no concentration
 # could be fitted.
 #' @export
-complex_kinetics <- function(hits_summary, sample_table, conc_time, units) {
+complex_kinetics <- function(
+  hits_summary,
+  sample_table,
+  conc_time,
+  units,
+  settings = resolve_kinetics_settings()
+) {
   complexes <- run_complexes(hits_summary, sample_table)
   several <- nrow(complexes) > 1
 
@@ -5929,7 +5950,8 @@ complex_kinetics <- function(hits_summary, sample_table, conc_time, units) {
         complexes$protein[k],
         complexes$compound[k],
         conc_time,
-        units
+        units,
+        settings
       ),
       message = function(m) {
         log <<- c(log, conditionMessage(m))
@@ -5958,7 +5980,14 @@ complex_kinetics <- function(hits_summary, sample_table, conc_time, units) {
 }
 
 # k_obs and kinact/KI of one complex, logging every step
-fit_complex <- function(hits, protein, compound, conc_time, units) {
+fit_complex <- function(
+  hits,
+  protein,
+  compound,
+  conc_time,
+  units,
+  settings
+) {
   # The design of this complex's own samples
   log_binding_kinetics(
     concentrations = hits[[conc_time[1]]],
@@ -6017,7 +6046,8 @@ fit_complex <- function(hits, protein, compound, conc_time, units) {
   entry$binding_kobs_result <- kobs
   entry$kinact_ki_result <- add_kinact_ki_result(
     list(binding_kobs_result = kobs),
-    units = units
+    units = units,
+    settings = settings
   )
   entry
 }
@@ -6073,7 +6103,7 @@ add_proteoform_fit <- function(result_list, conc_time, units) {
       units = units,
       conc_time = conc_time,
       concentrations_select = rownames(kobs$kobs_result_table),
-      settings = result_list$kinact_ki_result$Settings
+      settings = result_list$settings$kinetics
     ),
     error = function(e) NULL
   )
@@ -6751,7 +6781,9 @@ make_binding_plot <- function(
         },
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color)
+        font = list(size = 12, color = font_color),
+        # Each concentration is a group of its own
+        tracegroupgap = 4
       ),
       xaxis = c(
         list(
@@ -7314,7 +7346,7 @@ make_kobs_plot <- function(
       legend = list(
         bgcolor = "rgba(0,0,0,0)",
         bordercolor = "rgba(0,0,0,0)",
-        font = list(color = font_color),
+        font = list(size = 12, color = font_color),
         # Hiding single traces breaks the curve/point pairing of this plot
         itemclick = FALSE,
         itemdoubleclick = FALSE
@@ -7824,7 +7856,9 @@ kinetics_layout <- function(p, pal, units, xaxis, yaxis, legend = TRUE, ...) {
       ),
       bgcolor = "rgba(0,0,0,0)",
       bordercolor = "rgba(0,0,0,0)",
-      font = list(color = pal$font)
+      font = list(size = 12, color = pal$font),
+      # Each concentration is a group of its own
+      tracegroupgap = 4
     ),
     xaxis = xaxis,
     yaxis = yaxis,
@@ -11985,10 +12019,10 @@ render_table_view <- function(table, colors, tab, inputs, units) {
     table[["Sample ID"]] <- table[["trunc_label"]]
   }
   if (!is.null(inputs$binding_bar) && !isTRUE(inputs$binding_bar)) {
-    table[["Binding [%]"]] <- sprintf("%.2f", table[["Binding [%]"]])
+    table[["Binding [%]"]] <- sprintf("%.1f", table[["Binding [%]"]])
   }
   if (!is.null(inputs$tot_binding_bar) && !isTRUE(inputs$tot_binding_bar)) {
-    table[["Total %"]] <- sprintf("%.2f", table[["Total %"]])
+    table[["Total %"]] <- sprintf("%.1f", table[["Total %"]])
   }
   # Concentrations as the plots write them (8×10⁻⁵ in molar units); the row
   # colours key on col_var, not on this column
@@ -12976,7 +13010,7 @@ render_hits_table <- function(
     )
   }
 
-  # Percentage columns formatted to 2 d.p. via columnDefs render (not formatRound)
+  # Percentage columns formatted to 1 d.p. via columnDefs render (not formatRound)
   # so null cells survive rowCallback as "N/A" without post-draw interference.
   binding_fmt_cols <- setdiff(
     names(hits_table)[
@@ -13072,7 +13106,7 @@ render_hits_table <- function(
               "  if (type !== 'display') return data;",
               "  if (data === null || data === undefined) return null;",
               "  var n = parseFloat(data);",
-              "  return isNaN(n) ? data : n.toFixed(2);",
+              "  return isNaN(n) ? data : n.toFixed(1);",
               "}"
             )
           )
@@ -13101,7 +13135,7 @@ render_hits_table <- function(
     hits_datatable <- DT::formatRound(
       hits_datatable,
       columns = which(names(hits_table) %in% adduct_fmt_cols),
-      digits = 2
+      digits = 1
     )
   }
 
@@ -13362,7 +13396,8 @@ confirm_ui_changes <- function(
   shiny::updateActionButton(
     session = session,
     paste0("confirm_", tab_low),
-    label = ifelse(tab != "Samples", "Saved", ""),
+    # An empty label would push the icon of the Samples button off centre
+    label = if (tab != "Samples") "Saved",
     icon = shiny::icon("check")
   )
 
@@ -13378,7 +13413,7 @@ confirm_ui_changes <- function(
   lock_tab_inputs(tab_low, TRUE)
 
   # Show table message
-  output[[paste0(tab_low, "_table_info")]] <- shiny::renderText("Table saved!")
+  table_info(output, tab_low, "Table saved!", state = "green")
 
   # Mark tab as done
   shinyjs::runjs(paste0(
@@ -13440,7 +13475,7 @@ edit_ui_changes <- function(
   shiny::updateActionButton(
     session = session,
     paste0("confirm_", tab_low),
-    label = ifelse(tab != "Samples", "Save", ""),
+    label = if (tab != "Samples") "Save",
     icon = shiny::icon("bookmark")
   )
 
@@ -13463,26 +13498,39 @@ edit_ui_changes <- function(
   ))
 }
 
-# One-line hint above a declaration table. A long explanation (`details`, one
-# line each, then `note`) goes into the tooltip of an info icon, so the hint
-# itself stays within the table width.
-table_hint <- function(state, msg, details = NULL, note = NULL) {
-  hint <- status_line(state, as.character(msg))
-  if (!length(details) && !length(note)) {
-    return(hint)
+# Text and colour of the hint beside a table's file input. A long explanation
+# (`details`, one line each, then `note`) goes into its tooltip, for the hint
+# itself is one line; without one the tooltip holds a text that may be cut.
+#' @export
+table_info <- function(
+  output,
+  tab_low,
+  msg,
+  state = "",
+  details = NULL,
+  note = NULL
+) {
+  id <- paste0(tab_low, "_table_info")
+  for (s in c("green", "warn", "red")) {
+    shinyjs::toggleClass(id, paste0("table-info-", s), condition = s == state)
   }
-  # The icon is the cue that the hint has details; the whole hint shows them
-  bslib::tooltip(
-    hint |>
-      htmltools::tagAppendChild(shiny::icon("circle-info")) |>
-      htmltools::tagAppendAttributes(class = "has-hint", tabindex = "0"),
-    shiny::tagList(
-      lapply(details, shiny::div),
-      if (length(note)) shiny::div(class = "mt-2 fst-italic", note)
-    ),
-    placement = "bottom",
-    options = list(customClass = "tooltip-wide")
-  )
+  msg <- as.character(msg)
+  output[[id]] <- shiny::renderUI({
+    if (!length(details) && !length(note)) {
+      return(shiny::span(title = msg, msg))
+    }
+    bslib::tooltip(
+      shiny::span(class = "has-hint", tabindex = "0", msg),
+      shiny::tagList(
+        shiny::div(class = "fw-semibold", msg),
+        lapply(details, shiny::div),
+        if (length(note)) shiny::div(class = "mt-2 fst-italic", note)
+      ),
+      placement = "bottom",
+      options = list(customClass = "tooltip-wide")
+    )
+  })
+  invisible(NULL)
 }
 
 # Slice sample declaration table row-wise
@@ -13511,19 +13559,15 @@ table_observe <- function(
 
   # If table non-empty check for correctness
   if (nrow(table) < 1) {
-    # Table info UI changes
-    shinyjs::removeClass(
-      paste0(tab, "_table_info"),
-      "table-info-green"
+    table_info(
+      output,
+      tab,
+      if (tab == "samples") {
+        "Add deconvoluted samples"
+      } else {
+        "Enter names and masses"
+      }
     )
-    shinyjs::removeClass(
-      paste0(tab, "_table_info"),
-      "table-info-red"
-    )
-    output[[paste0(tab, "_table_info")]] <- shiny::renderText(
-      "Fill table ..."
-    )
-    output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(NULL)
 
     # Disable confirm button
     shinyjs::disable(paste0("confirm_", tab))
@@ -13551,32 +13595,16 @@ table_observe <- function(
     table_check <- do.call(what = check_function, args = args)
 
     if (isTRUE(table_check)) {
-      # Table info UI changes
-      shinyjs::removeClass(
-        paste0(tab, "_table_info"),
-        "table-info-red"
-      )
-      shinyjs::addClass(
-        paste0(tab, "_table_info"),
-        "table-info-green"
-      )
-      output[[paste0(tab, "_table_info")]] <- shiny::renderText(
-        "Table can be saved"
-      )
       # A passed check can still carry a warning (e.g. ambiguous masses)
-      local({
-        check <- table_check
-        output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
-          if (!is.null(attr(check, "warning"))) {
-            table_hint(
-              "warn",
-              attr(check, "warning"),
-              details = attr(check, "details"),
-              note = attr(check, "note")
-            )
-          }
-        )
-      })
+      warning <- attr(table_check, "warning")
+      table_info(
+        output,
+        tab,
+        paste(c("Table can be saved", warning), collapse = " \u2013 "),
+        state = if (is.null(warning)) "green" else "warn",
+        details = attr(table_check, "details"),
+        note = attr(table_check, "note")
+      )
 
       # Enable confirm button
       shinyjs::enable(paste0("confirm_", tab))
@@ -13584,29 +13612,14 @@ table_observe <- function(
       # Set status variable to TRUE
       table_status <- TRUE
     } else {
-      # Table info UI changes — show short status, detail goes to hint below table
-      shinyjs::removeClass(
-        paste0(tab, "_table_info"),
-        "table-info-green"
+      table_info(
+        output,
+        tab,
+        table_check,
+        state = "red",
+        details = attr(table_check, "details"),
+        note = attr(table_check, "note")
       )
-      shinyjs::addClass(
-        paste0(tab, "_table_info"),
-        "table-info-red"
-      )
-      output[[paste0(tab, "_table_info")]] <- shiny::renderText(
-        "Fix table issues"
-      )
-      local({
-        msg <- table_check
-        output[[paste0(tab, "_table_hint")]] <- shiny::renderUI(
-          table_hint(
-            if (grepl("^Duplicated", msg)) "warn" else "err",
-            msg,
-            details = attr(msg, "details"),
-            note = attr(msg, "note")
-          )
-        )
-      })
 
       # Disable confirm button
       shinyjs::disable(paste0("confirm_", tab))
@@ -15785,6 +15798,12 @@ stats_boxplot <- function(
     )
 }
 
+# Whether the entries of a legend go in a row below the plot: few and short
+# ones do. More would take the height of the plot, so they are listed beside it.
+legend_below <- function(entries) {
+  length(entries) <= 10 && sum(nchar(entries) + 6) <= 120
+}
+
 #' @export
 stats_scatter <- function(
   hits_summary,
@@ -15953,9 +15972,11 @@ stats_scatter <- function(
     "rgba(255,255,255,0.7)"
   }
 
-  # First-draw estimate of the labels plus legend; stat_margin_js measures
   legend_names <- c(groups, if (any(df$.unmeasured)) "No protein or complex peak")
-  stat_margin_guess <- 90 + 7 * max(nchar(legend_names), 1) + 40
+  below <- legend_below(legend_names)
+  # First-draw estimate of the labels plus the legend beside the plot;
+  # stat_margin_js measures
+  stat_margin_guess <- 90 + if (below) 0 else 7 * max(nchar(legend_names), 1) + 40
 
   # No groups left (e.g. no sample has a value for the metric)
   ensure_trace(p) |>
@@ -15964,18 +15985,33 @@ stats_scatter <- function(
       plot_bgcolor = "rgba(0,0,0,0)",
       font = list(size = 14, color = font_color),
       showlegend = TRUE,
-      # The legend sits at the figure's right edge, the Mean / SD labels in
-      # the gap between it and the plot area (margin sized by stat_margin_js)
-      legend = list(
-        title = list(
-          text = paste0(group_by, "  "),
-          font = list(color = font_color)
+      # The legend below the plot, or at the figure's right edge with the
+      # Mean / SD labels in the gap between it and the plot area (margin sized
+      # by stat_margin_js)
+      legend = c(
+        list(
+          title = list(
+            text = paste0(group_by, "  "),
+            # On the left plotly leaves it out when it wraps the row
+            side = if (below) "top",
+            font = list(color = font_color)
+          ),
+          bgcolor = "rgba(0,0,0,0)",
+          font = list(color = font_color, size = if (below) 12 else 14)
         ),
-        bgcolor = "rgba(0,0,0,0)",
-        font = list(color = font_color),
-        xref = "container",
-        x = 1,
-        xanchor = "right"
+        if (below) {
+          list(
+            orientation = "h",
+            xref = "container",
+            x = 0.5,
+            xanchor = "center",
+            yref = "container",
+            y = 0,
+            yanchor = "bottom"
+          )
+        } else {
+          list(xref = "container", x = 1, xanchor = "right")
+        }
       ),
       margin = list(r = stat_margin_guess),
       xaxis = list(
@@ -16079,14 +16115,15 @@ stats_scatter <- function(
 }
 
 # Sizes the right margin of stats_scatter() to hold the Mean / SD labels and
-# the legend side by side, measured once drawn (0 while the tab is hidden, so
+# a legend beside the plot, measured once drawn (0 while the tab is hidden, so
 # it waits for the next draw).
 stat_margin_js <- "
 function(el) {
   var fit = function() {
     var leg = el.querySelector('.legend');
     var notes = el.querySelectorAll('.annotation');
-    var lw = leg ? leg.getBBox().width : 0;
+    var below = (el.layout.legend || {}).orientation === 'h';
+    var lw = leg && !below ? leg.getBBox().width : 0;
     var aw = 0;
     notes.forEach(function(n) { aw = Math.max(aw, n.getBBox().width); });
     if (!aw) return;
@@ -16129,7 +16166,7 @@ stats_violin <- function(
   group_by = "Protein",
   theme = "light",
   key = NULL,
-  inner = "box",
+  show_points = FALSE,
   show = "Correct"
 ) {
   metric_col <- if (show == "Unmatched") "% Unmatched" else "% Correct"
@@ -16161,8 +16198,6 @@ stats_violin <- function(
   } else {
     "rgba(255,255,255,0.5)"
   }
-  show_box <- inner != "Points"
-  show_points <- inner == "Points"
 
   y_range <- NULL
   # Autoscale would stretch a float-noise spread across the whole axis
@@ -16240,7 +16275,7 @@ stats_violin <- function(
         hoverinfo = "skip",
         fillcolor = col_f,
         line = list(color = col, width = 1),
-        boxmean = show_box,
+        boxmean = TRUE,
         # Outliers come as their own scatter trace below: a box point would
         # inherit this trace's hoverinfo = "skip" and be dead to hover/click
         boxpoints = FALSE,
@@ -16582,8 +16617,10 @@ batch_plate_heatmap <- function(
     cb_title <- variable
   }
 
-  # The well states go in a row of their own under the plate (legend2), so
-  # beside the plate only the levels or the colorbar take room
+  # The well states go in a row under the plate (legend2), after the levels
+  # when these are few, or the colorbar. Beside the plate only many levels take
+  # room.
+  levels_below <- !is_numeric_var && legend_below(cat_levels)
   has_well_states <- length(no_prot_row_vals) > 0 ||
     length(no_hit_row_vals) > 0 ||
     has_empty_in_rect
@@ -16635,20 +16672,21 @@ batch_plate_heatmap <- function(
       ygap = tile_gap,
       text = text_mat,
       hoverinfo = "text",
-      # Level with the plate, its title turned along the bar so the bar takes
-      # little width (static/js/plate_heatmap.js fits its length to the plate)
+      # Under the plate, which has the whole width of the card
+      # (static/js/plate_heatmap.js fits its place and length to the plate)
       colorbar = list(
-        title = list(
-          text = cb_title,
-          side = "right",
-          font = list(color = font_color, size = 12)
-        ),
+        orientation = "h",
         tickfont = list(color = font_color, size = 11),
         outlinecolor = font_color,
+        outlinewidth = 0,
         thickness = 12,
-        y = 1,
+        x = 0.35,
+        xanchor = "left",
+        xpad = 0,
+        y = -0.03,
         yanchor = "top",
-        len = 1
+        ypad = 0,
+        len = 0.45
       )
     )
   } else {
@@ -16709,6 +16747,7 @@ batch_plate_heatmap <- function(
           ygap = tile_gap,
           name = cat_levels[i],
           legendgroup = group,
+          legend = if (levels_below) "legend2",
           showlegend = FALSE,
           hoverinfo = "skip",
           # A literal template would print on every cell of the trace, the
@@ -16735,11 +16774,12 @@ batch_plate_heatmap <- function(
           ),
           name = legend_names[i],
           legendgroup = group,
+          legend = if (levels_below) "legend2",
           showlegend = TRUE,
           inherit = FALSE,
           hoverinfo = "skip",
-          legendrank = 200 + i,
-          legendgrouptitle = if (i == 1) {
+          legendrank = i,
+          legendgrouptitle = if (i == 1 && !levels_below) {
             list(text = cb_title, font = list(color = font_color, size = 12))
           }
         )
@@ -16814,6 +16854,16 @@ batch_plate_heatmap <- function(
       legendgroup = legend_key_group(paste0("well_states-", rank))
     )
   }
+  # What the numbers of the levels are, as an entry without a mark: plotly
+  # leaves a title out when it wraps the row
+  if (levels_below && key_variable(variable) %in% c("concentration", "time")) {
+    p <- well_state_key(
+      p,
+      paste0(cb_title, ":"),
+      list(size = 1, color = "rgba(0,0,0,0)"),
+      rank = 0
+    )
+  }
   if (has_no_prot) {
     p <- well_state_key(
       p,
@@ -16884,12 +16934,29 @@ batch_plate_heatmap <- function(
   plate_margin <- list(
     l = if (big_plate) 22 else 26,
     t = 20,
-    b = if (has_well_states) 28 else 8
+    b = (if (has_well_states || levels_below) 28 else 8) +
+      (if (is_numeric_var) 34 else 0)
   )
 
   p_out <- p |>
     plotly::layout(
       shapes = c(np_shapes, nh_shapes),
+      # The colorbar's name, left of it: as its title, plotly took the room
+      # off the bar and failed where none was left
+      annotations = if (is_numeric_var) {
+        list(list(
+          text = cb_title,
+          showarrow = FALSE,
+          xref = "paper",
+          yref = "paper",
+          x = 0.33,
+          xanchor = "right",
+          y = -0.03,
+          yanchor = "top",
+          borderpad = 0,
+          font = list(color = font_color, size = 12)
+        ))
+      },
       dragmode = "zoom",
       showlegend = show_legend_any,
       legend = list(
@@ -16910,11 +16977,12 @@ batch_plate_heatmap <- function(
         orientation = "h",
         font = list(color = font_color, size = 11),
         bgcolor = "rgba(0,0,0,0)",
-        x = 0,
-        xanchor = "left",
-        y = 0,
+        x = if (levels_below || is_numeric_var) 0.5 else 0,
+        xanchor = if (levels_below || is_numeric_var) "center" else "left",
+        y = if (is_numeric_var) -0.15 else 0,
         yanchor = "top",
-        itemwidth = 30
+        itemwidth = 30,
+        tracegroupgap = 2
       ),
       hoverlabel = list(
         bgcolor = "rgba(56, 56, 124, 0.86)",

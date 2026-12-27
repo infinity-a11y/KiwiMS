@@ -3,14 +3,15 @@
 
 // One icon, filled while the card is marked
 .report-toggle.btn {
-  opacity: 0.55;
+  &.icon-button {
+    opacity: 0.55;
+  }
 
-  &:hover,
-  &[aria-pressed="true"] {
+  &.icon-button:is(:hover, [aria-pressed="true"]) {
     opacity: 1;
   }
 
-  &[aria-pressed="true"] {
+  &[aria-pressed="true"] i {
     color: var(--status-ok);
   }
 
@@ -27,7 +28,7 @@
 // margin in multiples of 4px, whole pixels at the usual display scalings.
 .report-modal {
   .modal {
-    --bs-modal-width: min(max(56rem, 60vw), 95vw);
+    --bs-modal-width: min(max(64rem, 60vw), 95vw);
     --bs-modal-margin: round(4vh, 4px);
 
     backdrop-filter: none !important; // bslib sets the blur with an id selector
@@ -67,37 +68,46 @@
 
 .report-elements {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-  gap: 1rem 1.5rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.25rem 1.5rem;
   margin-block: 0.5rem 1.5rem;
 
   legend {
-    margin-bottom: 0.4rem;
+    float: none; // Bootstrap floats it, beside the first line
+    margin-bottom: 0;
     font-size: 0.8rem;
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--kiwi-indigo);
   }
+
+  // The lists of samples fill the row a single last group leaves open
+  fieldset:nth-child(4n + 1) + .report-pick:last-child {
+    grid-column: 2 / -1;
+  }
 }
 
+// Every line equally high, so the boxes line up across the groups
 .report-choice {
   display: flex;
   gap: 0.5rem;
-  align-items: baseline;
-  margin-bottom: 0.35rem;
+  align-items: center;
+  height: 1.75rem;
+  white-space: nowrap;
+
+  :is(sub, sup) {
+    line-height: 0;
+  }
 
   &.off {
     opacity: 0.5;
   }
 
   input {
+    flex: none;
+    margin: 0;
     accent-color: var(--kiwi-indigo);
-  }
-
-  small {
-    display: block;
-    opacity: 0.7;
   }
 }
 

@@ -180,17 +180,25 @@ save_button <- function(ns, id) {
   )
 }
 
-# Text ----
-
-# Label of an input with the buttons that belong to it at its right end
+# numericInput() whose limits also hold for typed and pasted values
+# (static/js/number_limits.js). `whole` rounds to whole numbers; a field left
+# blank gets its last value back unless `optional`.
 #' @export
-label_with_tools <- function(label, ...) {
-  shiny$span(
-    class = "label-tools",
-    shiny$span(label),
-    shiny$span(class = "card-tools", ...)
-  )
+number_field <- function(..., whole = FALSE, optional = FALSE) {
+  htmltools::tagQuery(shiny$numericInput(...))$find("input")$addAttrs(
+    `data-whole` = if (whole) NA,
+    `data-optional` = if (optional) NA
+  )$allTags()
 }
+
+# Address of a script or style sheet, new with every change of the file: under
+# the same address the browser goes on with its stored copy after an update
+#' @export
+asset_url <- function(path) {
+  paste0(path, "?v=", unname(tools::md5sum(file.path("app", path))))
+}
+
+# Text ----
 
 # Parameter symbols: sym("k", "inact")
 #' @export

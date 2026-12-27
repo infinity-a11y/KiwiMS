@@ -26,14 +26,14 @@ foreach ($name in $URLs.Keys) {
 # FINAL LOGIC
 if ($brokenLinks.Count -gt 0) {
     $failedList = $brokenLinks -join "`n"
-    
+
     # Save the list to GitHub Outputs
     if ($env:GITHUB_OUTPUT) {
         "failed_installers<<EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
         $failedList | Out-File -FilePath $env:GITHUB_OUTPUT -Append
         "EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
     }
-    
+
     Write-Error "Installer check failed."
     exit 1
 }
