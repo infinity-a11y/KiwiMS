@@ -19,7 +19,6 @@ box::use(
       panel,
       result_card,
       save_button,
-      sidebar_section,
     ],
   app / logic / unidec_params[unidec_params],
   app / logic / user_settings[read_user_settings],
@@ -42,6 +41,23 @@ deconv_param_settings <- c(
   peaknorm = "deconv_peaknorm",
   peakthresh = "deconv_peakthresh",
   massbins = "deconv_massbins"
+)
+
+# What each of them is, shown on hover
+#' @export
+deconv_param_hints <- c(
+  startz = "Lowest charge state a peak may be assigned to.",
+  endz = "Highest charge state a peak may be assigned to.",
+  minmz = "Lower end of the m/z range that is deconvoluted.",
+  maxmz = "Upper end of the m/z range that is deconvoluted.",
+  masslb = "Lowest mass the deconvoluted spectrum may contain.",
+  massub = "Highest mass the deconvoluted spectrum may contain.",
+  time_start = "Start of the retention time window whose scans are summed; blank = from the first scan.",
+  time_end = "End of the retention time window whose scans are summed; blank = to the last scan.",
+  peakwindow = "A peak is picked only if it is the tallest point within this distance on both sides.",
+  peaknorm = "Scale of the reported peak intensities: as is, tallest = 100, or sum = 100; binding ratios do not depend on it.",
+  peakthresh = "Lowest intensity of a picked peak, as a fraction of the tallest one.",
+  massbins = "Distance between two data points of the deconvoluted spectrum."
 )
 
 # The values the parameter inputs start from: the stored user settings, with
@@ -118,17 +134,13 @@ unidec_rows <- function(ns, group, values) {
   )
 }
 
-# Name of the analysis and Start: the last section of
-# the sidebar. Its outputs and inputs belong to the main module.
+# The Start button, fixed at the end of the sidebar. It belongs to the main
+# module.
 #' @export
 deconvolution_start_ui <- function(ns) {
-  htmltools::tagAppendAttributes(
-    sidebar_section(
-      "Start Deconvolution",
-      shiny$textInput(ns("analysis_name"), "Analysis"),
-      shiny$uiOutput(ns("deconvolute_start_ui"))
-    ),
-    class = "start-section"
+  shiny$div(
+    class = "start-section",
+    shiny$uiOutput(ns("deconvolute_start_ui"))
   )
 }
 
@@ -166,7 +178,8 @@ deconvolution_init_ui <- function(ns, values = NULL, unidec) {
         whole = id %in% c("startz", "endz", "peakwindow"),
         optional = id %in% c("time_start", "time_end")
       ),
-      advanced = advanced
+      advanced = advanced,
+      hint = deconv_param_hints[[id]]
     )
   }
 
@@ -233,11 +246,7 @@ deconvolution_init_ui <- function(ns, values = NULL, unidec) {
               selectize = FALSE
             ),
             advanced = TRUE,
-            hint = paste(
-              "How the reported peak intensities are scaled: kept as is,",
-              "tallest peak = 100, or all peaks summing to 100. Binding ratios",
-              "do not depend on it."
-            )
+            hint = deconv_param_hints[["peaknorm"]]
           ),
           number("peakthresh", "Threshold", 0, 1, 0.01, TRUE)
         ),

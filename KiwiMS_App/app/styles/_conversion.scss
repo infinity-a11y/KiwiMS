@@ -467,13 +467,15 @@
   }
 }
 
-// The kinetics thresholds in the sidebar, closer together than its other
-// inputs
-.kinetics-params {
+.kinetics-accordion .checkbox {
+  margin-bottom: 0.35rem;
+}
+
+// Settings in the sidebar: label, field and buttons in one line, close together
+.sidebar-params {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  padding-top: 0.35rem;
 
   .param-row {
     grid-template-columns: minmax(0, 1fr) 5.5rem auto;
@@ -482,6 +484,24 @@
     padding: 0;
     font-size: 0.85rem;
     line-height: 1.25;
+  }
+
+  .card-tools {
+    gap: 0.5rem;
+  }
+
+  // A choice takes two lines, as its label does
+  .param-row:has(.bootstrap-select) {
+    grid-template-columns: minmax(0, 1fr) 8.5rem auto;
+  }
+
+  .bootstrap-select > .dropdown-toggle.btn {
+    font-size: 0.85rem;
+    line-height: 1.25;
+
+    .filter-option-inner-inner {
+      white-space: normal;
+    }
   }
 
   sub {

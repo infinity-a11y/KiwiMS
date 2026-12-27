@@ -1169,13 +1169,13 @@ decon_planned_samples <- function(queried, db_path = NULL) {
 #' @export
 analysis_name_problem <- function(name) {
   if (length(name) != 1L || is.na(name) || !nzchar(trimws(name))) {
-    return("Enter an analysis name ...")
+    return("Select an output file to start ...")
   }
   if (grepl('[<>:"/\\\\|?*[:cntrl:]]', name)) {
-    return('Analysis name must not contain < > : " / \\ | ? * ...')
+    return('Database name must not contain < > : " / \\ | ? * ...')
   }
   if (grepl("[. ]$", name)) {
-    return("Analysis name must not end with a dot or a space ...")
+    return("Database name must not end with a dot or a space ...")
   }
   # Device names stay reserved with an extension ("NUL.db", "nul.x.db")
   if (
@@ -1185,9 +1185,24 @@ analysis_name_problem <- function(name) {
       ignore.case = TRUE
     )
   ) {
-    return("Analysis name is reserved by Windows ...")
+    return("Database name is reserved by Windows ...")
   }
   NULL
+}
+
+# free_analysis_name(): `name`, or the first of name_2, name_3 ... whose
+# database is not in `folder` yet ----
+#' @export
+free_analysis_name <- function(name, folder) {
+  candidate <- name
+  n <- 1L
+  while (
+    length(folder) && file.exists(file.path(folder, paste0(candidate, ".db")))
+  ) {
+    n <- n + 1L
+    candidate <- paste0(name, "_", n)
+  }
+  candidate
 }
 
 # decon_sample_cap_message(): Start-dialog line for a run over the cap ----

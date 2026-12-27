@@ -5,6 +5,7 @@
 // or a lost connection. The overlay's own display, which other code switches
 // directly, does not end it.
 //   <button data-hold="name">   raised by the click
+//   <select data-hold-change="name">   raised by a choice of the user
 //   message kiwi-hold {name}    raised by the server
 //   message kiwi-hold {name, wait: true}
 //                               the same for work Shiny does not count as busy
@@ -62,6 +63,12 @@
     // Enter and Space do not press it again
     button.blur();
     hold(button.dataset.hold);
+  });
+
+  // An update by the server comes as a jQuery event, which this does not hear
+  document.addEventListener('change', function (e) {
+    var field = e.target.closest('[data-hold-change]');
+    if (field) hold(field.dataset.holdChange);
   });
 
   $(document).on('shiny:disconnected', function () {

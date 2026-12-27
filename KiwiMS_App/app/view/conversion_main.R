@@ -150,6 +150,7 @@ box::use(
       config_declarations,
       config_units,
       fill_declaration_table,
+      fill_sample_cells,
       match_declared_in_sample,
     ],
   app /
@@ -1164,6 +1165,35 @@ server <- function(
     )
 
     ## Config autofill ----
+    # Whether the config has concentrations and times, i.e. is for kinetics
+    config_has_kinetics <- function(cfg) {
+      all(c("Compound_Concentration", "Incubation_Time") %in% names(cfg)) &&
+        any(!is.na(cfg$Compound_Concentration)) &&
+        any(!is.na(cfg$Incubation_Time))
+    }
+
+    # If the config has concentration/time and the columns are missing, add
+    # them so apply_config_autofill can fill the values in one pass
+    add_conc_time_cols <- function(tbl, cfg) {
+      if (
+        config_has_kinetics(cfg) &&
+          !all(c("Concentration", "Time") %in% names(tbl))
+      ) {
+        tbl$Concentration <- NA_real_
+        tbl$Time <- NA_real_
+      }
+      tbl
+    }
+
+    switch_on_kinetics <- function(cfg) {
+      if (
+        config_has_kinetics(cfg) &&
+          !isTRUE(conversion_sidebar_vars$run_kinact_ki())
+      ) {
+        trigger_kinact_ki(trigger_kinact_ki() + 1L)
+      }
+    }
+
     apply_config_to_samples <- function() {
       shiny::req(is.null(config_apply_block()))
       shiny::req(!is.null(config_file()))
@@ -1184,23 +1214,7 @@ server <- function(
         }
       }
 
-      # If config has concentration/time and columns are missing, add them before
-      # autofill so apply_config_autofill can fill the values in one pass
-      has_conc <- "Compound_Concentration" %in%
-        names(cfg) &&
-        any(!is.na(cfg$Compound_Concentration))
-      has_time <- "Incubation_Time" %in%
-        names(cfg) &&
-        any(!is.na(cfg$Incubation_Time))
-      if (
-        has_conc &&
-          has_time &&
-          !all(c("Concentration", "Time") %in% names(cleared_tbl))
-      ) {
-        cleared_tbl$Concentration <- NA_real_
-        cleared_tbl$Time <- NA_real_
-      }
-
+      cleared_tbl <- add_conc_time_cols(cleared_tbl, cfg)
       new_tbl <- apply_config_autofill(cleared_tbl, cfg)
       new_tbl <- add_replicate_col(new_tbl, cfg)
 
@@ -1210,13 +1224,7 @@ server <- function(
         sample_table_trigger(sample_table_trigger() + 1)
       }
 
-      if (
-        has_conc &&
-          has_time &&
-          !isTRUE(conversion_sidebar_vars$run_kinact_ki())
-      ) {
-        trigger_kinact_ki(trigger_kinact_ki() + 1L)
-      }
+      switch_on_kinetics(cfg)
     }
 
     shiny::observeEvent(
@@ -1246,8 +1254,8 @@ server <- function(
 
     ## Magic fill ----
     # One button for the conveniences that only ever add: the declaration
-    # tables from the mass columns of the config, and the protein/compounds of
-    # a sample from its own name. Every step skips a cell that already has a
+    # tables from the mass columns of the config, the samples table from its
+    # rows, and the protein/compounds of a sample from its own name. Every step skips a cell that already has a
     # value, so nothing the user typed is overwritten, and the toast names
     # what was filled.
     fill_declarations_from_config <- function() {
@@ -1286,6 +1294,24 @@ server <- function(
         ))
       }
       notes
+    }
+
+    fill_samples_from_config <- function() {
+      cfg <- config_file()
+      if (is.null(cfg) || !is.null(config_apply_block())) {
+        return(character(0))
+      }
+      tbl <- add_conc_time_cols(sample_table_data(), cfg)
+      res <- fill_sample_cells(tbl, apply_config_autofill(tbl, cfg))
+      if (!length(res$filled)) {
+        return(character(0))
+      }
+      sample_table_data(add_replicate_col(res$table, cfg))
+      sample_table_trigger(sample_table_trigger() + 1)
+      if (any(c("Concentration", "Time") %in% res$filled)) {
+        switch_on_kinetics(cfg)
+      }
+      paste0("samples from config: ", paste(res$filled, collapse = ", "))
     }
 
     fill_samples_from_names <- function() {
@@ -1349,7 +1375,11 @@ server <- function(
       conversion_sidebar_vars$magic_fill_clicked(),
       {
         shiny::req(conversion_sidebar_vars$magic_fill_clicked() > 0)
-        notes <- c(fill_declarations_from_config(), fill_samples_from_names())
+        notes <- c(
+          fill_declarations_from_config(),
+          fill_samples_from_config(),
+          fill_samples_from_names()
+        )
         if (length(notes) == 0) {
           shinyWidgets::show_toast(
             title = "Nothing left to fill.",
@@ -3068,9 +3098,9 @@ server <- function(
                     "N/A",
                     ifelse(
                       is.na(sb$limit),
-                      sprintf("%.2f%%", sb$binding),
+                      sprintf("%.1f%%", sb$binding),
                       sprintf(
-                        "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%.2f%%</span>",
+                        "<span class=\"value-warn\" data-bs-toggle=\"tooltip\" title=\"%s\">%.1f%%</span>",
                         proteoform_limit_note(sb$limit),
                         sb$binding
                       )
@@ -3138,7 +3168,7 @@ server <- function(
                 }
                 as.character(shiny::span(
                   class = cls,
-                  sprintf("%.2f%%", value)
+                  sprintf("%.1f%%", value)
                 ))
               }
 
@@ -4705,6 +4735,12 @@ server <- function(
                 conc_key <- as.character(kobs_results[[conc_col]])
                 kobs_results[[conc_col]] <- conc_display(conc_key)
 
+                kobs_results[["Plateau alone [%]"]] <- ifelse(
+                  is.na(kobs_results[["Plateau alone [%]"]]),
+                  "N/A",
+                  sprintf("%.1f", kobs_results[["Plateau alone [%]"]])
+                )
+
                 # Preserve the current exclusions across a re-render (e.g. when
                 # the displayed unit changes), including ticks not yet applied
                 included <- shiny::isolate(
@@ -6122,8 +6158,8 @@ server <- function(
               vals <- suppressWarnings(as.numeric(hs[[col]]))
               m <- mean(vals, na.rm = TRUE)
               stat_value(
-                sprintf("%.2f%%", m),
-                sprintf("+/- %.2f%% SD", stats::sd(vals, na.rm = TRUE)),
+                sprintf("%.1f%%", m),
+                sprintf("+/- %.1f%% SD", stats::sd(vals, na.rm = TRUE)),
                 class = if (isTRUE(err(m))) {
                   "value-err"
                 } else if (isTRUE(warn(m))) {

@@ -1,6 +1,7 @@
 # app/logic/helper_functions.R
 
 box::use(
+  bslib[tooltip],
   ggplot2,
   grid[gpar, grid.text, unit],
   minpack.lm[nlsLM],
@@ -16,7 +17,7 @@ box::use(
     writeData
   ],
   readxl[read_excel],
-  shiny[icon, span, tags],
+  shiny[actionButton, icon, span, tags],
   stringr[str_split_fixed],
 )
 
@@ -1214,6 +1215,34 @@ fill_declaration_table <- function(tbl, decls, type) {
   list(table = tbl, filled = todo)
 }
 
+# Fills the empty cells of the sample table `tbl` with those of `config`, the
+# same table with the values of the config. The compounds of a row belong
+# together: with one that the config does not have there, the others stay as
+# they are. Returns the table and the filled columns.
+#' @export
+fill_sample_cells <- function(tbl, config) {
+  empty <- function(x) is.na(x) | !nzchar(trimws(as.character(x)))
+  compounds <- intersect(paste("Compound", 1:5), names(tbl))
+  differs <- rep(FALSE, nrow(tbl))
+  for (col in compounds) {
+    differs <- differs |
+      !empty(tbl[[col]]) &
+        trimws(as.character(tbl[[col]])) != as.character(config[[col]])
+  }
+  filled <- character(0)
+  for (col in intersect(c("Protein", compounds, "Concentration", "Time"), names(tbl))) {
+    rows <- empty(tbl[[col]]) & !empty(config[[col]])
+    if (col %in% compounds) {
+      rows <- rows & !differs
+    }
+    if (any(rows)) {
+      tbl[[col]][rows] <- config[[col]][rows]
+      filled <- c(filled, col)
+    }
+  }
+  list(table = tbl, filled = filled)
+}
+
 # Padding of the deconvolution mass range around the species a config
 # describes: wide enough that a modification or adduct the config does not
 # name still lands inside, narrow enough to stay a useful constraint.
@@ -1320,5 +1349,24 @@ config_icon <- function(apply = FALSE) {
     class = "config-icon--apply",
     icon("table-list"),
     icon("wand-magic-sparkles", class = "config-icon-badge")
+  )
+}
+
+# Opens the experiment configuration, from the sidebar of both modules
+#' @export
+config_button <- function(ns) {
+  tooltip(
+    actionButton(
+      ns("open_config_btn"),
+      "Configuration",
+      icon = config_icon(),
+      class = "w-100"
+    ),
+    paste(
+      "A table of all samples with their protein, compounds and conditions,",
+      "used to select the samples, set the mass range and fill the declaration",
+      "tables."
+    ),
+    placement = "top"
   )
 }

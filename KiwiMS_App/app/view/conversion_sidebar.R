@@ -25,7 +25,7 @@ box::use(
   app / logic / conversion_constants[hit_preference_rules],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[conversion_sidebar_help],
-  app / logic / helper_functions[config_badge, config_icon],
+  app / logic / helper_functions[config_badge, config_button],
   app / logic / kinetics_fields[kinetics_fields, kinetics_problem],
   app / logic / logging[write_log],
   app / logic / session_restore[when_bound],
@@ -33,7 +33,6 @@ box::use(
     logic /
     ui_components[
       help_button,
-      label_with_tools,
       number_field,
       save_button,
       sidebar_section,
@@ -57,12 +56,9 @@ ui <- function(id) {
   workspace_sidebar(
     shiny::uiOutput(ns("conversion_analysis_controls_ui")),
     shiny::uiOutput(ns("conversion_result_controls_ui")),
-    htmltools::tagAppendAttributes(
-      sidebar_section(
-        "Start Conversion",
-        shiny::uiOutput(ns("run_button_wrapper"))
-      ),
-      class = "start-section"
+    shiny::div(
+      class = "start-section",
+      shiny::uiOutput(ns("run_button_wrapper"))
     )
   )
 }
@@ -101,12 +97,17 @@ server <- function(
 
     # Sidebar UI ----
 
-    # Label of a setting with the buttons storing and explaining it
-    setting_label <- function(label, save_id, help_id) {
-      label_with_tools(
-        label,
-        save_button(ns, save_id),
-        help_button(ns, help_id)
+    # A setting with the buttons storing and explaining it
+    setting_row <- function(label, field, save_id, help_id) {
+      shiny::div(
+        class = "param-row",
+        shiny::span(label),
+        field,
+        shiny::span(
+          class = "card-tools",
+          save_button(ns, save_id),
+          help_button(ns, help_id)
+        )
       )
     }
 
@@ -147,43 +148,49 @@ server <- function(
 
       binding_section <- sidebar_section(
         "Binding Analysis",
-        number_field(
-          ns("peak_tolerance"),
-          setting_label(
+        shiny::div(
+          class = "sidebar-params",
+          setting_row(
             "Peak Tolerance [Da]",
+            number_field(
+              ns("peak_tolerance"),
+              NULL,
+              value = pt_default,
+              min = 0,
+              max = 20,
+              step = 0.1
+            ),
             "save_peak_tol_btn",
             "peak_tol_tooltip_bttn"
           ),
-          value = pt_default,
-          min = 0,
-          max = 20,
-          step = 0.1
-        ),
-        number_field(
-          ns("max_multiples"),
-          setting_label(
+          setting_row(
             "Max. Stoichiometry",
+            number_field(
+              ns("max_multiples"),
+              NULL,
+              value = mm_default,
+              min = 1,
+              max = 20,
+              step = 1,
+              whole = TRUE
+            ),
             "save_max_mult_btn",
             "max_mult_tooltip_bttn"
           ),
-          value = mm_default,
-          min = 1,
-          max = 20,
-          step = 1,
-          whole = TRUE
-        ),
-        # Same bootstrap-select picker as the unit selectors of the Samples
-        # table (conc_unit_input_ui())
-        shinyWidgets::pickerInput(
-          ns("hit_preference"),
-          setting_label(
+          # Same bootstrap-select picker as the unit selectors of the Samples
+          # table (conc_unit_input_ui())
+          setting_row(
             "Preferred Assignment",
+            shinyWidgets::pickerInput(
+              ns("hit_preference"),
+              NULL,
+              choices = hit_preference_choices(),
+              selected = hp_default,
+              options = shinyWidgets::pickerOptions(size = 10)
+            ),
             "save_hit_pref_btn",
             "hit_pref_tooltip_bttn"
-          ),
-          choices = hit_preference_choices(),
-          selected = hp_default,
-          options = shinyWidgets::pickerOptions(size = 10)
+          )
         )
       )
 
@@ -213,7 +220,7 @@ server <- function(
             "Parameters",
             shiny::checkboxInput(ns("edit_kinetics"), "Edit advanced settings"),
             shiny::div(
-              class = "kinetics-params",
+              class = "sidebar-params",
               lapply(kinetics_fields, function(f) {
                 kinetics_row(f, restore$kinetics[[f$key]] %||% saved[[f$key]])
               })
@@ -322,21 +329,12 @@ server <- function(
     output$conversion_config_status_ui <- shiny::renderUI({
       sidebar_section(
         "Experiment Configuration",
-        shiny::p(
-          class = "small text-muted mb-0",
-          "Maps samples to experimental metadata to auto-fill the samples table."
-        ),
         if (is.null(config_file())) {
           config_badge("err", "Not loaded")
         } else {
           config_badge("ok", "Active", config_filename())
         },
-        shiny::actionButton(
-          ns("open_config_btn"),
-          "Configuration",
-          icon = config_icon(),
-          class = "w-100"
-        ),
+        config_button(ns),
         tooltip(
           shiny::actionButton(
             ns("magic_fill_btn"),
@@ -345,10 +343,9 @@ server <- function(
             class = "w-100"
           ),
           paste(
-            "Fills what is still empty: the protein and compound tables from",
-            "the mass columns of the config, and the protein and compounds of",
-            "a sample from names found in its sample name. Nothing already",
-            "filled in is changed."
+            "Fills what is still empty in the Proteins, Compounds and Samples",
+            "tables from the config, and from names found in the sample names.",
+            "Nothing already filled in is changed."
           ),
           placement = "top"
         )

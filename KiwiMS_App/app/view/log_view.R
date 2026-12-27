@@ -16,6 +16,7 @@ box::use(
     uiOutput,
   ],
   clipr[write_clip],
+  shinyWidgets[show_toast],
 )
 
 box::use(
@@ -196,6 +197,8 @@ server <- function(id, active_tab_reactive, log_buttons) {
     refresh_tabs <- function() {
       entries <- session_log_files()
       files(entries)
+      # Also when only the content of the files has changed
+      isolate(allow_actions())
       selected <- isolate(input$log_file)
       if (is.null(selected) || !selected %in% entries$value) {
         selected <- "session"
@@ -255,16 +258,22 @@ server <- function(id, active_tab_reactive, log_buttons) {
     # The log of the tab shown
     shown_path <- function() {
       entries <- files()
-      if (is.null(entries)) {
+      # Neither is set before the tabs are drawn
+      if (is.null(entries) || is.null(input$log_file)) {
         return(get_log())
       }
       at <- match(input$log_file, entries$value)
       if (is.na(at)) get_log() else entries$path[at]
     }
 
+    allow_actions <- function() {
+      log_buttons$allow(isTRUE(file.size(shown_path()) > 0))
+    }
+    observe(allow_actions())
+
     # Neither may end the session either (no clipboard, no program for .log)
     observeEvent(log_buttons$copy(), {
-      try(
+      copied <- tryCatch(
         {
           log <- read_log(
             shown_path(),
@@ -282,8 +291,16 @@ server <- function(id, active_tab_reactive, log_buttons) {
             ),
             allow_non_interactive = TRUE
           )
+          TRUE
         },
-        silent = TRUE
+        error = function(e) FALSE
+      )
+      show_toast(
+        if (copied) "Log copied to the clipboard" else "The log could not be copied",
+        text = NULL,
+        type = if (copied) "success" else "error",
+        timer = 3000,
+        timerProgressBar = TRUE
       )
     })
 

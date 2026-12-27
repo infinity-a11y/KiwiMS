@@ -4,6 +4,7 @@
 box::use(
   app/logic/deconvolution_functions[
     analysis_name_problem,
+    free_analysis_name,
     cleanup_wal,
     decon_clear_previous,
     decon_exit_failed,
@@ -924,6 +925,14 @@ test_that("only names Windows accepts as a file name are analysis names", {
   expect_type(analysis_name_problem(NA_character_), "character")
 })
 
+test_that("a name in use is numbered on", {
+  dir <- withr::local_tempdir()
+  expect_equal(free_analysis_name("run", dir), "run")
+  expect_equal(free_analysis_name("run", character()), "run")
+  file.create(file.path(dir, c("run.db", "run_2.db")))
+  expect_equal(free_analysis_name("run", dir), "run_3")
+})
+
 # End of the process ----
 
 test_that("a run without the sentinel failed, whatever its exit status", {
@@ -1040,7 +1049,12 @@ test_that("a truncated, replaced or other log is read from its start", {
 # The module's server ----
 
 # with_decon_server(): Runs `expr` inside the deconvolution module ----
-with_decon_server <- function(expr, dir, config = data.frame()) {
+with_decon_server <- function(
+  expr,
+  dir,
+  config = data.frame(),
+  analysis_name = shiny::reactive("run")
+) {
   box::use(app / view / deconvolution_main)
   shiny::testServer(
     deconvolution_main$server,
@@ -1048,6 +1062,7 @@ with_decon_server <- function(expr, dir, config = data.frame()) {
       deconvolution_sidebar_vars = list(
         dir = shiny::reactive(dir),
         targetpath = shiny::reactive(dir),
+        analysis_name = analysis_name,
         selected = shiny::reactive("folder"),
         use_config = shiny::reactive(nrow(config) > 0),
         magic_fill_clicked = shiny::reactive(0)
@@ -1064,18 +1079,17 @@ fake_process <- function(alive = FALSE, status = 0L) {
   list(is_alive = function() alive, get_exit_status = function() status)
 }
 
-test_that("Start needs a valid analysis name, and shows the one it will use", {
+test_that("Start needs a valid database name, and shows the one it will use", {
   root <- withr::local_tempdir()
   writeLines("x", file.path(root, "A.mzML"))
-  with_decon_server(dir = root, {
-    session$setInputs(analysis_name = "")
-    expect_match(deconv_validation_msg(), "Enter an analysis name")
-    session$setInputs(analysis_name = "a:b")
+  name <- shiny::reactiveVal("a:b")
+  with_decon_server(dir = root, analysis_name = name, {
     expect_match(deconv_validation_msg(), "must not contain")
     # Refused also when Continue is pressed all the same
     session$setInputs(target_selector = "A.mzML", deconvolute_start_conf = 1)
     expect_null(run_name())
-    session$setInputs(analysis_name = " my run ")
+    name("my run")
+    session$flushReact()
     expect_null(deconv_validation_msg())
     expect_match(
       as.character(output$start_hint$html),

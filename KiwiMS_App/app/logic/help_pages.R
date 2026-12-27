@@ -324,6 +324,22 @@ mz_range_page <- function() {
       "a mass is only seen if some charge state of the charge range places ",
       "it inside this window."
     ),
+    help_section(
+      "Background",
+      shiny::p(
+        "A background is subtracted once its amount is above 0. What the ",
+        "amount means depends on the kind:"
+      ),
+      help_defs(
+        help_def("Minimum", "1 switches it on."),
+        help_def("Line", "The data points averaged at each end."),
+        help_def(
+          "Curve",
+          "The width of the smoothed background; larger is gentler."
+        ),
+        help_def("Constant", "The intensity taken off.")
+      )
+    ),
     help_note(
       "To check the window, open a deconvoluted sample and switch its ",
       "Spectrum card to Raw m/z (Settings)."
@@ -1087,9 +1103,10 @@ samples_declaration_page <- function() {
       shiny::p(
         shiny::strong("Magic Fill"),
         " (sidebar) fills what is still empty and changes nothing else: the ",
+        "Samples table from the rows of the configuration, the Proteins and ",
+        "Compounds tables from its optional mass columns, and then the ",
         "protein and compounds of a sample from names found in the sample ",
-        "name itself, and the Proteins and Compounds tables from the ",
-        "optional mass columns of the configuration. A name is only taken ",
+        "name itself. Such a name is only taken ",
         "when the sample name spells it out exactly; nothing is guessed, and ",
         "a sample naming two proteins is left for you to decide."
       )

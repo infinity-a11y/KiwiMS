@@ -507,12 +507,20 @@ conv_report <- function(ctx, selected, complexes = NULL, samples = character(0))
 # are in it as they were declared: any other markup is shown, not run
 #' @export
 log_html <- function(log) {
-  gsub(
+  log <- gsub(
     '<(?!/span>|span class="log-(warn|err)"( style="font-weight: bold;")?>)',
     "&lt;",
     gsub("<br>", "\n", log, fixed = TRUE),
     perl = TRUE
   )
+  # The rate constants with their subscripts; a "KI" in a name stays as it is
+  log <- gsub(
+    "(?<=kinact/|kinact, )KI\\b|\\bKI(?= [±≤=])",
+    "K<sub>I</sub>",
+    log,
+    perl = TRUE
+  )
+  gsub("\\bkinact\\b", "k<sub>inact</sub>", log, perl = TRUE)
 }
 
 # Summary ----
@@ -530,8 +538,8 @@ conv_tiles <- function(ctx, log = FALSE) {
       return(c("–", ""))
     }
     c(
-      sprintf("%.2f %%", mean(x)),
-      if (length(x) > 1) sprintf("± %.2f %% SD", stats::sd(x)) else ""
+      sprintf("%.1f %%", mean(x)),
+      if (length(x) > 1) sprintf("± %.1f %% SD", stats::sd(x)) else ""
     )
   }
   named <- function(x) {
@@ -1483,7 +1491,11 @@ conv_hits_table <- function(ctx) {
       "Binding values in % of the protein signal."
     ),
     # Concentrations and times as declared
-    digits = ifelse(names(tbl) %in% ctx$units, NA, 2),
+    digits = ifelse(
+      names(tbl) %in% ctx$units,
+      NA,
+      ifelse(endsWith(names(tbl), "[%]"), 1, 2)
+    ),
     wide = TRUE
   )
 }

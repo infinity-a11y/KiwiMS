@@ -101,14 +101,16 @@ read_result <- function(out) {
 #' one the dialog lists matching files as well as folders, so a single file can
 #' be chosen as the sample; without one it is the folder picker it has always
 #' been. Folders stay selectable either way, through a "Select Folder" button
-#' next to Open, unless `files_only` leaves that out.
+#' next to Open, unless `files_only` leaves that out. With `save` it asks for a
+#' file to write, which may exist, and `initial_dir` is the proposed file.
 #'
 #' @export
 start_folder_dialog <- function(
   initial_dir = NULL,
   title = "Select folder",
   filter = NULL,
-  files_only = FALSE
+  files_only = FALSE,
+  save = FALSE
 ) {
   out <- tempfile(pattern = "kiwims_folder_", fileext = ".txt")
   # A saved path can point at a share that has since gone away; the dialog
@@ -127,6 +129,9 @@ start_folder_dialog <- function(
     }
     if (has_filter) {
       args <- c(args, "--filter", filter, if (files_only) "--files-only")
+    }
+    if (save) {
+      args <- c(args, "--save")
     }
     proc <- tryCatch(
       process$new(exe, args),
@@ -175,6 +180,9 @@ start_folder_dialog <- function(
   }
   if (has_filter) {
     args <- c(args, "-Filter", filter, if (files_only) "-FilesOnly")
+  }
+  if (save) {
+    args <- c(args, "-Save")
   }
 
   # Deliberately no windows_hide_window: that sets SW_HIDE in the child's
@@ -238,6 +246,7 @@ folder_picker <- function(
   initial_dir = function() NULL,
   filter = NULL,
   files_only = FALSE,
+  save = FALSE,
   on_unavailable = NULL
 ) {
   selected <- shiny::reactiveVal(character())
@@ -251,7 +260,7 @@ folder_picker <- function(
     }
 
     start <- tryCatch(initial_dir(), error = function(e) NULL)
-    handle <- start_folder_dialog(start, title, filter, files_only)
+    handle <- start_folder_dialog(start, title, filter, files_only, save)
 
     if (is.null(handle)) {
       message("[WARN] Could not open the folder dialog.")

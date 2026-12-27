@@ -193,16 +193,6 @@ number_field <- function(..., whole = FALSE, optional = FALSE) {
 
 # Text ----
 
-# Label of an input with the buttons that belong to it at its right end
-#' @export
-label_with_tools <- function(label, ...) {
-  shiny$span(
-    class = "label-tools",
-    shiny$span(label),
-    shiny$span(class = "card-tools", ...)
-  )
-}
-
 # Parameter symbols: sym("k", "inact")
 #' @export
 sym <- function(symbol, subscript) {

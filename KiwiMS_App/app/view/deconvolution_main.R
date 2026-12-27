@@ -370,54 +370,10 @@ server <- function(
     sample_cap_message <- decon_sample_cap_message
 
     ### Analysis name ----
-    # The name as entered: what is checked, shown as the path and run with
+    # The name of the database file: what is checked, shown and run with
     analysis_name <- function() {
-      trimws(input$analysis_name %||% "")
+      deconvolution_sidebar_vars$analysis_name()
     }
-
-    ### Smart analysis name suggestion ----
-    # Base session name, e.g. "KiwiMS_2026-04-03_id1234"
-    session_base_name <- gsub("\\.log$", "", basename(log_path))
-
-    # Compute the lowest non-existing name in the target folder
-    smart_analysis_name <- shiny$reactive({
-      reset_button() # re-evaluate after reset so file.exists() sees newly created .db files
-      dir_path <- deconvolution_sidebar_vars$dir()
-      base <- if (
-        !is.null(dir_path) &&
-          length(dir_path) == 1 &&
-          !is.na(dir_path) &&
-          nzchar(dir_path)
-      ) {
-        ms_sample_base(dir_path)
-      } else {
-        session_base_name
-      }
-      # A drive root ("D:/") has no name to suggest
-      if (!is.null(analysis_name_problem(base))) {
-        base <- session_base_name
-      }
-      target <- deconvolution_sidebar_vars$targetpath()
-      if (
-        is.null(target) ||
-          length(target) == 0 ||
-          !nzchar(target) ||
-          !dir.exists(target)
-      ) {
-        return(base)
-      }
-      if (!file.exists(file.path(target, paste0(base, ".db")))) {
-        return(base)
-      }
-      n <- 2L
-      repeat {
-        candidate <- paste0(base, "_", n)
-        if (!file.exists(file.path(target, paste0(candidate, ".db")))) {
-          return(candidate)
-        }
-        n <- n + 1L
-      }
-    })
 
     # Tentative destination (live) = targetpath / analysis_name
     effective_dest <- shiny$reactive({
@@ -431,8 +387,7 @@ server <- function(
     # Locked destination — set once when deconvolute_start_conf fires
     analysis_dest <- shiny$reactiveVal(NULL)
     # Locked analysis name (the run's database is <name>.db), set with it.
-    # The name input belongs to the start interface: a page reloaded during or
-    # after the run (session_restore.R) no longer has it.
+    # The sidebar goes on to the next free name.
     run_name <- shiny$reactiveVal(NULL)
     run_db_file <- function() {
       file.path(analysis_dest(), paste0(run_name(), ".db"))
@@ -552,25 +507,6 @@ server <- function(
         }
       })
     })
-
-    # Update the text input when the output path or input path changes, and
-    # after a reset, when the database of the last run has taken the name
-    shiny$observeEvent(
-      list(
-        deconvolution_sidebar_vars$targetpath(),
-        deconvolution_sidebar_vars$dir(),
-        reset_button()
-      ),
-      {
-        suggested <- smart_analysis_name()
-        shiny$updateTextInput(
-          session,
-          "analysis_name",
-          value = suggested,
-          placeholder = suggested
-        )
-      }
-    )
 
     ### Deconvolution parameters, kept for the session ----
     # The initiation card is torn down and re-rendered whenever the interface
@@ -797,7 +733,7 @@ server <- function(
 
       target <- deconvolution_sidebar_vars$targetpath()
       if (is.null(target) || length(target) == 0 || !nzchar(target)) {
-        return("Select an output path to start ...")
+        return("Select an output file to start ...")
       }
 
       if (!is.null(input$startz) && !is.null(input$endz)) {
@@ -914,7 +850,7 @@ server <- function(
       msg <- deconv_validation_msg()
       if (!is.null(msg)) {
         # A missing input is the next step, anything else a problem
-        next_step <- grepl("^(Select|Enter) an ", msg)
+        next_step <- grepl("^Select an ", msg)
         return(shiny$div(
           class = paste("hint-box", if (!next_step) "table-info-red"),
           shiny$span(title = msg, msg)

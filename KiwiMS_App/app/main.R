@@ -13,7 +13,7 @@ box::use(
   app /
     logic /
     main_ui[licence_modal_body, unidec_modal_body, update_modal_body],
-  app / logic / deconvolution_ui[deconv_param_settings, deconvolution_start_ui],
+  app / logic / deconvolution_ui[deconv_param_hints, deconv_param_settings, deconvolution_start_ui],
   app /
     logic /
     ui_components[number_field, status_line, with_spinner, workspace],
@@ -73,6 +73,7 @@ box::use(
       validate_config,
       write_example_config_xlsx,
     ],
+  app / logic / folder_picker[folder_picker],
   app / logic / ms_formats[has_ms_extension],
   app /
     logic /
@@ -1873,11 +1874,15 @@ ui <- function(id) {
       bslib$nav_item(
         class = "nav-profile",
         bslib$tooltip(
-          shiny$selectInput(
-            ns("nav_profile"),
-            shiny$span(class = "visually-hidden", "Settings profile"),
-            choices = NULL,
-            selectize = FALSE
+          # The page is blocked until everything shows the picked profile
+          htmltools::tagAppendAttributes(
+            shiny$selectInput(
+              ns("nav_profile"),
+              shiny$span(class = "visually-hidden", "Settings profile"),
+              choices = NULL,
+              selectize = FALSE
+            ),
+            `data-hold-change` = "profile"
           ),
           "Settings Profile",
           placement = "bottom"
@@ -2295,6 +2300,29 @@ server <- function(id) {
       )
     }
 
+    # A folder to type, paste or pick in the Windows dialog
+    settings_folder <- function(id, value) {
+      shiny$div(
+        class = "file-row",
+        shiny$textInput(
+          ns(id),
+          label = NULL,
+          value = value,
+          placeholder = "Absolute folder path"
+        ),
+        bslib$tooltip(
+          shiny$actionButton(
+            ns(paste0(id, "_browse")),
+            label = NULL,
+            icon = shiny$icon("folder-open"),
+            `aria-label` = "Select folder"
+          ),
+          "Select Folder",
+          placement = "top"
+        )
+      )
+    }
+
     # Native, so that its list is not cut off by the dialog
     settings_select <- function(id, choices, selected) {
       htmltools::tagQuery(
@@ -2384,7 +2412,7 @@ server <- function(id) {
       unidec_shown <<- unidec
       # The modal opens on the selected profile, whatever was left half typed
       profile_edit(NULL)
-      number <- function(id, label, min, max, step, tip = NULL, ...) {
+      number <- function(id, label, min, max, step, ...) {
         input_id <- paste0("settings_", id)
         settings_param(
           input_id,
@@ -2398,7 +2426,7 @@ server <- function(id) {
             step,
             ...
           ),
-          tip
+          deconv_param_hints[[id]]
         )
       }
 
@@ -2412,10 +2440,13 @@ server <- function(id) {
           htmltools::tagAppendAttributes(
             settings_table(settings_row(
               "Profile",
-              settings_select(
-                "settings_profile",
-                settings_profile_choices(),
-                active_settings_profile()
+              htmltools::tagAppendAttributes(
+                settings_select(
+                  "settings_profile",
+                  settings_profile_choices(),
+                  active_settings_profile()
+                ),
+                `data-hold-change` = "profile"
               ),
               "settings_profile_actions",
               tip = "A named set of settings. Picking one loads its saved values and drops unsaved changes. \"Add new\u2026\" saves the fields below as a new profile. Save writes them to the selected profile."
@@ -2427,22 +2458,12 @@ server <- function(id) {
             "general",
             settings_row(
               "Input Path",
-              shiny$textInput(
-                ns("settings_input_path"),
-                label = NULL,
-                value = us$deconv_input_dir,
-                placeholder = "Absolute folder path"
-              ),
+              settings_folder("settings_input_path", us$deconv_input_dir),
               "settings_input_path_display"
             ),
             settings_row(
               "Output Path",
-              shiny$textInput(
-                ns("settings_dest_path"),
-                label = NULL,
-                value = us$deconv_output_dir,
-                placeholder = "Absolute folder path"
-              ),
+              settings_folder("settings_dest_path", us$deconv_output_dir),
               "settings_dest_path_display"
             ),
             settings_row(
@@ -2486,7 +2507,6 @@ server <- function(id) {
                   0,
                   100,
                   0.05,
-                  tip = "Default start of the retention time window that is summed for deconvolution. Leave blank to read from the first scan.",
                   optional = TRUE
                 ),
                 number(
@@ -2495,7 +2515,6 @@ server <- function(id) {
                   0,
                   100,
                   0.05,
-                  tip = "Default end of the retention time window that is summed for deconvolution. Leave blank to read to the last scan.",
                   optional = TRUE
                 ),
                 settings_unidec_rows("scans", unidec)
@@ -2534,7 +2553,8 @@ server <- function(id) {
                     "settings_peaknorm",
                     c("None" = 0, "Maximum" = 1, "Sum" = 2),
                     us$deconv_peaknorm
-                  )
+                  ),
+                  tip = deconv_param_hints[["peaknorm"]]
                 ),
                 number("peakthresh", "Threshold", 0, 1, 0.01)
               ),
@@ -2624,7 +2644,8 @@ server <- function(id) {
               ns("save_settings"),
               "Save",
               icon = shiny$icon("floppy-disk"),
-              class = "btn-primary"
+              class = "btn-primary",
+              `data-hold` = "profile"
             )
           )
         )
@@ -2854,7 +2875,8 @@ server <- function(id) {
           class = "settings-profile-buttons",
           shiny$actionButton(
             ok_id,
-            c(add = "Create", rename = "Rename", delete = "Delete")[[edit]]
+            c(add = "Create", rename = "Rename", delete = "Delete")[[edit]],
+            `data-hold` = "profile"
           ),
           shiny$actionButton(cancel_id, "Cancel")
         ),
@@ -2921,6 +2943,13 @@ server <- function(id) {
     shiny$observeEvent(input$settings_profile_delete, profile_edit("delete"))
     shiny$observeEvent(input$settings_profile_cancel, show_active_profile())
 
+    focus_profile_name <- function() {
+      runjs(sprintf(
+        "$(document.getElementById('%s')).trigger('focus');",
+        ns("settings_profile_name")
+      ))
+    }
+
     rename_shown_profile <- function() {
       rename_settings_profile(
         active_settings_profile(),
@@ -2936,7 +2965,9 @@ server <- function(id) {
         delete_settings_profile(active_settings_profile())
         show_stored_settings()
         show_active_profile()
-      } else if (!is.null(edit) && !nzchar(settings_profile_problem())) {
+      } else if (!is.null(edit) && nzchar(settings_profile_problem())) {
+        focus_profile_name()
+      } else if (!is.null(edit)) {
         if (edit == "rename") {
           rename_shown_profile()
         } else if (settings_refused()) {
@@ -2957,6 +2988,21 @@ server <- function(id) {
     settings_input_path_picked <- shiny$reactive({
       p <- input$settings_input_path
       trimws(if (!is.null(p)) p else read_user_settings()$deconv_input_dir)
+    })
+
+    lapply(c("settings_input_path", "settings_dest_path"), function(id) {
+      picked <- folder_picker(
+        input,
+        session,
+        paste0(id, "_browse"),
+        title = "Select the default folder",
+        initial_dir = function() input[[id]]
+      )
+      shiny$observeEvent(picked(), {
+        if (length(picked())) {
+          shiny$updateTextInput(session, id, value = picked())
+        }
+      })
     })
 
     # Settings opened from nav button
@@ -3271,10 +3317,7 @@ server <- function(id) {
           timer = 4000,
           timerProgressBar = TRUE
         )
-        runjs(sprintf(
-          "$(document.getElementById('%s')).trigger('focus');",
-          ns("settings_profile_name")
-        ))
+        focus_profile_name()
         return()
       }
       if (settings_refused()) {

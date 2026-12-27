@@ -63,6 +63,10 @@ code {
   --bs-btn-hover-color: var(--kiwi-indigo);
   --bs-btn-hover-bg: transparent;
   --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-color: var(--kiwi-indigo);
+  --bs-btn-active-bg: transparent;
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-active-shadow: none;
   --bs-btn-disabled-bg: transparent;
   --bs-btn-disabled-border-color: transparent;
 
@@ -125,18 +129,6 @@ code {
   margin-bottom: 0.15rem;
   font-size: 0.85rem;
   color: var(--bs-secondary-color);
-}
-
-// Label with the save and help buttons of its input at the right end
-.control-label:has(.label-tools) {
-  width: 100%;
-}
-
-.label-tools {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
 }
 
 .form-control,

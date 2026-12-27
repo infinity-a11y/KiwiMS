@@ -10,7 +10,6 @@ box::use(
     icon,
     moduleServer,
     NS,
-    p,
     reactiveValues,
     renderUI,
     tagList,
@@ -22,8 +21,12 @@ box::use(
 )
 
 box::use(
+  app /
+    logic /
+    deconvolution_functions[analysis_name_problem, free_analysis_name],
   app / logic / folder_picker[folder_picker],
-  app / logic / helper_functions[config_badge, config_icon, config_mass_range],
+  app / logic / helper_functions[config_badge, config_button, config_mass_range],
+  app / logic / logging[get_log],
   app /
     logic /
     ms_formats[
@@ -34,7 +37,7 @@ box::use(
       ms_file_filter,
       list_ms_inputs,
       ms_format_label,
-      ms_formats_phrase
+      ms_sample_base
     ],
   app /
     logic /
@@ -91,12 +94,12 @@ ui <- function(id, start) {
         "targetpath_check",
         actionButton(
           ns("target_folder"),
-          "Select Output Path",
+          "Select Output",
           icon = icon("file-export")
         ),
         "save_output_dir",
         "targetpath_selected",
-        "Select the output path for deconvolution results"
+        "Choose where to save the results, and the name of the database file"
       ),
       div(
         class = "file-row",
@@ -140,6 +143,32 @@ server <- function(
     rootdir <- shiny::reactiveVal(character())
     targetpath <- shiny::reactiveVal(character())
     selected <- shiny::reactive(if (length(rootdir())) "folder" else "")
+
+    # The results are saved to <targetpath>/<analysis_name>.db. The name is the
+    # one given in the dialog, else a free one after the input.
+    chosen_name <- shiny::reactiveVal(NULL)
+    suggested_name <- shiny::reactive({
+      reset_button() # the last run has taken its name
+      name <- ms_sample_base(rootdir())
+      # None selected, or a drive root ("D:/")
+      if (!is.null(analysis_name_problem(name))) {
+        name <- sub("\\.log$", "", basename(get_log()))
+      }
+      free_analysis_name(name, targetpath())
+    })
+    analysis_name <- shiny::reactive(chosen_name() %||% suggested_name())
+    shiny::observeEvent(
+      reset_button(),
+      if (!is.null(chosen_name())) {
+        chosen_name(free_analysis_name(chosen_name(), targetpath()))
+      },
+      ignoreInit = TRUE
+    )
+    output_file <- shiny::reactive({
+      if (length(targetpath())) {
+        file.path(targetpath(), paste0(analysis_name(), ".db"))
+      }
+    })
     use_config_once <- restore$use_config
 
     # The fields with a stored default. They take it at the start, with every
@@ -152,7 +181,12 @@ server <- function(
     }
     show_default <- list(
       deconv_input_dir = show_folder(rootdir),
-      deconv_output_dir = show_folder(targetpath),
+      deconv_output_dir = function(path) {
+        if (!identical(path, shiny::isolate(targetpath()))) {
+          chosen_name(NULL)
+        }
+        show_folder(targetpath)(path)
+      },
       deconv_keep_raw_output = function(value) {
         shiny::updateCheckboxInput(
           session,
@@ -163,6 +197,9 @@ server <- function(
     )
     stored <- list()
     show_defaults <- function(changed_only = FALSE) {
+      if (!changed_only) {
+        chosen_name(NULL)
+      }
       now <- read_user_settings()[names(show_default)]
       for (key in names(now)) {
         if (!changed_only || !identical(now[[key]], stored[[key]])) {
@@ -175,6 +212,7 @@ server <- function(
     if (!is.null(restore)) {
       rootdir(restore$rootdir)
       targetpath(restore$targetpath)
+      chosen_name(restore$chosen_name)
       show_default$deconv_keep_raw_output(restore$keep_raw_output)
     }
     shiny::observeEvent(
@@ -221,8 +259,15 @@ server <- function(
       input,
       session,
       "target_folder",
-      title = "Select the output path",
-      initial_dir = opening_dir(targetpath, "deconv_output_dir")
+      title = "Save the results as",
+      initial_dir = function() {
+        file.path(
+          opening_dir(targetpath, "deconv_output_dir")(),
+          paste0(shiny::isolate(analysis_name()), ".db")
+        )
+      },
+      filter = "KiwiMS database (*.db)|*.db",
+      save = TRUE
     )
 
     # At the start the pickers have no path, which would wipe the shown one
@@ -230,21 +275,18 @@ server <- function(
       if (length(root_dir())) rootdir(root_dir())
     })
     shiny::observeEvent(target_path(), {
-      if (length(target_path())) targetpath(target_path())
+      file <- target_path()
+      if (length(file)) {
+        targetpath(dirname(file))
+        chosen_name(sub("[.]db$", "", basename(file), ignore.case = TRUE))
+      }
     })
 
     # Render file selection information field (reacts to rootdir for default path on startup)
     output$dir_check <- renderUI({
       rd <- rootdir()
       if (!length(rd) || !nzchar(rd)) {
-        return(status_line(
-          "info",
-          paste0(
-            "Select a sample or a directory containing ",
-            ms_formats_phrase(),
-            "."
-          )
-        ))
+        return(NULL)
       }
       if (is_ms_input(rd)) {
         return(status_line(
@@ -289,11 +331,13 @@ server <- function(
 
     output$targetpath_check <- renderUI({
       reset_button()
-      tp <- targetpath()
-      if (length(tp) && nzchar(tp)) {
-        status_line("ok", "Output path is valid.")
+      file <- output_file()
+      if (is.null(file)) {
+        NULL
+      } else if (file.exists(file)) {
+        status_line("warn", "Adds to this existing database.")
       } else {
-        status_line("info", "Choose where to save the resulting files.")
+        status_line("ok", "New database.")
       }
     })
 
@@ -303,8 +347,7 @@ server <- function(
       if (length(rd) > 0 && nzchar(rd)) rd else "Nothing selected"
     })
     output$targetpath_selected <- shiny::renderText({
-      tp <- targetpath()
-      if (length(tp) > 0 && nzchar(tp)) tp else "Nothing selected"
+      output_file() %||% "Nothing selected"
     })
 
     # Experiment configuration status panel
@@ -328,21 +371,12 @@ server <- function(
       )
       sidebar_section(
         "Experiment Configuration",
-        p(
-          class = "small text-muted mb-0",
-          "Maps samples to experimental metadata e.g. plate well positions."
-        ),
         if (active) {
           config_badge("ok", "Active", config_filename())
         } else {
           config_badge("err", "Not loaded")
         },
-        actionButton(
-          ns("open_config_btn"),
-          "Configuration",
-          icon = config_icon(),
-          class = "w-100"
-        ),
+        config_button(ns),
         # A disabled button has no hover events, its wrapper has
         tooltip(
           div(if (has_masses) fill_btn else disabled(fill_btn)),
@@ -361,6 +395,9 @@ server <- function(
     shiny::outputOptions(output, "dir_check", suspendWhenHidden = FALSE)
     shiny::outputOptions(output, "targetpath_check", suspendWhenHidden = FALSE)
     shiny::outputOptions(output, "config_status_ui", suspendWhenHidden = FALSE)
+    # Hidden with the sidebar during a run; right at once when it comes back
+    shiny::outputOptions(output, "path_selected", suspendWhenHidden = FALSE)
+    shiny::outputOptions(output, "targetpath_selected", suspendWhenHidden = FALSE)
 
     # The chosen paths, for a page reloaded after a dropped connection
     # (session_restore.R)
@@ -368,6 +405,7 @@ server <- function(
       shiny::isolate(list(
         rootdir = rootdir(),
         targetpath = targetpath(),
+        chosen_name = chosen_name(),
         use_config = input$use_config,
         keep_raw_output = input$keep_raw_output
       ))
@@ -378,6 +416,7 @@ server <- function(
       show_defaults = show_defaults,
       dir = rootdir,
       targetpath = targetpath,
+      analysis_name = analysis_name,
       selected = selected,
       use_config = shiny::reactive(
         isTRUE(input$use_config) && !is.null(config_file())

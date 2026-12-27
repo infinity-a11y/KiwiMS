@@ -81,6 +81,7 @@ box::use(
     config_mass_range,
     config_units,
     fill_declaration_table,
+    fill_sample_cells,
     match_declared_in_sample,
     normalize_config_units,
     read_config_file,
@@ -2864,4 +2865,30 @@ test_that("a table with rows inserted since its last render is read", {
   tab <- read_hot(input)
   expect_equal(nrow(tab), 3)
   expect_equal(tab$`Mass 1`, c(100, NA, NA))
+})
+
+test_that("the config fills the empty cells of the samples table only", {
+  tbl <- data.frame(
+    Sample = c("a", "b", "c"),
+    Protein = c("", "Mine", NA),
+    `Compound 1` = c("", "Other", "X"),
+    `Compound 2` = c("", "", ""),
+    Concentration = c(NA, 5, NA),
+    Time = NA_real_,
+    check.names = FALSE
+  )
+  config <- tbl
+  config$Protein <- "P"
+  config$`Compound 1` <- "X"
+  config$`Compound 2` <- "Y"
+  config$Concentration <- c(0, 1, 2)
+  config$Time <- c(3, 4, NA)
+  res <- fill_sample_cells(tbl, config)
+  expect_equal(res$table$Protein, c("P", "Mine", "P"))
+  expect_equal(res$table$`Compound 1`, c("X", "Other", "X"))
+  # Not beside a compound the config does not have there
+  expect_equal(res$table$`Compound 2`, c("Y", "", "Y"))
+  expect_equal(res$table$Concentration, c(0, 5, 2))
+  expect_equal(res$table$Time, c(3, 4, NA))
+  expect_length(fill_sample_cells(res$table, config)$filled, 0)
 })

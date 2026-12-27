@@ -52,16 +52,16 @@ unidec_param_list <- list(
   ),
   number(
     "msig", "mass", "Mass smoothing [Da]", 0, 0, 10000, 0.5,
-    "Width of the smoothing between masses one mass difference apart. It favors evenly spaced masses, real or not; 0 switches it off."
+    "Smooths between masses one mass difference apart, which favors evenly spaced masses, real or not; 0 = off."
   ),
   choice(
     "subtype", "mz", "Background", 2,
     c("Minimum" = 0, "Line" = 1, "Curve" = 2, "Constant" = 3),
-    "Kind of background subtracted from the spectrum. Without an amount, none is."
+    "Kind of background subtracted from the spectrum once an amount is set."
   ),
   number(
     "subbuff", "mz", "Background amount", 0, 0, 100000, 1,
-    "0 = no subtraction. Minimum: 1 = on. Line: data points averaged at each end. Curve: width of the smoothed background, larger is gentler. Constant: the intensity taken off."
+    "Amount of background subtracted, by a measure that depends on its kind; 0 = none."
   ),
   number(
     "smooth", "scans", "Smoothing [points]", 0, 0, 1000, 1,
@@ -69,7 +69,7 @@ unidec_param_list <- list(
   ),
   number(
     "mzbins", "scans", "m/z bin size", 0, 0, 1000, 0.1,
-    "0 = as measured. Data points merged into one for the nonlinear m/z axis, else the bin width in m/z (see m/z axis)."
+    "Data points merged into one on the nonlinear m/z axis, else the bin width in m/z; 0 = as measured."
   ),
   number(
     "mzsig", "resolution", "Peak width [m/z]", 0.85, 0, 100, 0.05,

@@ -4094,9 +4094,9 @@ proteoform_comparison_table <- function(kinetics, pooled, binding, view) {
       } else {
         d <- paired$binding - paired$binding_main
         sprintf(
-          "%+.2f%s (n = %d)",
+          "%+.1f%s (n = %d)",
           mean(d),
-          if (length(d) > 1) sprintf(" ± %.2f", stats::sd(d)) else "",
+          if (length(d) > 1) sprintf(" ± %.1f", stats::sd(d)) else "",
           length(d)
         )
       }
@@ -5382,15 +5382,13 @@ log_kinact_ki_results <- function(results, units) {
     ),
     # The remaining thresholds in force for this fit, so the log keeps the
     # settings it was produced with (they can be changed for every run)
+    "     ├─ Limits",
+    sprintf("     │  ├─ curvature p < %s", ks$curvature_alpha),
+    sprintf("     │  ├─ plateau spread ≤ %s %% points", ks$plateau_max_spread),
+    sprintf("     │  ├─ KI ± ≤ %s %%", ks$ki_max_rel_se * 100),
+    sprintf("     │  ├─ KI ≤ %s × highest conc.", ks$ki_max_over_conc),
     sprintf(
-      paste(
-        "     ├─ Limits: curvature p < %s, plateau spread ≤ %s %% points,",
-        "KI ± ≤ %s %%, KI ≤ %s × highest conc., ≥ %s %% of refits"
-      ),
-      ks$curvature_alpha,
-      ks$plateau_max_spread,
-      ks$ki_max_rel_se * 100,
-      ks$ki_max_over_conc,
+      "     │  └─ ≥ %s %% of refits converged",
       ks$bootstrap_min_success * 100
     ),
     sprintf(
@@ -5420,7 +5418,7 @@ log_kinact_ki_results <- function(results, units) {
           units[["Time"]]
         ),
         sprintf(
-          "     ├─ KI     = %s ± %s %s",
+          "     ├─ KI = %s ± %s %s",
           fmt_log(results$Params[2, 1]),
           fmt_log(results$Params[2, 2]),
           units[["Concentration"]]
@@ -12020,10 +12018,10 @@ render_table_view <- function(table, colors, tab, inputs, units) {
     table[["Sample ID"]] <- table[["trunc_label"]]
   }
   if (!is.null(inputs$binding_bar) && !isTRUE(inputs$binding_bar)) {
-    table[["Binding [%]"]] <- sprintf("%.2f", table[["Binding [%]"]])
+    table[["Binding [%]"]] <- sprintf("%.1f", table[["Binding [%]"]])
   }
   if (!is.null(inputs$tot_binding_bar) && !isTRUE(inputs$tot_binding_bar)) {
-    table[["Total %"]] <- sprintf("%.2f", table[["Total %"]])
+    table[["Total %"]] <- sprintf("%.1f", table[["Total %"]])
   }
   # Concentrations as the plots write them (8×10⁻⁵ in molar units); the row
   # colours key on col_var, not on this column
@@ -13011,7 +13009,7 @@ render_hits_table <- function(
     )
   }
 
-  # Percentage columns formatted to 2 d.p. via columnDefs render (not formatRound)
+  # Percentage columns formatted to 1 d.p. via columnDefs render (not formatRound)
   # so null cells survive rowCallback as "N/A" without post-draw interference.
   binding_fmt_cols <- setdiff(
     names(hits_table)[
@@ -13107,7 +13105,7 @@ render_hits_table <- function(
               "  if (type !== 'display') return data;",
               "  if (data === null || data === undefined) return null;",
               "  var n = parseFloat(data);",
-              "  return isNaN(n) ? data : n.toFixed(2);",
+              "  return isNaN(n) ? data : n.toFixed(1);",
               "}"
             )
           )
@@ -13136,7 +13134,7 @@ render_hits_table <- function(
     hits_datatable <- DT::formatRound(
       hits_datatable,
       columns = which(names(hits_table) %in% adduct_fmt_cols),
-      digits = 2
+      digits = 1
     )
   }
 
@@ -16619,7 +16617,7 @@ batch_plate_heatmap <- function(
   }
 
   # The well states go in a row under the plate (legend2), after the levels
-  # when these are few. Beside the plate only many levels or the colorbar take
+  # when these are few, or the colorbar. Beside the plate only many levels take
   # room.
   levels_below <- !is_numeric_var && legend_below(cat_levels)
   has_well_states <- length(no_prot_row_vals) > 0 ||
@@ -16673,20 +16671,21 @@ batch_plate_heatmap <- function(
       ygap = tile_gap,
       text = text_mat,
       hoverinfo = "text",
-      # Level with the plate, its title turned along the bar so the bar takes
-      # little width (static/js/plate_heatmap.js fits its length to the plate)
+      # Under the plate, which has the whole width of the card
+      # (static/js/plate_heatmap.js fits its place and length to the plate)
       colorbar = list(
-        title = list(
-          text = cb_title,
-          side = "right",
-          font = list(color = font_color, size = 12)
-        ),
+        orientation = "h",
         tickfont = list(color = font_color, size = 11),
         outlinecolor = font_color,
+        outlinewidth = 0,
         thickness = 12,
-        y = 1,
+        x = 0.35,
+        xanchor = "left",
+        xpad = 0,
+        y = -0.03,
         yanchor = "top",
-        len = 1
+        ypad = 0,
+        len = 0.45
       )
     )
   } else {
@@ -16934,12 +16933,29 @@ batch_plate_heatmap <- function(
   plate_margin <- list(
     l = if (big_plate) 22 else 26,
     t = 20,
-    b = if (has_well_states || levels_below) 28 else 8
+    b = (if (has_well_states || levels_below) 28 else 8) +
+      (if (is_numeric_var) 34 else 0)
   )
 
   p_out <- p |>
     plotly::layout(
       shapes = c(np_shapes, nh_shapes),
+      # The colorbar's name, left of it: as its title, plotly took the room
+      # off the bar and failed where none was left
+      annotations = if (is_numeric_var) {
+        list(list(
+          text = cb_title,
+          showarrow = FALSE,
+          xref = "paper",
+          yref = "paper",
+          x = 0.33,
+          xanchor = "right",
+          y = -0.03,
+          yanchor = "top",
+          borderpad = 0,
+          font = list(color = font_color, size = 12)
+        ))
+      },
       dragmode = "zoom",
       showlegend = show_legend_any,
       legend = list(
@@ -16960,9 +16976,9 @@ batch_plate_heatmap <- function(
         orientation = "h",
         font = list(color = font_color, size = 11),
         bgcolor = "rgba(0,0,0,0)",
-        x = if (levels_below) 0.5 else 0,
-        xanchor = if (levels_below) "center" else "left",
-        y = 0,
+        x = if (levels_below || is_numeric_var) 0.5 else 0,
+        xanchor = if (levels_below || is_numeric_var) "center" else "left",
+        y = if (is_numeric_var) -0.15 else 0,
         yanchor = "top",
         itemwidth = 30,
         tracegroupgap = 2

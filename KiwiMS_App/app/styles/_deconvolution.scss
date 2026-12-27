@@ -55,27 +55,21 @@
   max-width: 34rem;
 }
 
-// Name and Start stay in view at the end of the sidebar
+// The Start button stays at the lower end of the sidebar, however long that is
+.sidebar-content:has(> .start-section) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
 .start-section {
   position: sticky;
   bottom: 0;
+  z-index: 1;
   margin-top: auto;
-  border-top: 1px solid rgb(53 53 122 / 45%);
-  border-bottom: 0;
-  background: var(--kiwi-sage);
-
-  // Label and name in one line
-  .shiny-input-container {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-  }
-
-  .control-label {
-    margin: 0;
-    font-weight: 600;
-    color: inherit;
-  }
+  padding: 0.75rem 1rem;
+  border-top: var(--kiwi-edge);
+  background: color-mix(in srgb, var(--kiwi-indigo) 25%, var(--kiwi-sage));
 
   .btn {
     min-height: 2.8rem;
@@ -172,5 +166,15 @@ body.decon-show-all .decon-settings-single {
 
   .btn:not(.icon-button) {
     flex: 1;
+  }
+
+  // A field to type a folder in, with the button that picks one
+  > .shiny-input-container {
+    flex: 1;
+    min-width: 0;
+
+    ~ * .btn {
+      flex: none;
+    }
   }
 }
