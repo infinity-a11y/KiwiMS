@@ -18,7 +18,8 @@ $ProgressPreference = "SilentlyContinue"
 # end it, which fails when the transcript never started.
 function Stop-WithError([string] $Message) {
     Write-Host "ERROR: $Message"
-    try { Stop-Transcript | Out-Null } catch { }
+    try { Stop-Transcript | Out-Null }
+    catch { Write-Verbose "No transcript to stop: $($_.Exception.Message)" }
     exit 1
 }
 

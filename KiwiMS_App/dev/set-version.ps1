@@ -90,7 +90,7 @@ function Get-VersionInfo {
 # Every literal copy of the version that lives outside version.txt.
 # Each rule captures the value in group 2, so the same rule serves both the
 # comparison and the replacement without needing to know the previous value.
-function Get-Rules([string] $ExpectedVersion, [string] $ExpectedDate, [string] $ExpectedDoi) {
+function Get-VersionRule([string] $ExpectedVersion, [string] $ExpectedDate, [string] $ExpectedDoi) {
     $d = [datetime]::ParseExact($ExpectedDate, 'yyyy-MM-dd', $null)
 
     # The Zenodo concept DOI. Unlike a version DOI it is minted once and always
@@ -132,7 +132,7 @@ if ($Check) {
     Write-Host "version.txt : $expectedVersion (released $expectedDate, doi $expectedDoi)" -ForegroundColor Cyan
 
     $problems = @()
-    foreach ($rule in (Get-Rules $expectedVersion $expectedDate $expectedDoi)) {
+    foreach ($rule in (Get-VersionRule -ExpectedVersion $expectedVersion -ExpectedDate $expectedDate -ExpectedDoi $expectedDoi)) {
         $text = Read-TextFile (Join-Path $repoRoot $rule.File)
         $found = [regex]::Matches($text, $rule.Regex)
         if ($found.Count -eq 0) {
@@ -177,7 +177,8 @@ Write-TextFile $versionFile (($updated -join "`r`n") + "`r`n")
 Write-Host "  resources\version.txt" -ForegroundColor Green
 
 # 2. The static documents that cannot read it.
-foreach ($group in (Get-Rules $Version $ReleaseDate $info['doi'] | Group-Object { $_.File })) {
+$rules = Get-VersionRule -ExpectedVersion $Version -ExpectedDate $ReleaseDate -ExpectedDoi $info['doi']
+foreach ($group in ($rules | Group-Object { $_.File })) {
     $path = Join-Path $repoRoot $group.Name
     $text = Read-TextFile $path
     $changed = 0
