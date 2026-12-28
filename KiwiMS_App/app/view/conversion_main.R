@@ -59,6 +59,7 @@ box::use(
       checkboxColumn,
       js_code_gen,
       new_sample_table,
+      restore_assignments,
       restore_conc_time,
       restore_inclusion,
       sample_inclusion,
@@ -151,6 +152,7 @@ box::use(
       config_declarations,
       config_units,
       fill_declaration_table,
+      config_mismatches,
       fill_sample_cells,
       match_declared_in_sample,
     ],
@@ -1254,12 +1256,183 @@ server <- function(
       )
     }
 
+    ## Saving the tables ----
+    # Shared by the Save buttons and Magic Fill. The tables handed in have
+    # passed their check (table_observe()).
+
+    # Save the checked protein or compound table
+    save_declaration_table <- function(type, table, toast = TRUE) {
+      tab <- paste0(type, "s")
+      was <- list(
+        proteins = declaration_vars$protein_table$Protein,
+        compounds = declaration_vars$compound_table$Compound
+      )
+      write_log(paste0(
+        type, " table confirmed: ", nrow(table), " ", tolower(type), "(s)"
+      ))
+      if (type == "Protein") {
+        declaration_vars$protein_table <- table
+        protein_table_data(table)
+        declaration_vars$protein_table_disabled <- TRUE
+        protein_table_trigger(protein_table_trigger() + 1)
+      } else {
+        declaration_vars$compound_table <- table
+        compound_table_data(table)
+        declaration_vars$compound_table_disabled <- TRUE
+        compound_table_trigger(compound_table_trigger() + 1)
+      }
+
+      # Mark UI as done
+      confirm_ui_changes(
+        tab = tab,
+        session = session,
+        output = output,
+        toast = toast
+      )
+
+      # Render sample table with new input
+      old_table <- sample_table_data()
+      if (!is.null(old_table)) {
+        new_table <- add_replicate_col(
+          new_sample_table(
+            result = declaration_vars$result,
+            protein_table = declaration_vars$protein_table,
+            compound_table = declaration_vars$compound_table,
+            kinact_ki = conversion_sidebar_vars$run_kinact_ki()
+          ),
+          config_file()
+        )
+        new_table <- restore_assignments(
+          restore_conc_time(new_table, old_table),
+          old_table,
+          proteins = declaration_vars$protein_table$Protein,
+          compounds = declaration_vars$compound_table$Compound,
+          was = was
+        )
+        sample_table_data(restore_inclusion(new_table, old_table))
+        sample_table_trigger(sample_table_trigger() + 1)
+      }
+
+      # Inactivate table observer
+      if (type == "Protein") {
+        declaration_vars$protein_table_active <- FALSE
+      } else {
+        declaration_vars$compound_table_active <- FALSE
+      }
+    }
+
+    # Go to the first declaration table that is still open, else to the samples
+    show_open_tab <- function() {
+      set_selected_tab(
+        if (isTRUE(declaration_vars$protein_table_active)) {
+          "Proteins"
+        } else if (isTRUE(declaration_vars$compound_table_active)) {
+          "Compounds"
+        } else {
+          "Samples"
+        },
+        session
+      )
+    }
+
+    # Concentration/time are declared as bare numbers, so the picked units are
+    # the only record of what they mean — they end up in the column labels and
+    # travel through every result table and export. A table is not saved without
+    # them rather than stamping a default onto the data.
+    missing_units <- function(table) {
+      if (length(grep("^Concentration|^Time", names(table))) != 2) {
+        return(character(0))
+      }
+      c(
+        if (!shiny::isTruthy(input$conc_unit)) "concentration",
+        if (!shiny::isTruthy(input$time_unit)) "time"
+      )
+    }
+
+    # Save the checked samples table. FALSE when it holds no included sample.
+    save_sample_table <- function(table, toast = TRUE) {
+      # Concentration/Time come back as character from hot_to_r (text-type
+      # cells); convert to numeric before further processing
+      conc_time_cols <- grep(
+        "^Concentration|^Time",
+        names(table),
+        value = TRUE
+      )
+      for (col in conc_time_cols) {
+        if (is.character(table[[col]])) {
+          table[[col]] <- suppressWarnings(as.numeric(table[[col]]))
+        }
+      }
+
+      # The checked table can lag the last click on an Include box by the
+      # debounce; never hand on a table without samples
+      if (!any(sample_inclusion(table))) {
+        return(FALSE)
+      }
+
+      # The table shown keeps every sample, the left-out ones unticked, so
+      # they can be included again; the conversion gets the included ones
+      confirmed <- confirm_sample_table(
+        table,
+        units = list(conc = input$conc_unit, time = input$time_unit)
+      )
+      excluded <- confirmed$excluded
+      write_log(paste0(
+        "Sample table confirmed: ",
+        nrow(confirmed$converted),
+        " sample(s)",
+        if (length(excluded)) {
+          paste0(" (", length(excluded), " excluded)")
+        },
+        if (length(conc_time_cols) == 2) {
+          paste0(
+            " · units: ",
+            input$conc_unit,
+            " / ",
+            input$time_unit
+          )
+        }
+      ))
+      if (length(excluded)) {
+        write_log(paste(
+          "Samples excluded from the conversion:",
+          paste(excluded, collapse = ", ")
+        ))
+      }
+
+      # Assign table to reactive variables
+      declaration_vars$sample_table <- confirmed$converted
+      sample_table_data(confirmed$shown)
+
+      # Trigger re-rendering of sample table
+      declaration_vars$samples_confirmed <- TRUE
+      sample_table_trigger(sample_table_trigger() + 1)
+
+      # Disable clear button and unit selectors once table is confirmed
+      shinyjs::disable("clear_samples")
+      shinyjs::disable("conc_unit")
+      shinyjs::disable("time_unit")
+
+      # Mark UI as done
+      confirm_ui_changes(
+        tab = "Samples",
+        session = session,
+        output = output,
+        toast = toast
+      )
+
+      # Inactivate table observer
+      declaration_vars$sample_table_active <- FALSE
+      TRUE
+    }
+
     ## Magic fill ----
     # One button for the conveniences that only ever add: the declaration
     # tables from the mass columns of the config, the samples table from its
-    # rows, and the protein/compounds of a sample from its own name. Every step skips a cell that already has a
-    # value, so nothing the user typed is overwritten, and the toast names
-    # what was filled.
+    # rows, and the protein/compounds of a sample from its own name. Every step
+    # skips a cell that already has a value, so nothing the user typed is
+    # overwritten. Each table that passes its check is then saved as its Save
+    # button does, and the toast names what was filled and saved.
     fill_declarations_from_config <- function() {
       decls <- config_declarations(config_file())
       notes <- character()
@@ -1377,11 +1550,96 @@ server <- function(
       conversion_sidebar_vars$magic_fill_clicked(),
       {
         shiny::req(conversion_sidebar_vars$magic_fill_clicked() > 0)
-        notes <- c(
-          fill_declarations_from_config(),
-          fill_samples_from_config(),
-          fill_samples_from_names()
-        )
+        notes <- fill_declarations_from_config()
+        saved <- character(0)
+        unsaved <- character(0)
+
+        # Saving a declaration rebuilds the samples table, so it comes first
+        for (type in c("Protein", "Compound")) {
+          active <- if (type == "Protein") {
+            declaration_vars$protein_table_active
+          } else {
+            declaration_vars$compound_table_active
+          }
+          if (isFALSE(active)) {
+            next
+          }
+          table <- if (type == "Protein") {
+            protein_table_data()
+          } else {
+            compound_table_data()
+          }
+          table <- clean_prot_comp_table(
+            tab = type,
+            table = dplyr::mutate(table, across(where(is.character), trimws)),
+            full = FALSE
+          )
+          valid <- table_observe(
+            tab = tolower(paste0(type, "s")),
+            table = table,
+            output = output,
+            ns = ns
+          )
+          if (type == "Protein") {
+            declaration_vars$protein_table_status <- valid
+          } else {
+            declaration_vars$compound_table_status <- valid
+          }
+          if (valid) {
+            save_declaration_table(type, table, toast = FALSE)
+            saved <- c(saved, paste0(type, "s"))
+          } else {
+            unsaved <- c(unsaved, paste0(type, "s"))
+          }
+        }
+
+        notes <- c(notes, fill_samples_from_config(), fill_samples_from_names())
+        # No block means there are samples, not saved yet
+        if (is.null(config_apply_block())) {
+          samples <- sample_table_data()
+          units_missing <- missing_units(samples)
+          # The only protein or compound declared is filled into every sample. A
+          # config that names another one is not overruled by that unseen.
+          cfg <- config_file()
+          mismatches <- if (!is.null(cfg)) {
+            included <- samples[sample_inclusion(samples), , drop = FALSE]
+            config_mismatches(included, apply_config_autofill(included, cfg))
+          }
+          valid <- !length(unsaved) &&
+            observe_sample_table(clean_sample_table(samples))
+          declaration_vars$sample_table_status <- valid
+          if (
+            valid &&
+              !length(units_missing) &&
+              !length(mismatches) &&
+              save_sample_table(samples, toast = FALSE)
+          ) {
+            saved <- c(saved, "Samples")
+          } else {
+            unsaved <- c(unsaved, "Samples")
+            if (valid && length(units_missing)) {
+              notes <- c(notes, paste(
+                "Select the", paste(units_missing, collapse = " and "), "unit"
+              ))
+            }
+            if (length(mismatches)) {
+              notes <- c(notes, paste0(
+                length(mismatches),
+                " sample(s) with another protein or compound than in the ",
+                "config: check, then Save"
+              ))
+            }
+          }
+        }
+
+        if (length(saved)) {
+          notes <- c(notes, paste("Saved:", paste(saved, collapse = ", ")))
+        }
+        if (length(unsaved)) {
+          notes <- c(notes, paste(
+            "Not saved yet:", paste(unsaved, collapse = ", ")
+          ))
+        }
         if (length(notes) == 0) {
           shinyWidgets::show_toast(
             title = "Nothing left to fill.",
@@ -1391,11 +1649,12 @@ server <- function(
             timerProgressBar = TRUE
           )
         } else {
+          show_open_tab()
           write_log(paste("Magic fill:", paste(notes, collapse = "; ")))
           shinyWidgets::show_toast(
             title = "Magic fill",
             text = paste(notes, collapse = "\n"),
-            type = "success",
+            type = if (length(unsaved)) "warning" else "success",
             timer = 6000,
             timerProgressBar = TRUE
           )
@@ -1543,8 +1802,12 @@ server <- function(
           shinyjs::disable("clear_samples")
           shinyjs::disable("conc_unit")
           shinyjs::disable("time_unit")
-        } else if (is.null(samples_table_input)) {
-          # if protein/compound declaration confirmed
+        } else if (
+          is.null(samples_table_input) &&
+            !isFALSE(declaration_vars$sample_table_active)
+        ) {
+          # if protein/compound declaration confirmed. A saved table that was not
+          # on screen yet (Magic Fill) has no input either and stays saved.
 
           table_info(output, "samples", "Add deconvoluted samples")
 
@@ -1602,6 +1865,15 @@ server <- function(
         )) &&
           any(grepl("^Time", names(sample_table_data())))
 
+        # Switched on by Magic Fill, which saved the table with both columns
+        if (
+          isTRUE(declaration_vars$samples_confirmed) &&
+            isTRUE(conversion_sidebar_vars$run_kinact_ki()) &&
+            has_conc_time
+        ) {
+          return()
+        }
+
         if (
           isTRUE(declaration_vars$samples_confirmed) &&
             isTRUE(conversion_sidebar_vars$run_kinact_ki())
@@ -1619,24 +1891,11 @@ server <- function(
           # Activate table observer
           declaration_vars$sample_table_active <- TRUE
 
-          # Fill sample table — use grepl-based detection so unit-suffixed
-          # names like "Concentration [M]" / "Time [s]" are handled correctly
-          sample_table <- fill_sample_table(
-            sample_table_data(),
-            kinact_ki = has_conc_time
-          )
-
-          # Only append empty Conc/Time when they were absent before;
-          # fill_sample_table already restores them when kinact_ki = TRUE
-          if (!has_conc_time) {
-            sample_table_data(cbind(
-              sample_table,
-              Concentration = as.numeric(NA),
-              Time = as.numeric(NA)
-            ))
-          } else {
-            sample_table_data(sample_table)
-          }
+          sample_table_data(cbind(
+            fill_sample_table(sample_table_data(), kinact_ki = FALSE),
+            Concentration = as.numeric(NA),
+            Time = as.numeric(NA)
+          ))
         } else if (isTRUE(conversion_sidebar_vars$run_kinact_ki())) {
           if (!has_conc_time) {
             sample_table_data(cbind(
@@ -1765,223 +2024,41 @@ server <- function(
         ))
 
         if (input$tabs == "Proteins" && declaration_vars$protein_table_status) {
-          protein_table <- clean_prot_comp_table(
+          save_declaration_table("Protein", clean_prot_comp_table(
             tab = "Protein",
             table = protein_table_input(),
             full = FALSE
-          )
-          write_log(paste(
-            "Protein table confirmed:",
-            nrow(protein_table),
-            "protein(s)"
           ))
-          declaration_vars$protein_table <- protein_table
-          protein_table_data(protein_table)
-          declaration_vars$protein_table_disabled <- TRUE
-          protein_table_trigger(protein_table_trigger() + 1)
-
-          # Mark UI as done
-          confirm_ui_changes(
-            tab = input$tabs,
-            session = session,
-            output = output
-          )
-
-          # Render sample table with new input
-          if (!is.null(input$samples_table)) {
-            old_table <- sample_table_data()
-            new_table <- add_replicate_col(
-              new_sample_table(
-                result = declaration_vars$result,
-                protein_table = protein_table,
-                compound_table = declaration_vars$compound_table,
-                kinact_ki = conversion_sidebar_vars$run_kinact_ki()
-              ),
-              config_file()
-            )
-            new_table <- restore_inclusion(
-              restore_conc_time(new_table, old_table),
-              old_table
-            )
-            sample_table_data(new_table)
-            sample_table_trigger(sample_table_trigger() + 1)
-          }
-
-          # Jump to next tab depending on compound table status
-          if (isTRUE(declaration_vars$compound_table_active)) {
-            set_selected_tab("Compounds", session)
-          } else {
-            set_selected_tab("Samples", session)
-          }
-
-          # Inactivate table observer
-          declaration_vars$protein_table_active <- FALSE
+          show_open_tab()
         } else if (
           input$tabs == "Compounds" && declaration_vars$compound_table_status
         ) {
-          compound_table <- clean_prot_comp_table(
+          save_declaration_table("Compound", clean_prot_comp_table(
             tab = "Compound",
             table = compound_table_input(),
             full = FALSE
-          )
-          write_log(paste(
-            "Compound table confirmed:",
-            nrow(compound_table),
-            "compound(s)"
           ))
-          declaration_vars$compound_table <- compound_table
-          compound_table_data(compound_table)
-          declaration_vars$compound_table_disabled <- TRUE
-          compound_table_trigger(compound_table_trigger() + 1)
-
-          # Mark UI as done
-          confirm_ui_changes(
-            tab = input$tabs,
-            session = session,
-            output = output
-          )
-
-          # Render sample table with new input
-          if (!is.null(input$samples_table)) {
-            old_table <- sample_table_data()
-            new_table <- add_replicate_col(
-              new_sample_table(
-                result = declaration_vars$result,
-                protein_table = declaration_vars$protein_table,
-                compound_table = compound_table,
-                kinact_ki = conversion_sidebar_vars$run_kinact_ki()
-              ),
-              config_file()
-            )
-            new_table <- restore_inclusion(
-              restore_conc_time(new_table, old_table),
-              old_table
-            )
-            sample_table_data(new_table)
-            sample_table_trigger(sample_table_trigger() + 1)
-          }
-
-          # Jump to next tab depending on compound table status
-          if (isTRUE(declaration_vars$protein_table_active)) {
-            set_selected_tab("Proteins", session)
-          } else {
-            set_selected_tab("Samples", session)
-          }
-
-          # Inactivate table observer
-          declaration_vars$compound_table_active <- FALSE
+          show_open_tab()
         } else if (
           input$tabs == "Samples" && declaration_vars$sample_table_status
         ) {
-          # Get clean non-NA sample table
           shiny::req(sample_table_input())
-          raw_input <- sample_table_input()
-          # Concentration/Time come back as character from hot_to_r (text-type
-          # cells); convert to numeric before further processing
-          for (.col in grep(
-            "^Concentration|^Time",
-            names(raw_input),
-            value = TRUE
-          )) {
-            if (is.character(raw_input[[.col]])) {
-              raw_input[[.col]] <- suppressWarnings(as.numeric(raw_input[[
-                .col
-              ]]))
-            }
-          }
-          # Concentration/time are declared as bare numbers, so the picked
-          # units are the only record of what they mean — they end up in the
-          # column labels and travel through every result table and export.
-          # Refuse to confirm rather than stamping a default onto the data.
-          conc_time_cols <- grep(
-            "^Concentration|^Time",
-            names(raw_input),
-            value = TRUE
-          )
-          if (length(conc_time_cols) == 2) {
-            missing_units <- c(
-              if (!shiny::isTruthy(input$conc_unit)) "concentration",
-              if (!shiny::isTruthy(input$time_unit)) "time"
+          units_missing <- missing_units(sample_table_input())
+          if (length(units_missing)) {
+            shinyWidgets::show_toast(
+              "Unit missing",
+              text = paste0(
+                "Select the ",
+                paste(units_missing, collapse = " and "),
+                " unit before confirming the sample table."
+              ),
+              type = "warning",
+              timer = 6000,
+              timerProgressBar = TRUE
             )
-            if (length(missing_units) > 0) {
-              shinyWidgets::show_toast(
-                "Unit missing",
-                text = paste0(
-                  "Select the ",
-                  paste(missing_units, collapse = " and "),
-                  " unit before confirming the sample table."
-                ),
-                type = "warning",
-                timer = 6000,
-                timerProgressBar = TRUE
-              )
-              # Release the overlay the handler put up before bailing out
-              unblock_ui()
-              return()
-            }
+          } else {
+            save_sample_table(sample_table_input())
           }
-
-          # The checked table can lag the last click on an Include box by the
-          # debounce; never hand on a table without samples
-          if (!any(sample_inclusion(raw_input))) {
-            unblock_ui()
-            return()
-          }
-
-          # The table shown keeps every sample, the left-out ones unticked, so
-          # they can be included again; the conversion gets the included ones
-          confirmed <- confirm_sample_table(
-            raw_input,
-            units = list(conc = input$conc_unit, time = input$time_unit)
-          )
-          sample_table <- confirmed$shown
-          converted_table <- confirmed$converted
-          excluded <- confirmed$excluded
-          write_log(paste0(
-            "Sample table confirmed: ",
-            nrow(converted_table),
-            " sample(s)",
-            if (length(excluded)) {
-              paste0(" (", length(excluded), " excluded)")
-            },
-            if (length(conc_time_cols) == 2) {
-              paste0(
-                " · units: ",
-                input$conc_unit,
-                " / ",
-                input$time_unit
-              )
-            }
-          ))
-          if (length(excluded)) {
-            write_log(paste(
-              "Samples excluded from the conversion:",
-              paste(excluded, collapse = ", ")
-            ))
-          }
-
-          # Assign table to reactive variables
-          declaration_vars$sample_table <- converted_table
-          sample_table_data(sample_table)
-
-          # Trigger re-rendering of sample table
-          declaration_vars$samples_confirmed <- TRUE
-          sample_table_trigger(sample_table_trigger() + 1)
-
-          # Disable clear button and unit selectors once table is confirmed
-          shinyjs::disable("clear_samples")
-          shinyjs::disable("conc_unit")
-          shinyjs::disable("time_unit")
-
-          # Mark UI as done
-          confirm_ui_changes(
-            tab = input$tabs,
-            session = session,
-            output = output
-          )
-
-          # Inactivate table observer
-          declaration_vars$sample_table_active <- FALSE
         }
 
         # Unblock UI

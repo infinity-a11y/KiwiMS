@@ -13374,23 +13374,69 @@ restore_conc_time <- function(new_table, old_table) {
   new_table
 }
 
+# Carry the protein and compounds assigned in an old Samples table over to a
+# rebuilt one, matched by Sample name, as far as they are still declared. The
+# compounds of a row belong together: with one no longer declared, the row gets
+# those of the rebuilt table. NULL as the declared names keeps every name.
+# `was` holds the names declared for the old table: a single one was filled into
+# every sample (new_sample_table()), so with several to choose from now, it is
+# left to be assigned.
+#' @export
+restore_assignments <- function(
+  new_table,
+  old_table,
+  proteins = NULL,
+  compounds = NULL,
+  was = list(proteins = NULL, compounds = NULL)
+) {
+  idx <- match(new_table$Sample, old_table$Sample)
+  restore <- function(tbl, cols, declared, was) {
+    if (length(was) == 1 && length(declared) > 1) {
+      return(tbl)
+    }
+    old <- lapply(old_table[idx, cols, drop = FALSE], function(x) {
+      x <- trimws(as.character(x))
+      ifelse(is.na(x), "", x)
+    })
+    given <- Reduce(`|`, lapply(old, nzchar), FALSE)
+    known <- Reduce(`&`, lapply(old, function(x) {
+      !nzchar(x) | is.null(declared) | x %in% declared
+    }), TRUE)
+    rows <- which(given & known)
+    for (col in cols) {
+      tbl[[col]][rows] <- old[[col]][rows]
+    }
+    tbl
+  }
+  shared <- intersect(names(new_table), names(old_table))
+  new_table |>
+    restore(intersect("Protein", shared), proteins, was$proteins) |>
+    restore(
+      intersect(paste("Compound", 1:5), shared),
+      compounds,
+      was$compounds
+    )
+}
+
 # UI changes when conversion declaration tab is confirmed
 #' @export
 confirm_ui_changes <- function(
   tab,
   session,
-  output
+  output,
+  toast = TRUE
 ) {
   tab_low <- tolower(tab)
 
-  # Show toast
-  shinyWidgets::show_toast(
-    "Table saved!",
-    text = NULL,
-    type = "success",
-    timer = 3000,
-    timerProgressBar = TRUE
-  )
+  if (toast) {
+    shinyWidgets::show_toast(
+      "Table saved!",
+      text = NULL,
+      type = "success",
+      timer = 3000,
+      timerProgressBar = TRUE
+    )
+  }
 
   # Update confirm button
   shiny::updateActionButton(

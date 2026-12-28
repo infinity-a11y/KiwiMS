@@ -40,6 +40,7 @@ box::use(
     overview_choices,
     overview_colors,
     distribution_labels_default,
+    restore_assignments,
     overview_compound_distribution,
     overview_distribution_note,
     overview_has_distribution,
@@ -82,6 +83,7 @@ box::use(
     config_mass_range,
     config_units,
     fill_declaration_table,
+    config_mismatches,
     fill_sample_cells,
     match_declared_in_sample,
     normalize_config_units,
@@ -2523,6 +2525,56 @@ test_that("mass columns feed the declarations and the mass range", {
 
   cfg$Protein_Mass <- c("-1", "50000")
   expect_match(validate_config(cfg)[1], "^'Protein_Mass'")
+})
+
+test_that("a rebuilt sample table keeps the assignments still declared", {
+  # Saving a declaration rebuilds the table; Magic Fill saves all at once and
+  # must not lose what was assigned before (KIWI-205)
+  tbl <- function(...) data.frame(..., check.names = FALSE)
+  old <- tbl(
+    Sample = c("a", "b", "c", "d"),
+    Protein = c("P", "gone", NA, "P"),
+    `Compound 1` = c("A", "A", "", "A"),
+    `Compound 2` = c("B", "", "", "gone")
+  )
+  new <- tbl(
+    Sample = c("d", "c", "b", "a", "new"),
+    Protein = "Q",
+    `Compound 1` = "Z",
+    `Compound 2` = ""
+  )
+  out <- restore_assignments(new, old, c("P", "Q"), c("A", "B", "Z"))
+  expect_equal(out$Protein, c("P", "Q", "Q", "P", "Q"))
+  expect_equal(out$`Compound 1`, c("Z", "Z", "A", "A", "Z"))
+  expect_equal(out$`Compound 2`, c("", "", "", "B", ""))
+  # The only protein of before was filled in, not chosen: a second one leaves
+  # the samples to be assigned again
+  blank <- tbl(Sample = "a", Protein = "", `Compound 1` = "", `Compound 2` = "")
+  was <- list(proteins = "P", compounds = c("A", "B"))
+  out <- restore_assignments(blank, old, c("P", "Q"), c("A", "B"), was = was)
+  expect_equal(out$Protein, "")
+  expect_equal(out$`Compound 1`, "A")
+  expect_equal(restore_assignments(blank, old, "P", "A", was = was)$Protein, "P")
+  # Nothing declared yet: nothing to check the names against
+  expect_equal(restore_assignments(new, old)$`Compound 2`[1], "gone")
+})
+
+test_that("samples assigned otherwise than in the config are found", {
+  tbl <- function(...) data.frame(..., check.names = FALSE)
+  own <- tbl(
+    Sample = c("a", "b", "c", "d"),
+    Protein = c("P", "P", "P", "P"),
+    `Compound 1` = c("A", "A", "B", "A"),
+    `Compound 2` = c("B", "", "A", "")
+  )
+  config <- tbl(
+    Sample = c("a", "b", "c", "d"),
+    Protein = c("P", "Q", "", "P"),
+    `Compound 1` = c("B", "A", "A", "C"),
+    `Compound 2` = c("A", NA, "", "")
+  )
+  expect_equal(config_mismatches(own, config), c("b", "d"))
+  expect_length(config_mismatches(own[0, ], config[0, ]), 0)
 })
 
 test_that("magic fill adds declarations without touching filled rows", {

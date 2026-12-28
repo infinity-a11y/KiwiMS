@@ -340,12 +340,13 @@ server <- function(
             ns("magic_fill_btn"),
             "Magic Fill",
             icon = shiny::icon("wand-magic-sparkles"),
-            class = "w-100"
+            class = "w-100",
+            `data-hold` = "magic"
           ),
           paste(
             "Fills what is still empty in the Proteins, Compounds and Samples",
-            "tables from the config, and from names found in the sample names.",
-            "Nothing already filled in is changed."
+            "tables from the config, and from names found in the sample names,",
+            "and saves them. Nothing already filled in is changed."
           ),
           placement = "top"
         )
