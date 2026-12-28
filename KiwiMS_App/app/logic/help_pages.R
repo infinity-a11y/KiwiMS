@@ -26,6 +26,7 @@ box::use(
       op,
       rxn,
     ],
+  app / logic / campaign_ligandability[score_method],
   app / logic / conversion_constants[run_limits],
   app / logic / user_settings[resolve_kinetics_settings],
 )
@@ -3042,6 +3043,23 @@ campaign_sites_page <- function() {
     shiny::p(
       "Positions count along the sequence as it was given, starting at one. ",
       "They are sequence positions, not a structure's author numbering."
+    ),
+    help_section(
+      "A rank, not a verdict",
+      shiny::p(
+        score_method(), " ranks a cysteine by how exposed its thiol is ",
+        "and what ",
+        "surrounds it, both measured from one conformation of one ",
+        "structure. It says which cysteine to try first. It does not say ",
+        "that one will react, or that an unscored one will not."
+      ),
+      shiny::p(
+        "A cysteine already in a disulfide keeps its measurements and ",
+        "loses its score: there is no free thiol for a warhead to reach. ",
+        "A cysteine the structure does not resolve is not scored at all, ",
+        "which is a gap in the structure rather than a statement about ",
+        "the residue."
+      )
     ),
     help_section(
       "What the columns mean",

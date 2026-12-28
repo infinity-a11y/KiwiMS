@@ -163,12 +163,13 @@
       return { label: spec.label(k), color: seen[k] };
     });
     if (cut) entries.push({ label: '\u2026', color: 'transparent' });
-    return { title: spec.title, entries: entries };
+    return { title: spec.title, kind: 'discrete', entries: entries };
   }
 
-  // A gradient is still reported as swatches, five of them, taken at even
-  // steps along the scheme's own value range. Five real colours off the
-  // drawing beat a smooth bar this code would have to invent.
+  // A gradient is reported as a ramp of colours plus the two labels that say
+  // which end is which. It used to be five swatches with the middle three
+  // labelled '' -- which drew three blank rows and read as a bug, because
+  // from the outside it is one. A ramp is what the scheme actually does.
   function gradientLegend(structure, scheme, spec) {
     var points = [];
     var ok = sampleAtoms(structure, scheme, function (ap, colour) {
@@ -182,16 +183,26 @@
     var hi = points[points.length - 1][0];
     var ends = spec.ends(lo, hi);
 
-    var steps = 5;
-    var entries = [];
-    for (var i = 0; i < steps; i++) {
-      var at = Math.round((points.length - 1) * (i / (steps - 1)));
-      var label = '';
-      if (i === 0) label = String(ends[0]);
-      else if (i === steps - 1) label = String(ends[1]);
-      entries.push({ label: label, color: points[at][1] });
+    // One value throughout -- every B-factor zero, say, which is what a
+    // predicted or a stripped structure carries. There is no range to ramp
+    // over, and a bar labelled "0" at both ends says nothing. One swatch and
+    // the value it stands for is the whole truth.
+    if (!(hi > lo)) {
+      return {
+        title: spec.title, kind: 'discrete',
+        entries: [{ label: String(ends[0]), color: points[0][1] }]
+      };
     }
-    return { title: spec.title, entries: entries };
+
+    var steps = 32;
+    var stops = [];
+    for (var i = 0; i < steps; i++) {
+      stops.push(points[Math.round((points.length - 1) * (i / (steps - 1)))][1]);
+    }
+    return {
+      title: spec.title, kind: 'gradient', stops: stops,
+      from: String(ends[0]), to: String(ends[1])
+    };
   }
 
   Shiny.addCustomMessageHandler('kiwiStructureLegend', function (msg) {
@@ -235,6 +246,11 @@
     var gap = size * 0.5;
     var box = size * 0.8;
 
+    // A gradient takes a bar and a row of end labels; a class list takes one
+    // row per class. Measured the same way either way, so the panel is the
+    // size of what goes in it.
+    var barW = 90 * scale;
+
     ctx.font = '600 ' + size + 'px system-ui, sans-serif';
     var w = 0;
     var rows = 0;
@@ -244,7 +260,13 @@
     });
     ctx.font = size + 'px system-ui, sans-serif';
     groups.forEach(function (g) {
-      g.entries.forEach(function (e) {
+      if (g.kind === 'gradient') {
+        w = Math.max(w, barW, ctx.measureText(g.from).width +
+                                ctx.measureText(g.to).width + gap * 2);
+        rows += 2;
+        return;
+      }
+      (g.entries || []).forEach(function (e) {
         w = Math.max(w, box + gap + ctx.measureText(e.label).width);
         rows += 1;
       });
@@ -276,6 +298,27 @@
       ctx.fillText(g.title, x + pad, cursor);
       cursor += line;
       ctx.font = size + 'px system-ui, sans-serif';
+
+      if (g.kind === 'gradient') {
+        var ramp = ctx.createLinearGradient(x + pad, 0, x + pad + w, 0);
+        g.stops.forEach(function (c, i) {
+          ramp.addColorStop(i / (g.stops.length - 1), c);
+        });
+        ctx.fillStyle = ramp;
+        ctx.fillRect(x + pad, cursor - box, w, box);
+        ctx.strokeStyle = 'rgba(20,21,31,0.25)';
+        ctx.strokeRect(x + pad, cursor - box, w, box);
+        cursor += line;
+        ctx.fillStyle = '#14151f';
+        ctx.textAlign = 'left';
+        ctx.fillText(g.from, x + pad, cursor);
+        ctx.textAlign = 'right';
+        ctx.fillText(g.to, x + pad + w, cursor);
+        ctx.textAlign = 'left';
+        cursor += line + gap;
+        return;
+      }
+
       g.entries.forEach(function (e) {
         if (e.color !== 'transparent') {
           ctx.fillStyle = e.color;
@@ -335,6 +378,23 @@
       transparent: !!msg.transparent
     };
 
+    // Everything above queued work on the stage, and makeImage() waits for
+    // NGL's task counter to reach zero before it renders. Called in the same
+    // tick it can wait on a counter that the changes just raised and that
+    // nothing will lower until the browser has painted -- the export hangs
+    // with no error, which is exactly what it did. NGLVieweR's own snapShot
+    // handler yields first for this reason; so does this one.
+    //
+    // pendingSnapshots is read by NGLVieweR's renderingDone(): without it
+    // the widget reports the scene as finished while the image is still
+    // being made.
+    stage.pendingSnapshots = (stage.pendingSnapshots || 0) + 1;
+    var done = function () {
+      stage.pendingSnapshots--;
+      restore();
+    };
+
+    setTimeout(function () {
     stage.makeImage(params).then(function (blob) {
       if (!msg.legend || !msg.legend.length) {
         saveBlob(blob, msg.fileName);
@@ -359,6 +419,7 @@
     }).catch(function (err) {
       console.error('KiwiMS: structure export failed: ' +
                     (err && err.message ? err.message : err));
-    }).then(restore, restore);
+    }).then(done, done);
+    }, 10);
   });
 })();

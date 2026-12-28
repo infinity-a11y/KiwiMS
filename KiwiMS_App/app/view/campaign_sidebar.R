@@ -19,6 +19,7 @@ box::use(
     moduleServer,
     NS,
     numericInput,
+    observe,
     observeEvent,
     p,
     radioButtons,
@@ -40,6 +41,7 @@ box::use(
     uiOutput,
   ],
   shinyWidgets[show_toast],
+  shinyjs[disable, enable],
 )
 
 box::use(
@@ -59,17 +61,18 @@ box::use(
     campaign_profile_name,
     campaign_set_auto_apply,
     campaign_settings_write,
-    prompted_groups,
     prompted_settings,
-    setting_field,
     setting_label,
     setting_problem,
   ],
   app / logic / conversion_functions[hit_preference_choices],
   app / logic / folder_picker[folder_picker],
   app / logic / logging[write_log],
+  app / logic / settings_form[settings_analysis_sections, settings_form,
+                              settings_read_analysis, settings_read_unidec],
   app / logic / ui_components[sidebar_section, status_line, workspace_sidebar],
-  app / logic / user_settings[read_user_settings],
+  app / logic / unidec_params[conf_values, unidec_defaults, unidec_values],
+  app / logic / user_settings[read_user_settings, stored_unidec_conf],
 )
 
 #' @export
@@ -222,10 +225,14 @@ server <- function(id) {
       # Seeded from what the operator is already working with, so the common
       # case is to confirm rather than to fill in.
       seed <- read_user_settings()
-      showModal(modalDialog(
+      unidec <- unidec_values(
+        conf_values(stored_unidec_conf()$lines), seed$deconv_unidec
+      )
+      fields <- settings_form(ns)
+      showModal(div(class = "settings-modal", modalDialog(
         title = "New screening campaign",
         easyClose = FALSE,
-        size = "m",
+        size = "xl",
         div(
           textInput(
             ns("new_name"), "Campaign name",
@@ -249,14 +256,21 @@ server <- function(id) {
           ),
           # Every experiment in a campaign is ranked against every other, so
           # the parameters that move a ranking are settled once, here, rather
-          # than drifting run by run. The rest of the settings come from the
-          # session as it stands; this records all of them.
+          # than drifting run by run.
           #
-          # No rule above this: the dialog's body scrolls at 800px tall, and
-          # the 30px a rule and its margins cost are exactly what pushes the
-          # checkbox below the fold, where nobody finds it. For the same
-          # reason the two larger groups open only when they are asked for.
-          settings_fields(ns, seed),
+          # The same fields the Settings dialog offers, built by the same
+          # code (settings_form.R): a campaign is only reproducible if the
+          # parameters it records are the ones the app actually runs, and
+          # two hand-written copies of the same form is how that stops
+          # being true. What a campaign does not get is a profile to pick
+          # between -- it is given one of its own, named after it.
+          div(
+            class = "campaign-settings-note small text-muted",
+            "These become the campaign's own settings profile, named after",
+            "it, and are applied while it is open."
+          ),
+          settings_analysis_sections(ns, fields, seed, unidec,
+                                     mode = "campaign"),
           checkboxInput(
             ns("new_auto_apply"),
             "Apply these settings whenever this campaign is opened",
@@ -267,7 +281,19 @@ server <- function(id) {
           modalButton("Dismiss"),
           actionButton(ns("create_campaign"), "Create", class = "btn-primary")
         )
-      ))
+      )))
+    })
+
+    # The deconvolution parameters of the new-campaign dialog stay locked
+    # until the operator says they are editing them, exactly as the
+    # Deconvolution module's own card locks them. Locked fields still hold
+    # the session's values, which is what the campaign records.
+    observe({
+      if (isTRUE(input$settings_show_advanced)) {
+        enable(selector = ".settings-params-adv .settings-param", asis = TRUE)
+      } else {
+        disable(selector = ".settings-params-adv .settings-param", asis = TRUE)
+      }
     })
 
     output$new_folder_display <- renderUI({
@@ -306,9 +332,17 @@ server <- function(id) {
       # Read before the file is created: a threshold the fit cannot use is
       # worth saying so about while the dialog is still open, not after a
       # campaign exists carrying it.
-      values <- read_user_settings()
+      #
+      # Read by the same code that built the fields (settings_form.R), so
+      # the campaign records what the form showed rather than a second
+      # reading of it that can fall behind.
+      values <- settings_read_analysis(input, read_user_settings())
+      entered <- settings_read_unidec(input, unidec_defaults)
+      base <- unidec_values(conf_values(stored_unidec_conf()$lines))
+      values$deconv_unidec <- entered[!mapply(identical, entered, base)]
+
       for (key in prompted_settings()) {
-        value <- input[[paste0("new_", key)]]
+        value <- values[[key]]
         if (!length(value) || is.na(value[1])) {
           next
         }
@@ -321,7 +355,6 @@ server <- function(id) {
           )
           return()
         }
-        values[[key]] <- value[1]
       }
 
       path <- file.path(folder, paste0(safe_file_name(name), ".", CAMPAIGN_EXT))
@@ -475,42 +508,6 @@ file_action <- function(id, icon_name, label) {
   )
 }
 
-# The analysis settings the new campaign will be ranked under, seeded from
-# the session so the common case is to confirm rather than to fill in.
-#
-# A plain <details> for the groups: it is the browser's own disclosure, it
-# needs no state on the server and no script, and a modal is the one place
-# where a collapsing panel that the server has to track is most likely to
-# come back open in the wrong state.
-settings_fields <- function(ns, seed) {
-  field <- function(key) {
-    if (identical(key, "hit_preference")) {
-      return(selectInput(
-        ns(paste0("new_", key)), setting_label(key),
-        choices = hit_preference_choices(), selected = seed[[key]]
-      ))
-    }
-    spec <- setting_field(key)
-    numericInput(
-      ns(paste0("new_", key)), setting_label(key),
-      value = seed[[key]], min = spec$min, max = spec$max, step = spec$step
-    )
-  }
-  lapply(prompted_groups(), function(group) {
-    body <- do.call(
-      layout_column_wrap,
-      c(list(width = "150px"), lapply(group$keys, field))
-    )
-    if (is.null(group$title)) {
-      return(body)
-    }
-    tags$details(
-      class = "campaign-settings-group",
-      tags$summary(group$title),
-      body
-    )
-  })
-}
 
 # A campaign name becomes a file name, and operators name campaigns with
 # colons and slashes ("RACA: fragment set 3/4"). Strip what Windows refuses

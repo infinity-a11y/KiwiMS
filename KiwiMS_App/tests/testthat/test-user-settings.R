@@ -577,9 +577,54 @@ test_that("unusable profile names are refused with a reason", {
 # Each default of the Settings modal needs three parts that are written apart
 # from each other: the input in the modal, the reset handler, and the branch in
 # the save handler. "Sample rate" had only the reset, so the stored value could
-# never be changed there (KIWI-127). Checked over the source because the modal
-# lives inside main.R's server and has no seam to call.
+# never be changed there (KIWI-127).
+#
+# The fields themselves now have a seam -- settings_analysis_sections() builds
+# them for both the Settings dialog and the new-campaign dialog -- so they are
+# checked by rendering them and looking for the input, rather than by grepping
+# for the call that writes it. The save handler still lives inside main.R's
+# server, so that half stays a source check.
 test_that("every default the Settings modal resets has an input and is saved", {
+  box::use(
+    app / logic / deconvolution_ui[deconv_param_settings],
+    app / logic / settings_form[settings_analysis_sections, settings_form],
+    app / logic / unidec_params[unidec_params, unidec_values],
+    app / logic / user_settings[get_default_user_settings],
+  )
+
+  ns <- shiny::NS("test")
+  rendered <- function(mode) {
+    paste(as.character(settings_analysis_sections(
+      ns, settings_form(ns), get_default_user_settings(),
+      unidec_values(list(), list()), mode = mode
+    )), collapse = "")
+  }
+  # Both dialogs have to offer every analysis parameter: a campaign that
+  # cannot settle one is not reproducible in it.
+  for (mode in c("settings", "campaign")) {
+    html <- rendered(mode)
+    for (id in names(deconv_param_settings)) {
+      expect_true(
+        grepl(sprintf('"test-settings_%s"', id), html, fixed = TRUE),
+        info = paste(id, "has no input in the", mode, "form")
+      )
+    }
+    for (key in c("settings_peak_tol", "settings_max_mult",
+                  "settings_hit_pref")) {
+      expect_true(
+        grepl(sprintf('"test-%s"', key), html, fixed = TRUE),
+        info = paste(key, "has no input in the", mode, "form")
+      )
+    }
+    # Every group of the further UniDec parameters is shown
+    for (p in unidec_params) {
+      expect_true(
+        grepl(sprintf('"test-settings_ud_%s"', p$key), html, fixed = TRUE),
+        info = paste(p$key, "has no input in the", mode, "form")
+      )
+    }
+  }
+
   src <- paste(
     readLines(file.path(kiwims_app_root(), "app", "main.R"), warn = FALSE),
     collapse = "\n"
@@ -596,41 +641,50 @@ test_that("every default the Settings modal resets has an input and is saved", {
   # *_feedback renderUI that reads its input, so searching all of main.R would
   # pass even with the save branch deleted.
   save_body <- body_of("save_settings_fields <- function\\(profile = NULL\\) \\{")
+  expect_match(
+    body_of("fill_deconv <- function\\(s, unidec\\) \\{"),
+    "names\\(deconv_param_settings\\)"
+  )
+  # The save handler reads the analysis fields through the shared reader, so
+  # that it cannot fall behind the form that wrote them.
+  expect_match(save_body, "settings_read_analysis\\(input")
+})
 
-  # Both handlers loop over the deconvolution parameters
-  box::use(app / logic / deconvolution_ui[deconv_param_settings])
-  expect_match(body_of("fill_deconv <- function\\(s, unidec\\) \\{"), "names\\(deconv_param_settings\\)")
-  expect_match(save_body, "names\\(deconv_param_settings\\)")
+# settings_read_analysis() is the other half of settings_analysis_sections():
+# whatever the form puts on screen it has to take off again, or a campaign
+# records a parameter the operator never set.
+test_that("the settings form reads back every analysis field it builds", {
+  box::use(
+    app / logic / deconvolution_ui[deconv_param_settings],
+    app / logic / kinetics_fields[kinetics_fields],
+    app / logic / settings_form[settings_read_analysis],
+    app / logic / user_settings[get_default_user_settings],
+  )
+
+  base <- get_default_user_settings()
+  input <- list()
   for (id in names(deconv_param_settings)) {
-    expect_match(
-      src,
-      sprintf('number\\(\\s*"%s"|settings_select\\(\\s*"settings_%s"', id, id),
-      info = paste(id, "has no input in the modal")
-    )
+    input[[paste0("settings_", id)]] <- 7
+  }
+  input$settings_peak_tol <- 1.25
+  input$settings_max_mult <- 3
+  input$settings_hit_pref <- "Lowest mass"
+  for (f in kinetics_fields) {
+    input[[paste0("settings_", f$key)]] <- 0.5
   }
 
-  fill_conv <- body_of("fill_conv <- function\\(s\\) \\{")
-  keys <- unlist(regmatches(
-    fill_conv,
-    gregexpr("settings_[A-Za-z0-9_]+", fill_conv)
-  ))
-  expect_length(keys, 3)
-  for (key in keys) {
-    expect_match(
-      src,
-      paste0('settings_(number|select)\\(\\s*"', key, '"'),
-      info = paste(key, "has no input in the modal")
-    )
-    expect_match(
-      save_body,
-      paste0("input\\$", key, "\\b"),
-      info = paste(key, "is never read back when saving")
+  out <- settings_read_analysis(input, base)
+  for (id in names(deconv_param_settings)) {
+    expect_identical(
+      out[[deconv_param_settings[[id]]]], 7,
+      info = paste(id, "is not read back")
     )
   }
-
-  # Every group of the further parameters is shown
-  box::use(app / logic / unidec_params[unidec_params])
-  for (group in unique(vapply(unidec_params, `[[`, "", "group"))) {
-    expect_match(src, paste0('settings_unidec_rows("', group, '"'), fixed = TRUE)
+  expect_identical(out$peak_tolerance, 1.25)
+  expect_identical(out$max_multiples, 3)
+  for (f in kinetics_fields) {
+    expect_identical(out[[f$key]], 0.5, info = paste(f$key, "is not read back"))
   }
+  # Anything the form does not own is carried through untouched
+  expect_identical(out$deconv_input_dir, base$deconv_input_dir)
 })

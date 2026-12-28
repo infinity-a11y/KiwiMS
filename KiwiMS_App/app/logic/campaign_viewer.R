@@ -37,15 +37,21 @@ box::use(
 
 # The background the viewer is drawn on in the app.
 #
-# Not black any more, and not quite "transparent" either: NGL paints the
-# canvas with this colour through an inline style, and fogs distant atoms
-# towards it. The stylesheet overrides that inline background so the card
-# itself shows through (see _campaign.scss), which leaves this colour doing
-# the one job it still has -- matching the fog to what is actually behind
-# the canvas. --kiwi-surface-solid is that card colour with the gradient
-# already composited in, which is why the token exists.
+# Dark, and the same --kiwi-ink the app's darkest surfaces use, because the
+# viewer no longer sits in a card: it runs to the edges under its toolbar,
+# and a dark stage is what makes a structure read. NGL fogs distant atoms
+# towards this colour, so it has to be the colour actually behind the
+# canvas or the fog greys out against the wrong thing.
+#
+# The residue classes are drawn in the palette's DARK variant against it
+# (residue_colors("dark")) -- the light variant is mixed to sit on white
+# and disappears here.
 #' @export
-VIEWER_BACKGROUND <- "#B3B8B9"
+VIEWER_BACKGROUND <- "#14151f"
+
+# The palette variant the viewers draw their residue classes in.
+#' @export
+VIEWER_THEME <- "dark"
 
 # PNG scale factors of the Quality options, matching the ladder the plot
 # exports use.
@@ -112,14 +118,31 @@ residue_legend <- function(codes, theme = "light") {
 # picture it sits on.
 #' @export
 scheme_legend <- function(reported) {
-  if (is.null(reported) || !length(reported$entries)) {
+  if (is.null(reported)) {
+    return(NULL)
+  }
+  title <- as.character(reported$title %||% "Colour")
+
+  if (identical(as.character(reported$kind %||% ""), "gradient")) {
+    stops <- as.character(unlist(reported$stops))
+    if (length(stops) < 2L) {
+      return(NULL)
+    }
+    return(list(
+      title = title, kind = "gradient", stops = stops,
+      from = as.character(reported$from %||% ""),
+      to = as.character(reported$to %||% "")
+    ))
+  }
+
+  if (!length(reported$entries)) {
     return(NULL)
   }
   entries <- lapply(reported$entries, function(e) {
     list(label = as.character(e$label %||% ""),
          color = as.character(e$color %||% "#000000"))
   })
-  legend_group(as.character(reported$title %||% "Colour"), entries)
+  legend_group(title, entries)
 }
 
 # viewer_legend_ui(): the legend as it is shown over the viewer ----
@@ -127,7 +150,7 @@ scheme_legend <- function(reported) {
 # Styled inline rather than from the stylesheet, because the same markup is
 # prepended to the standalone HTML export, which carries no app CSS.
 #' @export
-viewer_legend_ui <- function(groups) {
+viewer_legend_ui <- function(groups, position = "absolute") {
   groups <- Filter(Negate(is.null), groups)
   if (!length(groups)) {
     return(NULL)
@@ -151,7 +174,8 @@ viewer_legend_ui <- function(groups) {
   shiny$tags$div(
     class = "viewer-legend",
     style = paste(
-      "position:absolute; left:0.6rem; bottom:0.6rem; z-index:5;",
+      sprintf("position:%s;", position),
+      "left:0.6rem; bottom:0.6rem; z-index:5;",
       "padding:0.45rem 0.6rem; border-radius:5px;",
       "background:rgba(255,255,255,0.82);",
       "box-shadow:0 0 0 1px rgba(20,21,31,0.2);",
@@ -163,9 +187,32 @@ viewer_legend_ui <- function(groups) {
         shiny$tags$div(
           style = "font-weight:600; margin-bottom:0.15rem;", g$title
         ),
-        lapply(g$entries, swatch)
+        if (identical(g$kind, "gradient")) gradient_bar(g) else {
+          lapply(g$entries, swatch)
+        }
       )
     })
+  )
+}
+
+# A continuous scheme as the bar it is, with the two ends named under it
+gradient_bar <- function(g) {
+  shiny$tagList(
+    shiny$tags$div(style = sprintf(
+      paste(
+        "height:0.75em; width:100%%; min-width:6.5em; border-radius:2px;",
+        "box-shadow:0 0 0 1px rgba(20,21,31,0.25);",
+        "background:linear-gradient(to right, %s);"
+      ),
+      paste(g$stops, collapse = ", ")
+    )),
+    shiny$tags$div(
+      style = paste(
+        "display:flex; justify-content:space-between; gap:0.6em;",
+        "line-height:1.5; white-space:nowrap;"
+      ),
+      shiny$tags$span(g$from), shiny$tags$span(g$to)
+    )
   )
 }
 
@@ -230,14 +277,21 @@ setup_structure_dl <- function(input, output, session, prefix, widget_id,
       theme <- opt("_dl_theme", "light")
       widget <- entry$build_fn(theme)
       shiny$req(!is.null(widget))
-      legend <- viewer_legend_ui(entry$legend_fn(theme))
+      # The export is a bare page: nothing gives the widget a height, so
+      # NGLVieweROutput's height:100% resolves against nothing and the scene
+      # opens a few pixels tall. This makes the page itself the container.
+      #
+      # The legend is fixed rather than absolute for the same reason -- an
+      # absolute box needs a positioned ancestor, and in a bare document it
+      # had none, so "bottom" was measured against a zero-height wrapper and
+      # put the legend in the top-left corner of the page.
+      widget <- prependContent(widget, shiny$tags$style(shiny$HTML(
+        "html,body{margin:0;height:100%;overflow:hidden;}
+         body>.html-widget{width:100vw !important;height:100vh !important;}"
+      )))
+      legend <- viewer_legend_ui(entry$legend_fn(theme), position = "fixed")
       if (!is.null(legend)) {
-        # position:absolute needs a positioned ancestor; the export is a
-        # bare page, so the legend is given one of its own rather than
-        # floating to the top-left corner of the document.
-        widget <- prependContent(widget, shiny$tags$div(
-          style = "position:relative; height:0;", legend
-        ))
+        widget <- prependContent(widget, legend)
       }
       background <- export_bg_color(theme, transparent = FALSE)
       save_widget_selfcontained(widget, file, background = background)

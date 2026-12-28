@@ -37,8 +37,8 @@
 
 .campaign-target-thumb {
   flex: none;
-  width: 3.5rem;
-  height: 3.5rem;
+  width: 6.5rem;
+  height: 6.5rem;
   object-fit: contain;
 }
 
@@ -72,20 +72,57 @@
 
 // The 3D viewers --------------------------------------------------------
 
-// NGL paints its canvas with an inline background-color and clears the GL
-// buffer at alpha 0, so the colour is CSS and nothing else. Overriding it
-// lets the card show through, which is what makes the viewer part of the
-// page rather than a black window cut into it. The colour NGL was given is
-// still doing a job: it is the fog colour, and it matches the card.
-.viewer-stage canvas {
-  background-color: transparent !important;
+// The viewer takes the tab, with nothing but its toolbar over it: no card,
+// no header, no padding. A structure is the content here, not an
+// illustration beside it, and a card frame only made the stage smaller.
+.viewer-pane {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--kiwi-ink);
 }
 
 // The legend sits over the viewer, so the viewer needs to be the thing it
 // is positioned against.
 .viewer-stage {
   position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
   height: 100%;
+}
+
+// Labels beside their fields rather than above them. Three selects stacked
+// in the viewer toolbar cost a row of the structure each when the label
+// takes its own line, and these labels are two words.
+.field-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+
+  .form-group,
+  .shiny-input-container {
+    margin-bottom: 0;
+  }
+
+  > .shiny-input-container {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: auto;
+  }
+
+  label {
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+
+  // Wide enough to read a target name, not so wide it takes the toolbar
+  select,
+  .form-select {
+    width: auto;
+    min-width: 9rem;
+    max-width: 16rem;
+  }
 }
 
 // Residue classes, one fixed colour each, in a grid rather than a wrapped
@@ -119,10 +156,35 @@
   box-shadow: 0 0 0 1px rgb(20 21 31 / 25%);
 }
 
-// Switches in a toolbar line up with the fields beside them rather than
-// sitting on the baseline of their own label
-.toolbar .form-switch {
-  margin-bottom: 0.35rem;
+// The switches line up with the residue checkboxes beside them, not with
+// the top of the toolbar: both are rows of controls, so both start at the
+// same line.
+.viewer-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  align-self: center;
+
+  .form-switch {
+    margin-bottom: 0;
+  }
+}
+
+.viewer-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-self: center;
+}
+
+// The residue grid is itself centred against them, so the two columns of
+// switches sit opposite the two rows of boxes.
+.viewer-toolbar .residue-picker {
+  align-self: center;
+}
+
+.viewer-toolbar {
+  align-items: center;
 }
 
 // Deconvolution and kinetics in the new-campaign dialog. The native
@@ -143,4 +205,24 @@
   > summary + * {
     padding-top: 0.5rem;
   }
+}
+
+// The deconvolution parameters of the new-campaign dialog, locked until the
+// operator ticks that they are editing them. Locked fields are readable --
+// an operator settling what a campaign is ranked under needs to see the
+// values, just not to change one by catching a scroll wheel over a number.
+.settings-advanced-gate {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+
+  .form-group,
+  .shiny-input-container {
+    margin-bottom: 0;
+  }
+}
+
+.settings-params-adv .settings-param:has(:disabled) {
+  opacity: 0.68;
 }

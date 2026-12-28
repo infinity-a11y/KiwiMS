@@ -43,6 +43,7 @@ box::use(
     renderUI,
     req,
     selectInput,
+    selectizeInput,
     showModal,
     modalDialog,
     modalButton,
@@ -141,6 +142,7 @@ box::use(
     structure_dl_popover,
     viewer_legend_ui,
     VIEWER_BACKGROUND,
+    VIEWER_THEME,
   ],
   app / logic / plot_download[export_bg_color],
   app / logic / help_modal[bind_help],
@@ -361,7 +363,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           textInput(ns("ed_name"), "Name", value = row$name),
           layout_column_wrap(
             width = "200px",
-            selectInput(
+            modal_select(
               ns("ed_role"), "Role",
               choices = c("Primary target" = "primary",
                           "Counter-screen" = "counterscreen"),
@@ -429,25 +431,16 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       row <- selected_target()
       req(row)
 
-      showModal(modalDialog(
-        title = "Remove this target?",
-        size = "m",
-        easyClose = TRUE,
-        div(
-          p(sprintf(
-            "\"%s\" and its candidate sites will be removed.", row$name
-          )),
-          p(class = "small text-muted mb-0", paste(
-            "Plates and experiments that named this target keep their rows",
-            "and their results; only the link to the target is cleared."
-          ))
-        ),
-        footer = tagList(
-          modalButton("Dismiss"),
-          actionButton(ns("confirm_remove_target"), "Remove",
-                       class = "btn-danger")
-        )
-      ))
+      confirm_modal(
+        ns, "confirm_remove_target", "Remove this target?", "Remove",
+        p(sprintf(
+          "\"%s\" and its candidate sites will be removed.", row$name
+        )),
+        p(class = "small text-muted mb-0", paste(
+          "Plates and experiments that named this target keep their rows",
+          "and their results; only the link to the target is cleared."
+        ))
+      )
     })
 
     observeEvent(input$confirm_remove_target, {
@@ -653,14 +646,14 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       pending <- unscored_targets()
       div(
         class = "toolbar",
-        selectInput(
+        inline_field(selectInput(
           ns("sites_target"), "Target",
           choices = c(
             stats::setNames("", "All targets"),
             stats::setNames(as.character(tg$target_id), tg$name)
           ),
           selected = sites_pick() %||% isolate(input$sites_target)
-        ),
+        )),
         if (nrow(pending)) {
           actionButton(
             ns("score_sites"),
@@ -699,23 +692,16 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       if (!nrow(tg) || !sum(tg$residues, na.rm = TRUE)) {
         return(NULL)
       }
-      tagList(
-        if (nrow(unscored_targets())) {
-          status_line("warn", paste(
-            "Some targets carry a structure their cysteines have never",
-            "been scored against."
-          ))
-        },
-        if (sum(tg$scored, na.rm = TRUE)) {
-          status_line("info", paste(
-            "A rank, not a verdict.", score_method(), "scores a cysteine",
-            "from how exposed its thiol is and what surrounds it, both",
-            "measured from one conformation of one structure. A cysteine",
-            "already in a disulfide keeps its measurements and loses its",
-            "score: there is no free thiol for a warhead to reach."
-          ))
-        }
-      )
+      # Only what is true of THIS campaign right now. What the score means
+      # and what it cannot tell you is the same paragraph every time, so it
+      # lives in the tab's help rather than above the table for good.
+      if (!nrow(unscored_targets())) {
+        return(NULL)
+      }
+      status_line("warn", paste(
+        "Some targets carry a structure their cysteines have never",
+        "been scored against."
+      ))
     })
 
     output$residue_table <- renderDT({
@@ -784,22 +770,22 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       found <- structure_list()
       wanted <- structure_pick() %||% isolate(input$structure_target)
       div(
-        class = "toolbar",
-        selectInput(
+        class = "toolbar viewer-toolbar",
+        inline_field(selectInput(
           ns("structure_target"), "Target",
           choices = setNames(found$target_id, found$name),
           selected = wanted
-        ),
-        selectInput(
+        )),
+        inline_field(selectInput(
           ns("structure_style"), "Draw as",
           choices = representation_choices(),
           selected = isolate(input$structure_style)
-        ),
-        selectInput(
+        )),
+        inline_field(selectInput(
           ns("structure_color"), "Color by",
           choices = color_choices(),
           selected = isolate(input$structure_color)
-        ),
+        )),
         residue_picker(
           ns("structure_sites"), isolate(input$structure_sites) %||% "C"
         ),
@@ -830,7 +816,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         style = isolate(input$structure_style) %||% "cartoon",
         scheme = isolate(input$structure_color) %||% "chainname",
         sites = isolate(input$structure_sites) %||% "C",
-        theme = "light",
+        theme = VIEWER_THEME,
         background = VIEWER_BACKGROUND,
         spin = isTRUE(isolate(input$structure_spin))
       )
@@ -879,10 +865,6 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         )
     })
 
-    observeEvent(input$structure_full, {
-      NGLVieweR::NGLVieweR_proxy("structure_view") |>
-        NGLVieweR::updateFullscreen(TRUE)
-    })
 
     # What the colour scheme means is read back from the drawing itself
     # (static/js/structure.js), because NGL picks a chain's colour from its
@@ -902,7 +884,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       structure_scheme(input$structure_view_scheme_legend)
     }, ignoreNULL = FALSE)
 
-    structure_legend <- function(theme = "light") {
+    structure_legend <- function(theme = VIEWER_THEME) {
       list(
         residue_legend(input$structure_sites, theme),
         scheme_legend(structure_scheme())
@@ -944,7 +926,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         }
         Filter(Negate(is.null), structure_legend(theme))
       },
-      colors_fn = site_colors,
+      colors_fn = function(theme) site_colors(theme, input$structure_sites),
       available_fn = function() {
         has_structures() && isTruthy(input$structure_target)
       }
@@ -968,7 +950,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
                     placeholder = "RACA"),
           layout_column_wrap(
             width = "200px",
-            selectInput(
+            modal_select(
               ns("tgt_role"), "Role",
               choices = c("Primary target" = "primary",
                           "Counter-screen" = "counterscreen")
@@ -1251,19 +1233,19 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
       wanted <- compound_pick() %||% isolate(input$compound_pick)
       div(
-        class = "toolbar",
-        selectInput(
+        class = "toolbar viewer-toolbar",
+        inline_field(selectInput(
           ns("compound_pick"), "Compound",
           choices = setNames(cmp$compound_id, cmp$name),
           selected = wanted
-        ),
-        selectInput(
+        )),
+        inline_field(selectInput(
           ns("compound_style"), "Draw as",
           choices = c("Ball and stick" = "ball+stick",
                       "Licorice" = "licorice",
                       "Spacefill" = "spacefill"),
           selected = isolate(input$compound_style) %||% "ball+stick"
-        ),
+        )),
         viewer_switches(ns, "compound"),
         viewer_buttons(ns, "compound")
       )
@@ -1347,10 +1329,6 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         NGLVieweR::updateZoomMove(center = "*", zoom = "*", duration = 600)
     })
 
-    observeEvent(input$compound_full, {
-      NGLVieweR::NGLVieweR_proxy("compound_view") |>
-        NGLVieweR::updateFullscreen(TRUE)
-    })
 
     # A compound is always drawn by element, so its legend is the one NGL
     # reports for that scheme -- carbon, nitrogen, oxygen and whatever else
@@ -1481,7 +1459,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         size = "m",
         easyClose = FALSE,
         div(
-          selectInput(
+          modal_select(
             ns("edit_warhead"), "Warhead",
             choices = warhead_choices(),
             selected = current$warhead[[1]] %||% "other"
@@ -1539,6 +1517,22 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       req(has_campaign())
       row <- selected_compound()
       req(row)
+      confirm_modal(
+        ns, "confirm_remove_compound", "Remove this compound?", "Remove",
+        p(sprintf("\"%s\" will be removed from its library.", row$name)),
+        p(class = "small text-muted mb-0", paste(
+          "Experiments already registered keep their results: a measurement",
+          "stores the compound's name beside the link, so it survives the",
+          "compound being removed."
+        ))
+      )
+    })
+
+    observeEvent(input$confirm_remove_compound, {
+      req(has_campaign())
+      row <- selected_compound()
+      removeModal()
+      req(row)
 
       ok <- tryCatch(
         {
@@ -1556,9 +1550,6 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
     })
 
-    # Removing a whole library is the one destructive action here big enough
-    # to be worth confirming: it takes every compound in it, and an operator
-    # who meant to remove one row would otherwise lose ten thousand.
     observeEvent(input$remove_library, {
       req(has_campaign())
       row <- selected_compound()
@@ -1570,27 +1561,18 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         params = list(as.integer(row$library_id))
       )$n[[1]]
 
-      showModal(modalDialog(
-        title = "Remove this library?",
-        size = "m",
-        easyClose = TRUE,
-        div(
-          p(sprintf(
-            "\"%s\" holds %d compound(s). Removing it removes all of them.",
-            row$library_name %||% "(unnamed)", n
-          )),
-          p(class = "small text-muted mb-0", paste(
-            "Experiments already registered keep their results: a",
-            "measurement stores the compound's name beside the link, so it",
-            "survives the compound being removed."
-          ))
-        ),
-        footer = tagList(
-          modalButton("Dismiss"),
-          actionButton(ns("confirm_remove_library"), "Remove",
-                       class = "btn-danger")
-        )
-      ))
+      confirm_modal(
+        ns, "confirm_remove_library", "Remove this library?", "Remove",
+        p(sprintf(
+          "\"%s\" holds %d compound(s). Removing it removes all of them.",
+          row$library_name %||% "(unnamed)", n
+        )),
+        p(class = "small text-muted mb-0", paste(
+          "Experiments already registered keep their results: a",
+          "measurement stores the compound's name beside the link, so it",
+          "survives the compound being removed."
+        ))
+      )
     })
 
     observeEvent(input$confirm_remove_library, {
@@ -2061,7 +2043,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
                       value = format(Sys.Date(), "%Y-%m-%d")),
             textInput(ns("exp_operator"), "Operator",
                       value = Sys.getenv("USERNAME")),
-            selectInput(
+            modal_select(
               ns("exp_purpose"), "Purpose",
               choices = c("Primary screen" = "primary",
                           "Hit confirmation" = "confirmation",
@@ -2257,6 +2239,25 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     observeEvent(input$remove_experiment, {
       req(has_campaign())
       ex <- selected_experiment()
+      req(!is.null(ex))
+      confirm_modal(
+        ns, "confirm_remove_experiment", "Remove this experiment?", "Remove",
+        p(sprintf(
+          "\"%s\" and every measurement it contributed will be removed.",
+          ex$name[1] %||% "(unnamed)"
+        )),
+        p(class = "small text-muted mb-0", paste(
+          "The campaign's ranking is computed from the experiments in it,",
+          "so removing one changes it. The analysis file it was registered",
+          "from is not touched."
+        ))
+      )
+    })
+
+    observeEvent(input$confirm_remove_experiment, {
+      req(has_campaign())
+      ex <- selected_experiment()
+      removeModal()
       req(!is.null(ex))
       id <- ex$experiment_id[1]
 
@@ -2518,9 +2519,15 @@ site_repr <- function(code) paste0("site_", code)
 
 # The colour of each site representation in a theme, keyed by its name --
 # the form the browser wants for a themed snapshot.
-site_colors <- function(theme = "light") {
+# Only the classes actually ticked. A representation whose selection is
+# "none" still accepts a colour change, and NGL then queues a rebuild for a
+# representation that draws nothing; that rebuild never completes, the
+# stage's task counter never returns to zero, and makeImage() -- which waits
+# on it -- never renders. That is what made the PNG export spin forever.
+site_colors <- function(theme, codes) {
   cols <- residue_colors(theme)
-  setNames(unname(cols), vapply(names(cols), site_repr, character(1)))
+  codes <- intersect(names(cols), as.character(codes))
+  setNames(unname(cols[codes]), vapply(codes, site_repr, character(1)))
 }
 
 # Point the six site representations of an open viewer at the ticked classes
@@ -2566,17 +2573,62 @@ protein_widget <- function(st, style, scheme, sites, theme, background,
   w
 }
 
+# A select inside a modal. Selectize hangs its dropdown inside the input's
+# own container, which the modal body then clips and scrolls -- so a list of
+# warheads opened a second scrollbar inside the first one and the choices
+# below the fold could not be reached. Hanging it on <body> instead takes it
+# out of the modal's overflow entirely, and selectize then flips it above the
+# field when there is no room below.
+modal_select <- function(id, label, choices, selected = NULL) {
+  selectizeInput(
+    id, label, choices = choices, selected = selected,
+    width = "100%",
+    options = list(dropdownParent = "body")
+  )
+}
+
+# confirm_modal(): ask before something that cannot be undone ----
+#
+# Every destructive action in a campaign goes through here, so they all ask
+# the same way and none of them is the one that quietly did not. `id` is the
+# input the confirming button sends on; the caller observes it and does the
+# work there, re-reading the selection rather than trusting what was on
+# screen when the dialog opened.
+confirm_modal <- function(ns, id, title, verb, ...) {
+  showModal(modalDialog(
+    title = title,
+    size = "m",
+    easyClose = TRUE,
+    div(...),
+    footer = tagList(
+      modalButton("Dismiss"),
+      actionButton(ns(id), verb, class = "btn-danger")
+    )
+  ))
+}
+
+# A select whose label sits beside it rather than above it. Three of these
+# stack up in the viewer toolbar, and a label on its own line above each one
+# costs a row of the structure for nothing: the labels are short and the
+# fields are narrow, so they fit on the line together.
+inline_field <- function(...) {
+  div(class = "field-inline", ...)
+}
+
 # The residue classes, each beside the colour it is drawn in. The picker is
 # the legend for anyone who keeps the legend itself switched off, and the
 # grid is what keeps the boxes in columns -- inline checkboxes are as wide
 # as their labels, so Serine and Histidine never line up.
+#
+# No group label: six boxes reading "Cysteine", "Lysine", "Serine" need
+# nothing above them saying they are residues.
 residue_picker <- function(id, selected) {
-  cols <- residue_colors()
+  cols <- residue_colors(VIEWER_THEME)
   codes <- residue_codes()
   div(
     class = "residue-picker",
     checkboxGroupInput(
-      id, "Show residues",
+      id, NULL,
       choiceValues = codes,
       choiceNames = lapply(codes, function(code) {
         tagList(
@@ -2594,23 +2646,23 @@ residue_picker <- function(id, selected) {
 
 viewer_switches <- function(ns, prefix) {
   div(
-    class = "d-flex flex-column justify-content-end",
+    class = "viewer-switches",
     input_switch(ns(paste0(prefix, "_legend")), "Legend", value = TRUE),
     input_switch(ns(paste0(prefix, "_spin")), "Spin", value = FALSE)
   )
 }
 
-# Put the camera back, and fill the screen with the structure. Both are
-# NGL's own, cost a line each, and are the two things anyone reaches for in
-# a viewer this size: the card gives the scene about a quarter of a screen,
-# and a fold is worth more than that.
+# Put the camera back. NGL's own, one line, and the thing anyone reaches for
+# after dragging a structure out of sight.
+#
+# No full-screen button: the viewer now runs to the edges of its tab with
+# nothing but a toolbar over it, so there is no card left for it to escape.
 viewer_buttons <- function(ns, prefix) {
   div(
-    class = "d-flex flex-column justify-content-end gap-1",
+    class = "viewer-buttons",
     actionButton(ns(paste0(prefix, "_reset")), "Reset view",
                  icon = icon("arrows-to-dot")),
-    actionButton(ns(paste0(prefix, "_full")), "Full screen",
-                 icon = icon("expand"))
+    structure_dl_popover(ns, paste0("campaign_", prefix))
   )
 }
 
@@ -2710,11 +2762,7 @@ target_ui <- function(ns) {
     nav_panel(
       "Structure",
       uiOutput(ns("structure_controls")),
-      result_card(
-        ns, "Structure",
-        uiOutput(ns("structure_view_ui"), fill = TRUE),
-        export = structure_dl_popover(ns, "campaign_structure")
-      )
+      uiOutput(ns("structure_view_ui"), fill = TRUE, class = "viewer-pane")
     ),
     nav_panel(
       "Sites",
@@ -2748,11 +2796,7 @@ library_ui <- function(ns) {
     nav_panel(
       "Structure",
       uiOutput(ns("compound_controls")),
-      result_card(
-        ns, "Compound",
-        uiOutput(ns("compound_view_ui"), fill = TRUE),
-        export = structure_dl_popover(ns, "campaign_compound")
-      )
+      uiOutput(ns("compound_view_ui"), fill = TRUE, class = "viewer-pane")
     )
   )
 }

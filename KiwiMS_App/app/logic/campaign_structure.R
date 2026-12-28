@@ -555,7 +555,7 @@ structure_residues <- function(text, format = "pdb") {
 # and this has to run server-side in base R. It is a silhouette, and the
 # Structure tab is one click away for anything more.
 #' @export
-structure_thumbnail <- function(text, format = "pdb", px = 120L) {
+structure_thumbnail <- function(text, format = "pdb", px = 240L) {
   at <- structure_atoms(text, format)
   at <- at[at$name == "CA" & at$res3 %in% names(AA3) &
              is.finite(at$x) & is.finite(at$y) & is.finite(at$z), ,

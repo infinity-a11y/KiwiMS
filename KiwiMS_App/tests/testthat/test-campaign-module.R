@@ -432,9 +432,11 @@ test_that("creating a campaign records the settings it was set up with", {
     session$setInputs(
       new_name = "Setup test",
       new_objective = "",
-      new_peak_tolerance = 7,
-      new_max_multiples = 6,
-      new_hit_preference = "mass",
+      # The dialog is built from the Settings form (settings_form.R), so
+      # the fields carry its ids rather than ids of the campaign's own.
+      settings_peak_tol = 7,
+      settings_max_mult = 6,
+      settings_hit_pref = "mass_error",
       new_auto_apply = TRUE,
       create_campaign = 1
     )
@@ -446,7 +448,7 @@ test_that("creating a campaign records the settings it was set up with", {
     stored <- campaign_settings_read(file)
     expect_equal(stored$peak_tolerance, 7)
     expect_equal(stored$max_multiples, 6)
-    expect_identical(stored$hit_preference, "mass")
+    expect_identical(stored$hit_preference, "mass_error")
     # The rest came from the session rather than from the dialog.
     expect_equal(
       stored$deconv_minmz, get_default_user_settings()$deconv_minmz

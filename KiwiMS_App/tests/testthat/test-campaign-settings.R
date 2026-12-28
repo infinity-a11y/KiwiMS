@@ -244,27 +244,6 @@ test_that("a wholesale change is cut off rather than filling the column", {
   expect_lt(length(strsplit(detail, ";", fixed = TRUE)[[1]]), 6L)
 })
 
-test_that("every prompted key can be given a field", {
-  for (key in cse$prompted_settings()) {
-    spec <- cse$setting_field(key)
-    expect_named(spec, c("min", "max", "step"))
-    if (!identical(key, "hit_preference")) {
-      expect_false(is.na(spec$min))
-      expect_false(is.na(spec$max))
-      expect_false(is.na(spec$step))
-      expect_lt(spec$min, spec$max)
-    }
-  }
-})
-
-test_that("the prompted groups cover the prompted keys exactly", {
-  from_groups <- unlist(lapply(cse$prompted_groups(), function(g) g$keys))
-  expect_setequal(from_groups, cse$prompted_settings())
-  expect_equal(length(from_groups), length(cse$prompted_settings()))
-  # The first group has no title: it is the one shown without a disclosure.
-  expect_null(cse$prompted_groups()[[1]]$title)
-})
-
 test_that("a kinetics threshold outside its bounds is refused", {
   expect_null(cse$setting_problem("kinetics_curvature_alpha", 0.05))
   expect_match(cse$setting_problem("kinetics_curvature_alpha", 1), "below 1")

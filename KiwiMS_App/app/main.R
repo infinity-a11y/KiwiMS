@@ -24,6 +24,8 @@ box::use(
       workspace
     ],
   app / logic / kinetics_fields[kinetics_fields, kinetics_problem],
+  app / logic / settings_form[settings_analysis_sections, settings_form,
+                              settings_read_analysis],
   app / logic / update_check[fetch_remote_version, update_state],
   app / view / campaign_main,
   app / view / campaign_sidebar,
@@ -2220,178 +2222,13 @@ server <- function(id) {
     config_modal_from_conversion <- shiny$reactiveVal(FALSE)
     config_apply_trigger <- shiny$reactiveVal(0L)
 
-    # A settings label with an on-hover explanation, styled like every other
-    # hover tooltip in the app instead of a bespoke CSS-only popup
-    settings_label_tooltip <- function(label, text) {
-      bslib$tooltip(
-        shiny$span(class = "settings-label-tooltip", label),
-        text,
-        placement = "top"
-      )
-    }
-
-    kinetics_input_id <- function(f) paste0("settings_", f$key)
-
-    # A row of the settings modal: `feedback` is the output that says whether
-    # the value is valid, `tip` explains the label on hover
-    settings_row <- function(label, field, feedback = NULL, tip = NULL) {
-      shiny$tags$tr(
-        shiny$tags$td(
-          class = "settings-table-label",
-          if (is.null(tip)) label else settings_label_tooltip(label, tip)
-        ),
-        shiny$tags$td(field),
-        shiny$tags$td(
-          class = "settings-table-feedback",
-          if (!is.null(feedback)) shiny$uiOutput(ns(feedback))
-        )
-      )
-    }
-
-    settings_number <- function(
-      id,
-      label,
-      value,
-      min,
-      max,
-      step,
-      tip = NULL,
-      ...
-    ) {
-      settings_row(
-        label,
-        number_field(ns(id), NULL, value, min, max, step, ...),
-        paste0(id, "_feedback"),
-        tip
-      )
-    }
-
-    # A parameter of the two-column section: what is wrong with its value goes
-    # below the label, where nothing moves for it
-    settings_param <- function(id, label, field, tip = NULL) {
-      shiny$div(
-        class = "settings-param",
-        shiny$span(
-          if (is.null(tip)) label else settings_label_tooltip(label, tip)
-        ),
-        field,
-        shiny$uiOutput(ns(paste0(id, "_feedback")))
-      )
-    }
-
-    settings_param_group <- function(title, ...) {
-      shiny$div(
-        class = "settings-param-group",
-        shiny$div(class = "settings-param-title", title),
-        ...
-      )
-    }
-
-    # A folder to type, paste or pick in the Windows dialog
-    settings_folder <- function(id, value) {
-      shiny$div(
-        class = "file-row",
-        shiny$textInput(
-          ns(id),
-          label = NULL,
-          value = value,
-          placeholder = "Absolute folder path"
-        ),
-        bslib$tooltip(
-          shiny$actionButton(
-            ns(paste0(id, "_browse")),
-            label = NULL,
-            icon = shiny$icon("folder-open"),
-            `aria-label` = "Select folder"
-          ),
-          "Select Folder",
-          placement = "top"
-        )
-      )
-    }
-
-    # Native, so that its list is not cut off by the dialog
-    settings_select <- function(id, choices, selected) {
-      htmltools::tagQuery(
-        shiny$selectInput(
-          ns(id),
-          label = NULL,
-          choices = choices,
-          selected = selected,
-          selectize = FALSE
-        )
-      )$find("select")$addAttrs(
-        # Escape closes the list only, not the dialog
-        onkeydown = "if (event.key === 'Escape' && CSS.supports('selector(:open)') && this.matches(':open')) event.stopPropagation();"
-      )$allTags()
-    }
-
-    # The further UniDec parameters of a group (unidec_params.R)
-    settings_unidec_rows <- function(group, values) {
-      lapply(
-        Filter(function(p) p$group == group, unidec_params),
-        function(p) {
-          id <- paste0("settings_ud_", p$key)
-          field <- if (is.null(p$choices)) {
-            number_field(
-              ns(id),
-              NULL,
-              values[[p$key]],
-              p$min,
-              p$max,
-              p$step,
-              whole = p$whole,
-              optional = TRUE
-            )
-          } else {
-            settings_select(id, p$choices, values[[p$key]])
-          }
-          settings_param(
-            id,
-            p$label,
-            field,
-            sprintf("%s (UniDec: %s)", p$hint, p$key)
-          )
-        }
-      )
-    }
-
-    settings_table <- function(...) {
-      shiny$tags$table(
-        class = "table table-sm table-bordered settings-table",
-        shiny$tags$tbody(...)
-      )
-    }
-
-    settings_reset_button <- function(name) {
-      shiny$actionButton(
-        ns(paste0("reset_", name)),
-        "Reset Section",
-        icon = shiny$icon("rotate-left"),
-        class = "w-100"
-      )
-    }
-
-    # The rows of a section with the button that resets them, in line with the
-    # fields
-    settings_section_table <- function(name, ...) {
-      settings_table(..., settings_row(NULL, settings_reset_button(name)))
-    }
-
-    # A collapsible section
-    settings_section <- function(name, title, body) {
-      body_id <- ns(paste0("settings_", name, "_body"))
-      shiny$tagList(
-        shiny$div(
-          class = "settings-section-header collapsed",
-          `data-bs-toggle` = "collapse",
-          `data-bs-target` = paste0("#", body_id),
-          title,
-          shiny$icon("chevron-down", class = "settings-collapse-icon")
-        ),
-        shiny$div(id = body_id, class = "collapse", body)
-      )
-    }
+    # The field builders of a settings profile, bound to this namespace.
+    # Shared with the dialog that starts a campaign (settings_form.R), so
+    # the two cannot offer different parameters for the same analysis.
+    # Put into this environment under their own names, which is what the
+    # call sites below already use.
+    settings_fields <- settings_form(ns)
+    list2env(settings_fields, environment())
 
     open_settings_modal <- function() {
       us <- read_user_settings()
@@ -2399,23 +2236,6 @@ server <- function(id) {
       unidec_shown <<- unidec
       # The modal opens on the selected profile, whatever was left half typed
       profile_edit(NULL)
-      number <- function(id, label, min, max, step, ...) {
-        input_id <- paste0("settings_", id)
-        settings_param(
-          input_id,
-          label,
-          number_field(
-            ns(input_id),
-            NULL,
-            us[[deconv_param_settings[[id]]]],
-            min,
-            max,
-            step,
-            ...
-          ),
-          deconv_param_hints[[id]]
-        )
-      }
 
       shiny$showModal(shiny$div(
         class = "settings-modal",
@@ -2463,168 +2283,7 @@ server <- function(id) {
               tip = "Keeps the UniDec working files of every sample (<sample>_rawdata.txt and the <sample>_rawdata_unidecfiles folder) in the output folder. Off, the results are kept in the analysis database only."
             )
           ),
-          settings_section(
-            "deconv",
-            "Deconvolution Parameter",
-            shiny$div(
-              class = "settings-params",
-              settings_param_group(
-                "Charge state [z]",
-                number("startz", "Low", 1, 200, 1, whole = TRUE),
-                number("endz", "High", 1, 200, 1, whole = TRUE),
-                settings_unidec_rows("charge", unidec)
-              ),
-              settings_param_group(
-                "Mass range [Da]",
-                number("masslb", "Low", 1, 2000000, 1),
-                number("massub", "High", 1, 2000000, 1),
-                settings_unidec_rows("mass", unidec)
-              ),
-              settings_param_group(
-                "Deconvolution range [m/z]",
-                number("minmz", "Low", 1, 100000, 0.1),
-                number("maxmz", "High", 1, 100000, 0.1),
-                settings_unidec_rows("mz", unidec)
-              ),
-              settings_param_group(
-                "Retention time and data preparation",
-                number(
-                  "time_start",
-                  "Start [min]",
-                  0,
-                  100,
-                  0.05,
-                  optional = TRUE
-                ),
-                number(
-                  "time_end",
-                  "End [min]",
-                  0,
-                  100,
-                  0.05,
-                  optional = TRUE
-                ),
-                settings_unidec_rows("scans", unidec)
-              ),
-              settings_param_group(
-                "Charge assignment",
-                settings_unidec_rows("assignment", unidec)
-              ),
-              settings_param_group(
-                "Resolution and peak shape",
-                number("massbins", "Sample rate [Da]", 0.1, 10, 0.1),
-                settings_unidec_rows("resolution", unidec)
-              ),
-              settings_param_group(
-                "m/z axis and intensities",
-                settings_unidec_rows("preparation", unidec)
-              ),
-              settings_param_group(
-                "Mass spectrum",
-                settings_unidec_rows("spectrum", unidec)
-              ),
-              settings_param_group(
-                "Peak parameters",
-                number(
-                  "peakwindow",
-                  "Detection window [Da]",
-                  1,
-                  500,
-                  1,
-                  whole = TRUE
-                ),
-                settings_param(
-                  "settings_peaknorm",
-                  "Peak normalization",
-                  settings_select(
-                    "settings_peaknorm",
-                    c("None" = 0, "Maximum" = 1, "Sum" = 2),
-                    us$deconv_peaknorm
-                  ),
-                  tip = deconv_param_hints[["peaknorm"]]
-                ),
-                number("peakthresh", "Threshold", 0, 1, 0.01)
-              ),
-              settings_param_group(
-                "UniDec configuration",
-                settings_param(
-                  "settings_conf_file",
-                  "Base configuration",
-                  shiny$fileInput(
-                    ns("settings_conf_file"),
-                    label = NULL,
-                    accept = c(".dat", ".txt"),
-                    buttonLabel = "Upload",
-                    placeholder = "No file"
-                  ),
-                  "Optional UniDec _conf.dat, as UniDec writes it next to its results. Applied as soon as it is uploaded: the advanced parameters it holds are filled in here. The ranges, the peak parameters and the sample rate stay as set here."
-                ),
-                shiny$div(
-                  class = "settings-param",
-                  shiny$div(
-                    class = "settings-param-field",
-                    shiny$uiOutput(ns("settings_conf_file_display"))
-                  )
-                ),
-                shiny$div(
-                  class = "settings-param",
-                  settings_reset_button("deconv")
-                )
-              )
-            )
-          ),
-          settings_section(
-            "conv",
-            "Conversion Parameter",
-            settings_section_table(
-              "conv",
-              settings_number(
-                "settings_peak_tol",
-                "Peak Tolerance [Da]",
-                us$peak_tolerance,
-                min = 0,
-                max = 20,
-                step = 0.1
-              ),
-              settings_number(
-                "settings_max_mult",
-                "Max. Stoichiometry",
-                us$max_multiples,
-                min = 1,
-                max = 20,
-                step = 1,
-                whole = TRUE
-              ),
-              settings_row(
-                "Preferred Assignment",
-                settings_select(
-                  "settings_hit_pref",
-                  hit_preference_choices(),
-                  hit_preference_rule(us$hit_preference)
-                ),
-                "settings_hit_pref_feedback"
-              )
-            )
-          ),
-          settings_section(
-            "kinetics",
-            "Kinetics Parameter",
-            settings_section_table(
-              "kinetics",
-              lapply(kinetics_fields, function(f) {
-                settings_number(
-                  kinetics_input_id(f),
-                  f$label,
-                  us[[f$key]],
-                  f$min,
-                  f$max,
-                  f$step,
-                  f$tip,
-                  whole = f$integer
-                )
-              })
-            )
-          ),
+          settings_analysis_sections(ns, settings_fields, us, unidec),
           footer = shiny$tagList(
             shiny$modalButton("Dismiss"),
             shiny$actionButton(
@@ -3260,29 +2919,18 @@ server <- function(id) {
     # name not in use yet creates that profile and selects it. The fields have
     # passed settings_refused().
     save_settings_fields <- function(profile = NULL) {
-      current <- read_user_settings()
+      # The analysis fields are read by the same code that built them
+      # (settings_form.R), which is also what the new-campaign dialog uses.
+      current <- settings_read_analysis(input, read_user_settings())
       current$deconv_input_dir <- settings_input_path_picked()
       current$deconv_output_dir <- settings_dest_picked()
       current$deconv_keep_raw_output <- isTRUE(input$settings_keep_raw_output)
 
-      # A blank elution time reads as NA, which is stored: an open window
-      for (id in names(deconv_param_settings)) {
-        current[[deconv_param_settings[[id]]]] <-
-          as.numeric(input[[paste0("settings_", id)]])
-      }
       # Only what differs from the base configuration, so that the rest still
       # follows it
       unidec <- entered_unidec()
       base <- unidec_values(conf_values(stored_unidec_conf()$lines))
       current$deconv_unidec <- unidec[!mapply(identical, unidec, base)]
-
-      current$peak_tolerance <- input$settings_peak_tol
-      current$max_multiples <- input$settings_max_mult
-      current$hit_preference <- hit_preference_rule(input$settings_hit_pref)
-
-      for (f in kinetics_fields) {
-        current[[f$key]] <- input[[kinetics_input_id(f)]]
-      }
 
       save_user_settings(current, profile)
       unidec_shown <<- stored_unidec()

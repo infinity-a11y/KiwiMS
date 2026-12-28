@@ -37,3 +37,9 @@ setup/VC_redist.x64.exe
 # (the test files) and tests/edge_cases/fixture/make_fixture.R (the database)
 KiwiMS_App/tests/edge_cases/*/*.csv
 KiwiMS_App/tests/edge_cases/fixture/*.db
+
+# SQLite side files of a campaign or analysis database
+*.kiwicamp-wal
+*.kiwicamp-shm
+*.kiwi-wal
+*.kiwi-shm
