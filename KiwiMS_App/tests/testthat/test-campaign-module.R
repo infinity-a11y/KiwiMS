@@ -114,6 +114,12 @@ fake_conversion_vars <- function(run = NULL) {
   )
 }
 
+# The committed demo campaign: three targets, two libraries, four
+# experiments. Built by dev/seed-campaign.R.
+demo_fixture <- function() {
+  file.path(kiwims_app_root(), "dev", "fixtures", "demo-campaign.kiwicamp")
+}
+
 campaign_vars_for <- function(file, area = "overview") {
   refresh <- shiny::reactiveVal(0L)
   chosen <- shiny::reactiveVal(area)
@@ -589,6 +595,49 @@ test_that("the scores of a structure are saved to the sites", {
         db, "SELECT position FROM target_residue WHERE score IS NOT NULL"
       )
       expect_equal(sort(scored$position), c(4L, 5L))
+    }
+  )
+})
+
+# A plot card's settings menu is only worth having if turning a number in it
+# changes the plot. Each of these maps onto an argument the plot function
+# already takes, so the test drives the module and counts what came out.
+test_that("the result plots honour their settings menus", {
+  skip_if_not(file.exists(demo_fixture()), "demo fixture not built")
+
+  shiny::testServer(
+    campaign_main$server,
+    args = list(campaign_vars = campaign_vars_for(demo_fixture(), "results")),
+    {
+      session$setInputs(section = "Ranking")
+
+      named <- function(n) {
+        session$setInputs(kinact_label_n = n)
+        built <- plotly::plotly_build(build_kinact_ki())
+        pts <- Filter(function(tr) identical(tr$mode, "markers+text"),
+                      built$x$data)
+        sum(vapply(pts, function(tr) sum(nzchar(tr$text %||% "")), integer(1)))
+      }
+      expect_equal(named(5), 5)
+      expect_equal(named(12), 12)
+
+      series <- function(n) {
+        session$setInputs(replicate_top_n = n)
+        built <- plotly::plotly_build(build_replicate())
+        length(Filter(function(tr) isTRUE(tr$showlegend %||% TRUE),
+                      built$x$data))
+      }
+      expect_lte(series(6), 6)
+      expect_gt(series(20), 6)
+
+      # A compound shown in the ranking is a bar; fewer asked for, fewer bars
+      bars <- function(n) {
+        session$setInputs(rank_top_n = n)
+        built <- plotly::plotly_build(build_rank())
+        max(vapply(built$x$data, function(tr) length(tr$y %||% 0), integer(1)))
+      }
+      expect_lte(bars(8), 8)
+      expect_gt(bars(25), 8)
     }
   )
 })

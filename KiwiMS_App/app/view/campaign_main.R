@@ -144,7 +144,7 @@ box::use(
     VIEWER_BACKGROUND,
     VIEWER_THEME,
   ],
-  app / logic / plot_download[export_bg_color],
+  app / logic / plot_download[export_bg_color, plot_dl_popover, setup_plot_dl],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[campaign_help],
   app / logic / logging[write_log],
@@ -1934,10 +1934,61 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       plain_table(show)
     })
 
-    output$rank_plot <- renderPlotly(rank_plot(ranking()))
-    output$kinact_ki_plot <- renderPlotly(kinact_ki_plot(ranking()))
-    output$coverage_plot <- renderPlotly(coverage_plot(fits()))
-    output$replicate_plot <- renderPlotly(replicate_plot(fits()))
+    # One builder per plot, taking the theme, so that what is drawn on
+    # screen and what an export writes come from the same call. The counts
+    # come from each card's settings menu and fall back to the plot
+    # function's own default when the menu has never been opened.
+    count <- function(id, fallback) {
+      value <- input[[id]]
+      if (!length(value) || is.na(value[1])) fallback else as.integer(value[1])
+    }
+
+    build_rank <- function(theme = "light") {
+      rank_plot(ranking(), theme, top_n = count("rank_top_n", 30L))
+    }
+    build_kinact_ki <- function(theme = "light") {
+      kinact_ki_plot(ranking(), theme,
+                     label_n = count("kinact_label_n", 15L))
+    }
+    build_coverage <- function(theme = "light") {
+      coverage_plot(fits(), theme,
+                    max_compounds = count("coverage_max", 60L))
+    }
+    build_replicate <- function(theme = "light") {
+      replicate_plot(fits(), theme,
+                     min_experiments = count("replicate_min", 2L),
+                     top_n = count("replicate_top_n", 25L))
+    }
+
+    output$rank_plot <- renderPlotly(build_rank())
+    output$kinact_ki_plot <- renderPlotly(build_kinact_ki())
+    output$coverage_plot <- renderPlotly(build_coverage())
+    output$replicate_plot <- renderPlotly(build_replicate())
+
+    # The campaign's name leads every export, so a file dropped beside one
+    # from another campaign still says which it came from.
+    plot_file <- function(what) {
+      info <- campaign_info(path())
+      safe_name(paste(info$name %||% "Campaign", what))
+    }
+    for (spec in list(
+      list(prefix = "rank", build = build_rank, what = "Ranking"),
+      list(prefix = "kinact_ki", build = build_kinact_ki,
+           what = "Reactivity vs Affinity"),
+      list(prefix = "coverage", build = build_coverage, what = "Coverage"),
+      list(prefix = "replicate", build = build_replicate,
+           what = "Repeated Measurements")
+    )) {
+      local({
+        this <- spec
+        setup_plot_dl(
+          input, output, session, this$prefix,
+          build_fn = function(theme) this$build(theme),
+          filename_fn = function() plot_file(this$what),
+          available_fn = function() has_campaign() && nrow(fits()) > 0L
+        )
+      })
+    }
 
     output$experiment_table <- renderDT({
       req(has_campaign())
@@ -2479,8 +2530,29 @@ table_fill <- function(ns, id) {
   )
 }
 
-plot_fill <- function(ns, title, id) {
-  result_card(ns, title, plotlyOutput(ns(id), height = "100%"))
+# A result plot in the card every other plot in the app sits in: an export
+# menu and, where the plot has anything worth turning, a settings menu.
+# `prefix` is what setup_plot_dl() registers the export under, and the plot
+# output is <prefix>_plot, which is the convention that helper already uses.
+plot_fill <- function(ns, title, prefix, settings = NULL) {
+  result_card(
+    ns, title,
+    plotlyOutput(ns(paste0(prefix, "_plot")), height = "100%"),
+    settings = settings,
+    export = plot_dl_popover(ns, prefix)
+  )
+}
+
+# How many of something a plot shows. Every one of these is an argument the
+# plot function already takes, because a setting that is not one is a
+# setting that cannot be honoured.
+plot_count_setting <- function(ns, id, label, value, min, max, step,
+                               help = NULL) {
+  tagList(
+    numericInput(ns(id), label, value = value, min = min, max = max,
+                 step = step),
+    if (!is.null(help)) div(class = "small text-muted", help)
+  )
 }
 
 # In place of what is not there yet: an empty campaign is the normal first
@@ -2844,16 +2916,46 @@ results_ui <- function(ns) {
       "Potency",
       card_grid(
         col_widths = c(6, 6),
-        plot_fill(ns, span("Compounds by", ratio), "rank_plot"),
-        plot_fill(ns, "Reactivity vs. Affinity", "kinact_ki_plot")
+        plot_fill(
+          ns, span("Compounds by", ratio), "rank",
+          settings = plot_count_setting(
+            ns, "rank_top_n", "Compounds shown", 30, 5, 200, 5,
+            "The strongest first."
+          )
+        ),
+        plot_fill(
+          ns, "Reactivity vs. Affinity", "kinact_ki",
+          settings = plot_count_setting(
+            ns, "kinact_label_n", "Compounds named", 15, 0, 100, 5,
+            "The rest stay on the plot and answer on hover."
+          )
+        )
       )
     ),
     nav_panel(
       "Coverage",
       card_grid(
         col_widths = c(6, 6),
-        plot_fill(ns, "Compounds Tested", "coverage_plot"),
-        plot_fill(ns, "Repeated Measurements", "replicate_plot")
+        plot_fill(
+          ns, "Compounds Tested", "coverage",
+          settings = plot_count_setting(
+            ns, "coverage_max", "Rows shown", 60, 10, 400, 10,
+            "One row per compound and target."
+          )
+        ),
+        plot_fill(
+          ns, "Repeated Measurements", "replicate",
+          settings = tagList(
+            plot_count_setting(
+              ns, "replicate_top_n", "Series shown", 25, 5, 200, 5,
+              "Widest spread first."
+            ),
+            plot_count_setting(
+              ns, "replicate_min", "Least repeats", 2, 2, 20, 1,
+              "A series measured fewer times than this is left out."
+            )
+          )
+        )
       )
     ),
     nav_panel(
