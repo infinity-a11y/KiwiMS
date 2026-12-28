@@ -229,6 +229,14 @@ ui <- function(id) {
           });
         }
 
+        // Sets the Included boxes of the Per-Concentration Fits table
+        Shiny.addCustomMessageHandler('kiwi-check-rows', function(checked) {
+          checked.forEach(function(on, i) {
+            var box = document.getElementById('checkb_7_' + (i + 1));
+            if (box) box.checked = on;
+          });
+        });
+
         Shiny.addCustomMessageHandler('kiwiMS_attachHeatmapClicks', function(msg) {
           var inputId = msg.inputId;
 
@@ -2342,7 +2350,8 @@ server <- function(
     kobs_result_raw <- shiny::reactiveVal()
 
     # Concentration ticks not yet applied: rapid clicks in the Per-Concentration
-    # Fits table collect here and refit once the clicking pauses
+    # Fits table collect here and refit once the clicking pauses. A list(select,
+    # at): the time tells the same ticks, set again after a refusal, apart.
     kobs_selection_pending <- shiny::reactiveVal(NULL)
     kobs_selection_settled <- shiny::debounce(kobs_selection_pending, 600)
 
@@ -4815,7 +4824,7 @@ server <- function(
                 # Preserve the current exclusions across a re-render (e.g. when
                 # the displayed unit changes), including ticks not yet applied
                 included <- shiny::isolate(
-                  kobs_selection_pending() %||%
+                  kobs_selection_pending()$select %||%
                     conversion_vars$select_concentration
                 )
                 included <- if (is.null(included)) {
@@ -7205,7 +7214,7 @@ server <- function(
         shiny::req(!is.null(edited_conc), !is.na(edited_conc))
 
         # Build on the ticks still waiting to be applied, if any
-        select <- kobs_selection_pending() %||%
+        select <- kobs_selection_pending()$select %||%
           conversion_vars$select_concentration
 
         # Expand the selection if this concentration is not yet tracked
@@ -7216,86 +7225,115 @@ server <- function(
         }
 
         select[edited_conc] <- input[["kobs_result_cell_edit"]]$value
-        kobs_selection_pending(select)
+        kobs_selection_pending(list(select = select, at = Sys.time()))
       },
       ignoreInit = TRUE,
       label = "Concentration Selection Tick"
     )
 
+    # Refit the kinetics of the picked complex on the ticked concentrations.
+    # NULL when none of them could be fitted.
+    refit_concentrations <- function(select) {
+      result_list <- kinetics_result_list()
+      units <- conversion_vars$units
+
+      # Transformed units argument
+      units_adapt <- c(
+        Concentration = gsub(".*\\[(.+)\\].*", "\\1", units[["Concentration"]]),
+        Time = gsub(".*\\[(.+)\\].*", "\\1", units[["Time"]])
+      )
+
+      result_list$binding_kobs_result <- add_kobs_binding_result(
+        result_list$kinetics_hits %||% result_list$hits_summary,
+        concentrations_select = names(select)[which(select)],
+        units = units_adapt,
+        conc_time = units
+      )
+      if (nrow(result_list$binding_kobs_result$kobs_result_table) == 0) {
+        return(NULL)
+      }
+
+      result_list$kinact_ki_result <- add_kinact_ki_result(
+        result_list,
+        units = units_adapt,
+        settings = result_list$settings$kinetics
+      )
+      result_list
+    }
+
+    # Everything of the Binding tab that follows the ticks
+    kinetics_outputs <- c(
+      "binding_plot",
+      "kobs_plot",
+      "kinact",
+      "Ki",
+      "Kinact_Ki"
+    )
+
     shiny::observeEvent(
       kobs_selection_settled(),
       {
-        select <- kobs_selection_settled()
+        select <- kobs_selection_settled()$select
+        applied <- conversion_vars$select_concentration
         kobs_selection_pending(NULL)
 
         # Ticked back to the applied selection: nothing to refit
-        if (identical(select, conversion_vars$select_concentration)) {
+        if (identical(select, applied)) {
           return(NULL)
         }
 
-        # Apply changes to included concentrations
+        # A selection that cannot be fitted is taken back in the table, whose
+        # ticks always say what the cards and plots show
+        refuse <- function(message) {
+          shinyWidgets::show_toast(message, type = "warning", timer = 3000)
+          rows <- rownames(
+            kinetics_result_list()$binding_kobs_result$kobs_result_table
+          )
+          session$sendCustomMessage(
+            "kiwi-check-rows",
+            as.list(!(unname(applied[rows]) %in% FALSE))
+          )
+        }
+
+        if (sum(select) < 3) {
+          refuse("≥ 3 concentrations needed")
+          return(NULL)
+        }
+
+        # With all of them the results are those of the run
+        result_list <- NULL
+        if (!all(select)) {
+          # The refit takes seconds. Both messages leave at once, unlike those
+          # of shinyjs, which wait for the end of this observer: the page is
+          # held (static/js/hold.js) and all outputs show their spinner from
+          # here on, not one by one as Shiny gets to them.
+          session$sendCustomMessage("kiwi-hold", list(name = "kinetics"))
+          lapply(kinetics_outputs, shinycssloaders::showSpinner)
+
+          result_list <- tryCatch(
+            refit_concentrations(select),
+            error = function(e) {
+              write_log(
+                paste("Refit of the kinetics failed:", conditionMessage(e)),
+                level = "ERROR"
+              )
+              NULL
+            }
+          )
+          if (is.null(result_list)) {
+            lapply(kinetics_outputs, shinycssloaders::hideSpinner)
+            refuse("These concentrations could not be fitted")
+            return(NULL)
+          }
+        }
+
+        # Set together, once the refit is there: what reads only one of them
+        # would otherwise be redrawn ahead of the rest
         conversion_vars$select_concentration <- select
-
-        # Check number of selected concentrations
-        if (sum(conversion_vars$select_concentration) < 3) {
-          shinyWidgets::show_toast(
-            "≥ 3 concentrations needed",
-            type = "warning",
-            timer = 3000
-          )
-
-          # Dont apply changes
-          return(NULL)
-        }
-
-        # Recalculate result object according to included concentrations, on
-        # the samples of the picked complex
-        result_list <- kinetics_result_list()
-        shiny::req(result_list)
-
-        # Transformed units argument
-        units_adapt <- c(
-          Concentration = gsub(
-            ".*\\[(.+)\\].*",
-            "\\1",
-            conversion_vars$units[["Concentration"]]
-          ),
-          Time = gsub(".*\\[(.+)\\].*", "\\1", conversion_vars$units[["Time"]])
-        )
-
-        # Add binding/kobs results to result list
-        result_list$binding_kobs_result <- add_kobs_binding_result(
-          result_list$kinetics_hits %||% result_list$hits_summary,
-          concentrations_select = names(
-            conversion_vars$select_concentration
-          )[which(conversion_vars$select_concentration)],
-          units = units_adapt,
-          conc_time = conversion_vars$units
-        )
-
-        # None of the remaining concentrations could be fitted — keep the
-        # previous results instead of replacing them with empty tables
-        if (nrow(result_list$binding_kobs_result$kobs_result_table) == 0) {
-          shinyWidgets::show_toast(
-            "No concentration could be fitted",
-            type = "warning",
-            timer = 3000
-          )
-          return(NULL)
-        }
-
-        # Add kinact/KI results to result list
-        result_list$kinact_ki_result <- add_kinact_ki_result(
-          result_list,
-          units = units_adapt,
-          settings = result_list$settings$kinetics
-        )
-
-        # Assign modified results to reactive variable
         conversion_vars$modified_results <- result_list
       },
       ignoreInit = TRUE,
-      label = "Deconvolution Results Transfer"
+      label = "Concentration Selection Refit"
     )
 
     # Report ----

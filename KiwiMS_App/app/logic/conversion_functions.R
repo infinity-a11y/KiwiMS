@@ -13213,7 +13213,9 @@ render_hits_table <- function(
   return(hits_datatable)
 }
 
-# Define JS to fetch checkbox inputs from table
+# Define JS to fetch checkbox inputs from table. Runs at every render of the
+# table, so it replaces the handler of the one before. Sent as an event: a box
+# the server set back is ticked to the same value again.
 #' @export
 js_code_gen <- function(dtid, cols, ns = identity) {
   code <- vector("list", length(cols))
@@ -13221,7 +13223,8 @@ js_code_gen <- function(dtid, cols, ns = identity) {
     col <- cols[i]
     code[[i]] <- c(
       sprintf(
-        "$('body').on('click', '[id^=checkb_%d_]', function() {",
+        "$('body').off('click.%1$s_%2$d').on('click.%1$s_%2$d', '[id^=checkb_%2$d_]', function() {",
+        dtid,
         col
       ),
       "  var id = this.getAttribute('id');",
@@ -13229,7 +13232,7 @@ js_code_gen <- function(dtid, cols, ns = identity) {
       "  var value = $(this).prop('checked');",
       sprintf("  var info = [{row: i, col: %d, value: value}];", col),
       sprintf(
-        "  Shiny.setInputValue('%s', info);",
+        "  Shiny.setInputValue('%s', info, {priority: 'event'});",
         ns(sprintf("%s_cell_edit:DT.cellInfo", dtid))
       ),
       "});"
