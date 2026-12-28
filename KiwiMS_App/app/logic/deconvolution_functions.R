@@ -3293,16 +3293,12 @@ decon_log_reader <- function() {
 # closing WAL cleanup switches the database out of WAL mode, which needs it to
 # be the only connection, and an idle reader in the UI would make it fail.
 #
-# Returns list(failed, done, engine_ready, complete); on any error the same
-# "nothing yet" values the single helpers return.
+# Returns list(failed, done, engine_ready, complete), or NULL when the database
+# could not be read (locked by the run's writes, not created yet). That is not
+# "nothing done": taken for it, the progress fell back to "Initializing" at 0 %
+# in the middle of a run (KIWI-202).
 #' @export
 decon_poll_status <- function(db_path, samples = NULL) {
-  none <- list(
-    failed = character(0),
-    done = 0L,
-    engine_ready = FALSE,
-    complete = FALSE
-  )
   tryCatch(
     {
       # synchronous = NULL: see decon_engine_ready()
@@ -3314,9 +3310,12 @@ decon_poll_status <- function(db_path, samples = NULL) {
       )
       on.exit(DBI::dbDisconnect(con), add = TRUE)
       tables <- DBI::dbListTables(con)
-      out <- none
-      out$engine_ready <- "engine_ready" %in% tables
-      out$complete <- "completed" %in% tables
+      out <- list(
+        failed = character(0),
+        done = 0L,
+        engine_ready = "engine_ready" %in% tables,
+        complete = "completed" %in% tables
+      )
       if ("status" %in% tables) {
         out$failed <- DBI::dbGetQuery(
           con,
@@ -3341,7 +3340,7 @@ decon_poll_status <- function(db_path, samples = NULL) {
       }
       out
     },
-    error = function(e) none
+    error = function(e) NULL
   )
 }
 

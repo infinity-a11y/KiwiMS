@@ -196,12 +196,20 @@ test_that("decon_poll_status reads what the single helpers read, in one go", {
   expect_true(decon_poll_status(db)$complete)
 })
 
-test_that("decon_poll_status reports nothing yet for a missing database", {
-  poll <- decon_poll_status(file.path(tempdir(), "no_such_run.db"), "a")
-  expect_equal(poll$done, 0L)
-  expect_equal(poll$failed, character(0))
-  expect_false(poll$complete)
-  expect_false(poll$engine_ready)
+test_that("decon_poll_status tells an unreadable database from an empty one", {
+  expect_null(decon_poll_status(file.path(tempdir(), "no_such_run.db"), "a"))
+
+  # Locked by a writer: no reading, not "0 done"
+  db <- make_status_db(
+    withr::local_tempfile(fileext = ".db"),
+    status_row("a", "done")
+  )
+  con <- DBI::dbConnect(RSQLite::SQLite(), db)
+  withr::defer(DBI::dbDisconnect(con))
+  DBI::dbExecute(con, "BEGIN EXCLUSIVE")
+  expect_null(decon_poll_status(db, "a"))
+  DBI::dbExecute(con, "COMMIT")
+  expect_equal(decon_poll_status(db, "a")$done, 1L)
 })
 
 test_that("decon_samples_with_state scopes to the requested samples and state", {

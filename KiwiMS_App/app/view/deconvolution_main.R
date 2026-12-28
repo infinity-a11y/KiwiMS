@@ -1620,6 +1620,14 @@ server <- function(
       }
 
       #### Progress tracking observer ----
+      # What the last readable poll said, kept over one that could not read the
+      # database. A page reloaded during the run starts from what it had.
+      last_poll <- list(
+        failed = character(0),
+        done = shiny$isolate(reactVars$current_total_files),
+        engine_ready = FALSE,
+        complete = FALSE
+      )
       reactVars$progress_observer <- shiny$observe({
         shiny$invalidateLater(1000)
 
@@ -1634,7 +1642,8 @@ server <- function(
           # One read-only connection for the whole poll (see
           # decon_poll_status())
           message("Checking progress at: ", Sys.time())
-          poll <- decon_poll_status(db_pth, current_base_names)
+          poll <- decon_poll_status(db_pth, current_base_names) %||% last_poll
+          last_poll <<- poll
           message("Done count from DB: ", poll$done)
           failed_in_db <- poll$failed
           newly_failed <- setdiff(
