@@ -1783,6 +1783,27 @@ ui <- function(id) {
       });
     "
     )),
+    # Tab goes from field to field in the settings. bslib gives every tooltip
+    # trigger a tabindex="0" as it enters the page, which made each label with a
+    # hint a stop of its own (KIWI-203). The hint describes the field instead.
+    shiny$tags$script(shiny$HTML(
+      "
+      $(document).on('shown.bs.modal', '.settings-modal', function() {
+        this.querySelectorAll('.settings-label-tooltip')
+          .forEach(function(el) {
+            el.tabIndex = -1;
+            var tip = el.closest('bslib-tooltip');
+            tip = tip && tip.firstElementChild; // bslib keeps the text there
+            var cell = el.closest('td, .settings-param > span');
+            cell = cell && cell.nextElementSibling;
+            var field = cell && cell.querySelector('input, select');
+            if (tip && field) {
+              field.setAttribute('aria-description', tip.textContent.trim());
+            }
+          });
+      });
+    "
+    )),
     # Hover hints written into HTML strings (table cells, value cards) carry
     # a title attribute. Marked with data-bs-toggle="tooltip" they get the same
     # Bootstrap tooltip as every bslib::tooltip() instead of the browser's own.
