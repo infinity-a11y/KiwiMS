@@ -31,6 +31,19 @@
   }
 }
 
+// Over a plot, the overlay follows the plot's own box. Waiter gives it the
+// size in whole pixels instead, which can be a fraction more than the card has
+// room for: scrollbars then flash whenever the plot is redrawn.
+.html-widget-output:has(> .waiter-overlay) {
+  contain: layout; // anchors the overlay; waiter may have set position: static
+}
+
+.html-widget-output > .waiter-overlay {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
 .waver > div {
   background-color: var(--kiwi-violet);
 }
