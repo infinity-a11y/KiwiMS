@@ -13,7 +13,9 @@
 # it rather than erroring or showing a blank card.
 
 box::use(
-  bslib[as_fill_item, card, card_body, layout_column_wrap, nav_panel],
+  base64enc[dataURI],
+  bslib[as_fill_item, card, card_body, input_switch, layout_column_wrap,
+        nav_panel, nav_select],
   DT[DTOutput, datatable, renderDT],
   NGLVieweR,
   plotly[plotlyOutput, renderPlotly],
@@ -21,12 +23,14 @@ box::use(
     actionButton,
     checkboxGroupInput,
     checkboxInput,
+    debounce,
     div,
     downloadButton,
     downloadHandler,
     fileInput,
     h5,
     icon,
+    img,
     isolate,
     isTruthy,
     moduleServer,
@@ -44,7 +48,10 @@ box::use(
     modalButton,
     removeModal,
     span,
+    tabPanel,
+    tabsetPanel,
     tagList,
+    tags,
     textInput,
     textAreaInput,
     uiOutput,
@@ -57,7 +64,7 @@ box::use(
   app /
     logic /
     campaign_db[app_version, campaign_counts, campaign_info, campaign_query,
-                with_campaign_tx],
+                log_campaign_event, with_campaign_tx],
   app / logic / campaign_chem[warhead_choices],
   app /
     logic /
@@ -108,22 +115,37 @@ box::use(
     campaign_settings_write,
     has_campaign_settings,
     setting_label,
+    settings_change_detail,
+    settings_parse,
+    settings_snapshot,
   ],
   app / logic / campaign_sheet[plate_sheet_html],
   app / logic / campaign_structure[
     color_choices,
     read_structure_upload,
     representation_choices,
-    residue_choices,
-    residue_selection,
+    residue_codes,
+    residue_colors,
+    residue_label,
+    residue_sele,
     structure_accept,
     structure_targets,
     structure_text,
+    target_thumbnail,
   ],
+  app / logic / campaign_viewer[
+    ask_scheme_legend,
+    residue_legend,
+    scheme_legend,
+    setup_structure_dl,
+    structure_dl_popover,
+    viewer_legend_ui,
+    VIEWER_BACKGROUND,
+  ],
+  app / logic / plot_download[export_bg_color],
   app / logic / help_modal[bind_help],
   app / logic / help_pages[campaign_help],
   app / logic / logging[write_log],
-  app / logic / palette[dark_background],
   app / logic / ui_components[
     card_grid,
     help_button,
@@ -361,7 +383,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ))
         ),
         footer = tagList(
-          modalButton("Cancel"),
+          modalButton("Dismiss"),
           actionButton(ns("save_target_edit"), "Save", class = "btn-primary")
         )
       ))
@@ -421,7 +443,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ))
         ),
         footer = tagList(
-          modalButton("Cancel"),
+          modalButton("Dismiss"),
           actionButton(ns("confirm_remove_target"), "Remove",
                        class = "btn-danger")
         )
@@ -467,10 +489,15 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         seq_txt <- row$sequence
         n_cys <- if (isTruthy(seq_txt)) count_residues(seq_txt, "C") else NA
         mass <- if (isTruthy(seq_txt)) sequence_mass(seq_txt) else NA_real_
+        drawable <- length(row$structure[[1]]) > 0L
 
         div(
           class = "campaign-target",
-          h5(row$name),
+          div(
+            class = "campaign-target-head",
+            h5(row$name),
+            if (drawable) target_thumb(path(), row$target_id)
+          ),
           div(
             class = "info-rows",
             fact("Role", row$role),
@@ -486,164 +513,240 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           if (isTruthy(seq_txt) && !is.na(mass) &&
                 isTruthy(row$declared_masses)) {
             mass_note(mass, row$declared_masses)
-          }
+          },
+          # Straight from the card to the two views that are about this one
+          # target, with it already chosen there. Without them, finding a
+          # target's sites means opening a tab and picking it out of a list
+          # it is already named in, one card above.
+          div(
+            class = "campaign-target-jump",
+            jump_button(ns, "goto_structure", row$target_id,
+                        "Structure", "cube", enabled = drawable),
+            jump_button(ns, "goto_sites", row$target_id, "Sites", "list-ul")
+          )
         )
       })
+    })
+
+    observeEvent(input$goto_structure, {
+      id <- suppressWarnings(as.integer(input$goto_structure))
+      req(length(id) == 1L, !is.na(id))
+      found <- structure_list()
+      if (is.null(found) || !id %in% found$target_id) {
+        toast_warn("That target has no structure stored.")
+        return()
+      }
+      structure_pick(as.character(id))
+      nav_select("section", "Structure", session = session)
+    })
+
+    observeEvent(input$goto_sites, {
+      id <- suppressWarnings(as.integer(input$goto_sites))
+      req(length(id) == 1L, !is.na(id))
+      sites_pick(as.character(id))
+      nav_select("section", "Sites", session = session)
+    })
+
+    # A pick is a one-shot. Once the dropdown carries it the operator owns
+    # the dropdown again, and a later redraw must not drag it back.
+    observeEvent(input$structure_target, {
+      if (identical(input$structure_target, structure_pick())) {
+        structure_pick(NULL)
+      }
+    })
+    observeEvent(input$sites_target, {
+      if (identical(input$sites_target, sites_pick())) {
+        sites_pick(NULL)
+      }
+    })
+    observeEvent(input$compound_pick, {
+      if (identical(input$compound_pick, compound_pick())) {
+        compound_pick(NULL)
+      }
+    })
+
+    # ---- Sites ------------------------------------------------------------
+    #
+    # Candidate sites and their ligandability are one thing seen twice: a
+    # residue on a target. The sequence says which residues could take a
+    # warhead at all, the structure says which of the cysteines among them a
+    # warhead could actually reach, and both are columns of the same row. So
+    # there is one table, filtered by target, ranked by score.
+    #
+    # Scoring runs when the target is added rather than from a button here.
+    # A campaign that has a structure has no reason to want its cysteines
+    # unranked, and nobody should have to discover that a second step
+    # exists. The button appears only where there is genuinely something to
+    # do: a target carrying a structure whose cysteines have never been
+    # scored, which now means a campaign started before this was automatic.
+
+    # Which target the Sites table is filtered to, aimed from a target card
+    # before this tab has ever been opened.
+    sites_pick <- reactiveVal(NULL)
+
+    sites_targets <- reactive({
+      req(has_campaign())
+      tick()
+      campaign_query(
+        path(),
+        "SELECT t.target_id, t.name,
+                COUNT(r.residue_id) AS residues,
+                SUM(CASE WHEN r.score_method IS NOT NULL THEN 1 ELSE 0 END)
+                  AS scored,
+                SUM(CASE WHEN r.aa = 'C' THEN 1 ELSE 0 END) AS cysteines,
+                CASE WHEN LENGTH(t.structure) > 0 THEN 1 ELSE 0 END
+                  AS has_structure
+           FROM target t LEFT JOIN target_residue r USING (target_id)
+          GROUP BY t.target_id, t.name, t.role, t.structure
+          ORDER BY t.role, t.name"
+      )
+    })
+
+    unscored_targets <- reactive({
+      tg <- sites_targets()
+      if (!nrow(tg)) {
+        return(tg)
+      }
+      tg[tg$has_structure == 1L & tg$cysteines > 0L & tg$scored == 0L, ,
+         drop = FALSE]
+    })
+
+    # score_target(): rank one target's cysteines and write them to Sites ----
+    #
+    # Quiet by default: this runs unattended the moment a target is added,
+    # and a structure that cannot be scored is not a reason to interrupt
+    # somebody who has just finished a dialog. The agreement figure comes
+    # back with it, because it is the one number that says whether the rest
+    # can be trusted -- it is how much of the structure the sequence
+    # explains, and a low one means the file is a different protein.
+    score_target <- function(target_id, quiet = TRUE) {
+      fail <- function(e) {
+        if (!quiet) {
+          toast_error(conditionMessage(e))
+        }
+        NULL
+      }
+      found <- tryCatch(
+        target_ligandability(path(), as.integer(target_id)),
+        error = fail
+      )
+      if (is.null(found) || !nrow(found)) {
+        return(list(written = 0L, agreement = NA_real_, cysteines = 0L))
+      }
+      written <- tryCatch(
+        store_ligandability(path(), as.integer(target_id), found),
+        error = fail
+      )
+      list(
+        written = as.integer(written %||% 0L),
+        agreement = suppressWarnings(min(found$agreement, na.rm = TRUE)),
+        cysteines = nrow(found)
+      )
+    }
+
+    output$sites_controls <- renderUI({
+      req(has_campaign())
+      tg <- sites_targets()
+      if (!nrow(tg) || !sum(tg$residues, na.rm = TRUE)) {
+        return(NULL)
+      }
+      pending <- unscored_targets()
+      div(
+        class = "toolbar",
+        selectInput(
+          ns("sites_target"), "Target",
+          choices = c(
+            stats::setNames("", "All targets"),
+            stats::setNames(as.character(tg$target_id), tg$name)
+          ),
+          selected = sites_pick() %||% isolate(input$sites_target)
+        ),
+        if (nrow(pending)) {
+          actionButton(
+            ns("score_sites"),
+            sprintf("Score %d structure%s", nrow(pending),
+                    if (nrow(pending) == 1L) "" else "s"),
+            icon = icon("flask"), class = "btn-primary"
+          )
+        }
+      )
+    })
+
+    observeEvent(input$score_sites, {
+      pending <- unscored_targets()
+      req(nrow(pending))
+      written <- sum(vapply(
+        pending$target_id,
+        function(id) score_target(id, quiet = FALSE)$written,
+        integer(1)
+      ))
+      bump()
+      if (!written) {
+        toast_warn(paste(
+          "No site matched. A structure's residues have to appear in the",
+          "sequence its target was given."
+        ))
+      } else {
+        toast_ok(sprintf("%d site%s scored.", written,
+                         if (written == 1L) "" else "s"))
+      }
+    })
+
+    output$sites_note <- renderUI({
+      req(has_campaign())
+      tick()
+      tg <- sites_targets()
+      if (!nrow(tg) || !sum(tg$residues, na.rm = TRUE)) {
+        return(NULL)
+      }
+      tagList(
+        if (nrow(unscored_targets())) {
+          status_line("warn", paste(
+            "Some targets carry a structure their cysteines have never",
+            "been scored against."
+          ))
+        },
+        if (sum(tg$scored, na.rm = TRUE)) {
+          status_line("info", paste(
+            "A rank, not a verdict.", score_method(), "scores a cysteine",
+            "from how exposed its thiol is and what surrounds it, both",
+            "measured from one conformation of one structure. A cysteine",
+            "already in a disulfide keeps its measurements and loses its",
+            "score: there is no free thiol for a warhead to reach."
+          ))
+        }
+      )
     })
 
     output$residue_table <- renderDT({
       req(has_campaign())
       tick()
+      pick <- input$sites_target %||% ""
+      # Scored cysteines first and best first, then everything the sequence
+      # offered, in sequence order. That is the ranking the separate
+      # ligandability panel used to give, inside the table that has the rest
+      # of what is known about the same residue.
       res <- campaign_query(
         path(),
-        "SELECT t.name AS Target, r.aa AS Residue, r.position AS Position,
-                CASE r.selected WHEN 1 THEN 'yes' ELSE '' END AS Selected,
-                r.source AS Source,
-                ROUND(r.score, 4) AS Score,
-                COALESCE(r.rationale, '') AS Why
-           FROM target_residue r JOIN target t USING (target_id)
-          ORDER BY t.name, r.position"
+        paste0(
+          "SELECT t.name AS Target, r.aa AS Residue, r.position AS Position,
+                  r.chain AS Chain,
+                  ROUND(r.score, 4) AS Score,
+                  ROUND(r.sasa, 1) AS 'SASA [A2]',
+                  r.neighbours AS Neighbours,
+                  r.basic AS Basic,
+                  ROUND(r.ligand_dist, 2) AS 'Nearest ligand [A]',
+                  CASE r.disulfide WHEN 1 THEN 'yes' ELSE '' END AS Disulfide,
+                  CASE r.selected WHEN 1 THEN 'yes' ELSE '' END AS Selected,
+                  r.source AS Source,
+                  COALESCE(r.rationale, '') AS Why
+             FROM target_residue r JOIN target t USING (target_id) ",
+          if (nzchar(pick)) "WHERE r.target_id = ? " else "",
+          "ORDER BY t.name, r.score IS NULL, r.score DESC, r.position"
+        ),
+        params = if (nzchar(pick)) list(as.integer(pick)) else NULL
       )
       plain_table(res)
-    })
-
-    # ---- Ligandability ----------------------------------------------------
-    # Scoring is on a button rather than on selecting a target. It reads
-    # every atom of the structure, and a panel that recomputed whenever the
-    # dropdown moved would make an operator wait for an answer they were
-    # only passing through.
-    ligandability <- reactiveVal(NULL)
-
-    output$ligandability_controls <- renderUI({
-      req(has_campaign())
-      if (!has_structures()) {
-        return(empty_note(
-          "No structure to score yet",
-          "Attach a PDB or mmCIF file to a target, and its cysteines can",
-          "be ranked by how reachable the structure makes them look."
-        ))
-      }
-      found <- structure_list()
-      div(
-        class = "toolbar",
-        selectInput(
-          ns("ligandability_target"), "Target",
-          choices = setNames(found$target_id, found$name)
-        ),
-        actionButton(ns("score_cysteines"), "Score cysteines",
-                     icon = icon("flask"), class = "btn-primary"),
-        actionButton(ns("save_scores"), "Save to sites",
-                     icon = icon("floppy-disk"))
-      )
-    })
-
-    observeEvent(input$ligandability_target, {
-      ligandability(NULL)
-    })
-
-    observeEvent(input$score_cysteines, {
-      req(has_campaign(), input$ligandability_target)
-      found <- tryCatch(
-        target_ligandability(path(), as.integer(input$ligandability_target)),
-        error = function(e) {
-          toast_error(conditionMessage(e))
-          NULL
-        }
-      )
-      req(!is.null(found))
-      ligandability(found)
-      if (!nrow(found)) {
-        toast_warn("No cysteine in that structure.")
-      }
-    })
-
-    observeEvent(input$save_scores, {
-      found <- ligandability()
-      if (is.null(found) || !nrow(found)) {
-        toast_warn("Score a structure first.")
-        return()
-      }
-      written <- tryCatch(
-        store_ligandability(
-          path(), as.integer(input$ligandability_target), found
-        ),
-        error = function(e) {
-          toast_error(conditionMessage(e))
-          NULL
-        }
-      )
-      req(!is.null(written))
-      if (!written) {
-        toast_warn(paste(
-          "No site matched. The structure's residues are not in the",
-          "sequence this target was given."
-        ))
-        return()
-      }
-      bump()
-      toast_ok(sprintf("%d site%s scored.", written,
-                       if (written == 1L) "" else "s"))
-    })
-
-    output$ligandability_note <- renderUI({
-      found <- ligandability()
-      if (is.null(found)) {
-        return(NULL)
-      }
-      if (!nrow(found)) {
-        return(status_line("info", "That structure contains no cysteine."))
-      }
-
-      # The agreement figure is the one number that says whether any of the
-      # rest can be trusted: it is how much of the structure the sequence
-      # explains, and a low one means the file is a different protein.
-      agreement <- suppressWarnings(min(found$agreement, na.rm = TRUE))
-      matched <- if (!is.finite(agreement)) {
-        status_line("warn", paste(
-          "This target has no sequence, so the structure's own residue",
-          "numbers are all there is and nothing can be saved to Sites."
-        ))
-      } else if (agreement < 0.9) {
-        status_line("warn", sprintf(paste(
-          "Only %.0f%% of the structure matches this target's sequence.",
-          "Check the file is the right protein before reading the ranking."
-        ), 100 * agreement))
-      } else {
-        status_line("ok", sprintf(
-          "The structure matches the sequence for %.0f%% of its residues.",
-          100 * agreement
-        ))
-      }
-
-      tagList(
-        matched,
-        status_line("info", paste(
-          "A rank, not a verdict.", score_method(), "scores a cysteine from",
-          "how exposed its thiol is and what surrounds it, both measured",
-          "from one conformation of one crystal. Cysteines already in a",
-          "disulfide are listed last and left unscored: there is no free",
-          "thiol for a warhead to reach."
-        ))
-      )
-    })
-
-    output$ligandability_table <- renderDT({
-      found <- ligandability()
-      req(!is.null(found), nrow(found) > 0L)
-      plain_table(
-        data.frame(
-          Chain = found$chain,
-          `In structure` = found$resno,
-          Position = found$position,
-          `SASA (A2)` = found$sasa,
-          Neighbours = found$neighbours,
-          Basic = found$basic,
-          `Nearest ligand (A)` = found$ligand,
-          Disulfide = ifelse(found$disulfide, "yes", ""),
-          Score = ifelse(found$disulfide, NA_real_, found$score),
-          check.names = FALSE,
-          stringsAsFactors = FALSE
-        ))
     })
 
     # ---- Structure --------------------------------------------------------
@@ -668,30 +771,40 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       !is.null(found) && nrow(found) > 0L
     })
 
+    # Which target the viewer is pointed at. Held here rather than read off
+    # the dropdown, so the quick-access buttons on a target card can aim it
+    # before the Structure tab has ever been opened and its controls built.
+    structure_pick <- reactiveVal(NULL)
+
     output$structure_controls <- renderUI({
       req(has_campaign())
       if (!has_structures()) {
         return(NULL)
       }
       found <- structure_list()
+      wanted <- structure_pick() %||% isolate(input$structure_target)
       div(
         class = "toolbar",
         selectInput(
           ns("structure_target"), "Target",
-          choices = setNames(found$target_id, found$name)
+          choices = setNames(found$target_id, found$name),
+          selected = wanted
         ),
         selectInput(
           ns("structure_style"), "Draw as",
-          choices = representation_choices()
+          choices = representation_choices(),
+          selected = isolate(input$structure_style)
         ),
         selectInput(
           ns("structure_color"), "Color by",
-          choices = color_choices()
+          choices = color_choices(),
+          selected = isolate(input$structure_color)
         ),
-        checkboxGroupInput(
-          ns("structure_sites"), "Show residues", inline = TRUE,
-          choices = residue_choices(), selected = "C"
-        )
+        residue_picker(
+          ns("structure_sites"), isolate(input$structure_sites) %||% "C"
+        ),
+        viewer_switches(ns, "structure"),
+        viewer_buttons(ns, "structure")
       )
     })
 
@@ -704,7 +817,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           "inside the campaign file, so it travels with it."
         ))
       }
-      as_fill_item(NGLVieweR::NGLVieweROutput(ns("structure_view"), height = "100%"))
+      viewer_stage(ns, "structure")
     })
 
     output$structure_view <- NGLVieweR::renderNGLVieweR({
@@ -712,29 +825,18 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       st <- structure_text(path(), as.integer(input$structure_target))
       req(st)
 
-      # File contents and a named format -- never a path, never an
-      # accession code. An accession would send NGL to RCSB for the
-      # structure, and KiwiMS has no network to send it over.
-      NGLVieweR::NGLVieweR(st$text, format = st$format) |>
-        NGLVieweR::stageParameters(backgroundColor = dark_background) |>
-        NGLVieweR::addRepresentation(
-          isolate(input$structure_style) %||% "cartoon",
-          param = list(
-            name = "main",
-            colorScheme = isolate(input$structure_color) %||% "chainname"
-          )
-        ) |>
-        NGLVieweR::addRepresentation(
-          "ball+stick",
-          param = list(
-            name = "sites",
-            sele = residue_selection(isolate(input$structure_sites)),
-            color = "yellow"
-          )
-        )
+      protein_widget(
+        st,
+        style = isolate(input$structure_style) %||% "cartoon",
+        scheme = isolate(input$structure_color) %||% "chainname",
+        sites = isolate(input$structure_sites) %||% "C",
+        theme = "light",
+        background = VIEWER_BACKGROUND,
+        spin = isTRUE(isolate(input$structure_spin))
+      )
     })
 
-    # The three controls below drive the open viewer through its proxy. A
+    # The controls below drive the open viewer through its proxy. A
     # re-render would re-send the whole structure over the socket and reset
     # the camera; these change what is drawn and leave the view alone.
     observeEvent(input$structure_style, {
@@ -757,16 +859,99 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         NGLVieweR::updateColor("main", input$structure_color)
     }, ignoreInit = TRUE)
 
+    # One representation per residue class, so each can carry its own
+    # colour. All six exist from the first draw; a class that is not ticked
+    # selects nothing. Switching one on is then a selection change rather
+    # than a new representation, which is what keeps the camera still.
     observeEvent(input$structure_sites, {
-      NGLVieweR::NGLVieweR_proxy("structure_view") |>
-        NGLVieweR::updateSelection(
-          "sites",
-          sele = residue_selection(input$structure_sites)
-        )
+      show_sites("structure_view", input$structure_sites)
     }, ignoreNULL = FALSE, ignoreInit = TRUE)
 
-    # Without this a structure NGL cannot parse leaves an empty black box
-    # and no explanation at all.
+    observeEvent(input$structure_spin, {
+      NGLVieweR::NGLVieweR_proxy("structure_view") |>
+        NGLVieweR::updateSpin(isTRUE(input$structure_spin))
+    }, ignoreInit = TRUE)
+
+    observeEvent(input$structure_reset, {
+      NGLVieweR::NGLVieweR_proxy("structure_view") |>
+        NGLVieweR::updateZoomMove(
+          center = "*", zoom = "*", duration = 600
+        )
+    })
+
+    observeEvent(input$structure_full, {
+      NGLVieweR::NGLVieweR_proxy("structure_view") |>
+        NGLVieweR::updateFullscreen(TRUE)
+    })
+
+    # What the colour scheme means is read back from the drawing itself
+    # (static/js/structure.js), because NGL picks a chain's colour from its
+    # own palette and a B-factor's from the range this file happens to
+    # carry. Asked for whenever the scene has finished redrawing, which
+    # covers the first load and every change of scheme.
+    structure_scheme <- reactiveVal(NULL)
+    observeEvent(input$structure_view_rendering, {
+      if (isTRUE(input$structure_view_rendering)) {
+        return()
+      }
+      ask_scheme_legend(
+        session, "structure_view", input$structure_color %||% "chainname"
+      )
+    })
+    observeEvent(input$structure_view_scheme_legend, {
+      structure_scheme(input$structure_view_scheme_legend)
+    }, ignoreNULL = FALSE)
+
+    structure_legend <- function(theme = "light") {
+      list(
+        residue_legend(input$structure_sites, theme),
+        scheme_legend(structure_scheme())
+      )
+    }
+
+    output$structure_legend_ui <- renderUI({
+      req(has_campaign(), has_structures())
+      if (!isTRUE(input$structure_legend)) {
+        return(NULL)
+      }
+      viewer_legend_ui(structure_legend())
+    })
+
+    setup_structure_dl(
+      input, output, session,
+      prefix = "campaign_structure",
+      widget_id = "structure_view",
+      build_fn = function(theme) {
+        req(input$structure_target)
+        st <- structure_text(path(), as.integer(input$structure_target))
+        req(st)
+        protein_widget(
+          st,
+          style = input$structure_style %||% "cartoon",
+          scheme = input$structure_color %||% "chainname",
+          sites = input$structure_sites %||% character(0),
+          theme = theme,
+          background = export_bg_color(theme, transparent = FALSE)
+        )
+      },
+      filename_fn = function() {
+        st <- structure_text(path(), as.integer(input$structure_target))
+        safe_name(st$name %||% "Structure")
+      },
+      legend_fn = function(theme) {
+        if (!isTRUE(input$structure_legend)) {
+          return(NULL)
+        }
+        Filter(Negate(is.null), structure_legend(theme))
+      },
+      colors_fn = site_colors,
+      available_fn = function() {
+        has_structures() && isTruthy(input$structure_target)
+      }
+    )
+
+    # Without this a structure NGL cannot parse leaves an empty box and no
+    # explanation at all.
     observeEvent(input$structure_view_error, {
       msg <- input$structure_view_error
       req(length(msg) == 1L, nzchar(msg))
@@ -810,7 +995,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ))
         ),
         footer = tagList(
-          modalButton("Cancel"),
+          modalButton("Dismiss"),
           actionButton(ns("save_target"), "Add", class = "btn-primary")
         )
       ))
@@ -846,35 +1031,58 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         }
       }
 
-      ok <- tryCatch(
-        {
-          add_target(
-            path(),
-            name = name,
-            role = input$tgt_role %||% "primary",
-            uniprot = blank_na(input$tgt_uniprot),
-            gene = blank_na(input$tgt_gene),
-            declared_masses = blank_na(input$tgt_mass),
-            sequence = sequence,
-            structure = struct$bytes,
-            structure_format = struct$format %||% NA_character_,
-            structure_source = struct$source %||% NA_character_
-          )
-          TRUE
-        },
+      target_id <- tryCatch(
+        add_target(
+          path(),
+          name = name,
+          role = input$tgt_role %||% "primary",
+          uniprot = blank_na(input$tgt_uniprot),
+          gene = blank_na(input$tgt_gene),
+          declared_masses = blank_na(input$tgt_mass),
+          sequence = sequence,
+          structure = struct$bytes,
+          structure_format = struct$format %||% NA_character_,
+          structure_source = struct$source %||% NA_character_
+        ),
         error = function(e) {
           toast_error(conditionMessage(e))
-          FALSE
+          NULL
         }
       )
-      if (!ok) {
+      if (is.null(target_id)) {
         return()
       }
 
       removeModal()
-      bump()
       write_log(paste("Campaign target added:", name))
-      toast_ok(paste("Added", name))
+
+      # A target that arrives with a structure is ranked straight away. The
+      # operator asked for a target, not for a target and then a second
+      # errand; the only thing they are told is the one thing a score cannot
+      # survive, which is the structure not being this protein.
+      scored <- if (!is.null(struct)) score_target(target_id) else NULL
+      bump()
+
+      if (is.null(scored) || !scored$cysteines) {
+        toast_ok(paste("Added", name))
+        return()
+      }
+      if (is.finite(scored$agreement) && scored$agreement < 0.9) {
+        toast_warn(sprintf(paste(
+          "%s added, but only %.0f%% of the structure matches its sequence.",
+          "Check the file is the right protein before reading the sites."
+        ), name, 100 * scored$agreement))
+        return()
+      }
+      if (!scored$written) {
+        toast_warn(paste(
+          name, "added. Its cysteines could not be scored: a structure's",
+          "residues have to appear in the sequence the target was given."
+        ))
+        return()
+      }
+      toast_ok(sprintf("%s added, %d site%s scored.", name, scored$written,
+                       if (scored$written == 1L) "" else "s"))
     })
 
     # ---- Library ----------------------------------------------------------
@@ -901,27 +1109,9 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
       n <- nrow(res$compounds)
       tagList(
-        div(
-          class = "toolbar",
-          status_line(
-            if (n) "ok" else "warn",
-            sprintf("%d compound(s) ready to import", n)
-          ),
-          if (n) {
-            tagList(
-              textInput(
-                ns("library_name"), "Library name",
-                value = tools::file_path_sans_ext(
-                  input$library_file$name %||% ""
-                )
-              ),
-              textInput(ns("library_vendor"), "Vendor (optional)"),
-              actionButton(
-                ns("do_import"), "Import into campaign",
-                icon = icon("file-import"), class = "btn-primary"
-              )
-            )
-          }
+        status_line(
+          if (n) "ok" else "warn",
+          sprintf("%d compound(s) ready to import", n)
         ),
         if (length(res$issues)) {
           div(
@@ -944,38 +1134,73 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       plain_table(show)
     })
 
-    observeEvent(input$do_import, {
+    # Adding compounds: one dialog, two ways in ----
+    #
+    # Typing a handful of names and importing a vendor file were two tabs of
+    # their own, which made "add compounds" a question about which tab
+    # before it was a question about compounds. They are the same errand
+    # with the same outcome, so they are one dialog with the choice inside
+    # it -- and the Library area now has the shape the Target area has: a
+    # table, and a blue button that opens the way to add to it.
+    observeEvent(input$add_compounds, {
       req(has_campaign())
-      res <- prepared()
-      req(res, nrow(res$compounds))
-
-      ok <- tryCatch(
-        {
-          import_library(
-            path(),
-            res$compounds,
-            name = trimws(input$library_name %||% ""),
-            vendor = blank_na(input$library_vendor),
-            source_file = input$library_file$datapath
-          )
-          TRUE
-        },
-        error = function(e) {
-          toast_error(conditionMessage(e))
-          FALSE
-        }
-      )
-      if (!ok) {
-        return()
-      }
-
       prepared(NULL)
-      bump()
-      write_log(sprintf(
-        "Campaign library imported: %s (%d compounds)",
-        input$library_name, nrow(res$compounds)
+      showModal(modalDialog(
+        title = "Add compounds",
+        size = "l",
+        easyClose = FALSE,
+        tabsetPanel(
+          id = ns("add_how"),
+          tabPanel(
+            "Type a list",
+            div(
+              class = "pt-3",
+              textInput(ns("manual_library"), "Library name",
+                        value = "Added by hand"),
+              textAreaInput(
+                ns("manual_compounds"), "Compounds", rows = 10,
+                placeholder = paste(
+                  "One compound per line.",
+                  "Add a formula after a comma to get its mass shift:",
+                  "\n\nBI-8925\nMLN-4760, C12H15Cl2NO3"
+                )
+              )
+            )
+          ),
+          tabPanel(
+            "Import a file",
+            div(
+              class = "pt-3",
+              fileInput(
+                ns("library_file"), "Library file",
+                accept = c(".sdf", ".smi", ".smiles", ".csv", ".tsv", ".txt",
+                           ".xlsx", ".xls")
+              ),
+              layout_column_wrap(
+                width = "200px", fill = FALSE,
+                uiOutput(ns("library_name_ui")),
+                textInput(ns("library_vendor"), "Vendor (optional)")
+              ),
+              uiOutput(ns("library_preview")),
+              div(class = "library-preview", DTOutput(ns("library_preview_table")))
+            )
+          )
+        ),
+        footer = tagList(
+          modalButton("Dismiss"),
+          actionButton(ns("save_compounds"), "Add", class = "btn-primary")
+        )
       ))
-      toast_ok(sprintf("Imported %d compound(s)", nrow(res$compounds)))
+    })
+
+    # The library name follows the file that was chosen, until it is typed
+    # over -- which is why it is an output rather than a field with a value
+    # set once when the dialog opened and nothing to read from yet.
+    output$library_name_ui <- renderUI({
+      textInput(
+        ns("library_name"), "Library name",
+        value = tools::file_path_sans_ext(input$library_file$name %||% "")
+      )
     })
 
     output$library_table <- renderDT({
@@ -1014,24 +1239,33 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       )
     })
 
+    # Which compound the viewer is pointed at, for the same reason the
+    # target viewer keeps one: the Compounds table can aim it before this
+    # tab has ever been opened.
+    compound_pick <- reactiveVal(NULL)
+
     output$compound_controls <- renderUI({
       cmp <- drawable_compounds()
       if (!nrow(cmp)) {
         return(NULL)
       }
+      wanted <- compound_pick() %||% isolate(input$compound_pick)
       div(
         class = "toolbar",
         selectInput(
           ns("compound_pick"), "Compound",
-          choices = setNames(cmp$compound_id, cmp$name)
+          choices = setNames(cmp$compound_id, cmp$name),
+          selected = wanted
         ),
         selectInput(
           ns("compound_style"), "Draw as",
           choices = c("Ball and stick" = "ball+stick",
                       "Licorice" = "licorice",
                       "Spacefill" = "spacefill"),
-          selected = "ball+stick"
-        )
+          selected = isolate(input$compound_style) %||% "ball+stick"
+        ),
+        viewer_switches(ns, "compound"),
+        viewer_buttons(ns, "compound")
       )
     })
 
@@ -1045,30 +1279,51 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           "and KiwiMS does not invent them."
         ))
       }
-      as_fill_item(NGLVieweR::NGLVieweROutput(ns("compound_view"), height = "100%"))
+      viewer_stage(ns, "compound")
     })
+
+    compound_molblock <- function(id) {
+      row <- campaign_query(
+        path(),
+        "SELECT name, molblock FROM compound WHERE compound_id = ?",
+        params = list(as.integer(id))
+      )
+      if (!nrow(row)) {
+        return(NULL)
+      }
+      block <- as.character(row$molblock[[1]])
+      if (!nzchar(block)) {
+        return(NULL)
+      }
+      list(name = row$name[[1]], block = block)
+    }
+
+    # Two elements for the same reason as a protein structure: NGLVieweR
+    # reads a single short string with no newline as a PDB accession and
+    # goes to the network for it. A molblock always has newlines, but the
+    # guarantee should not rest on that.
+    compound_widget <- function(mol, style, background, spin = FALSE) {
+      w <- NGLVieweR::NGLVieweR(c(mol$block, ""), format = "sdf")
+      w <- NGLVieweR::stageParameters(w, backgroundColor = background)
+      w <- NGLVieweR::addRepresentation(
+        w, style, param = list(name = "mol", colorScheme = "element")
+      )
+      if (isTRUE(spin)) {
+        w <- NGLVieweR::setSpin(w, TRUE)
+      }
+      w
+    }
 
     output$compound_view <- NGLVieweR::renderNGLVieweR({
       req(has_campaign(), input$compound_pick)
-      row <- campaign_query(
-        path(),
-        "SELECT molblock FROM compound WHERE compound_id = ?",
-        params = list(as.integer(input$compound_pick))
+      mol <- compound_molblock(input$compound_pick)
+      req(mol)
+      compound_widget(
+        mol,
+        style = isolate(input$compound_style) %||% "ball+stick",
+        background = VIEWER_BACKGROUND,
+        spin = isTRUE(isolate(input$compound_spin))
       )
-      req(nrow(row))
-      block <- as.character(row$molblock[[1]])
-      req(nzchar(block))
-
-      # Two elements for the same reason as a protein structure: NGLVieweR
-      # reads a single short string with no newline as a PDB accession and
-      # goes to the network for it. A molblock always has newlines, but the
-      # guarantee should not rest on that.
-      NGLVieweR::NGLVieweR(c(block, ""), format = "sdf") |>
-        NGLVieweR::stageParameters(backgroundColor = dark_background) |>
-        NGLVieweR::addRepresentation(
-          isolate(input$compound_style) %||% "ball+stick",
-          param = list(name = "mol", colorScheme = "element")
-        )
     })
 
     observeEvent(input$compound_style, {
@@ -1081,6 +1336,81 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           param = list(name = "mol", colorScheme = "element")
         )
     }, ignoreInit = TRUE)
+
+    observeEvent(input$compound_spin, {
+      NGLVieweR::NGLVieweR_proxy("compound_view") |>
+        NGLVieweR::updateSpin(isTRUE(input$compound_spin))
+    }, ignoreInit = TRUE)
+
+    observeEvent(input$compound_reset, {
+      NGLVieweR::NGLVieweR_proxy("compound_view") |>
+        NGLVieweR::updateZoomMove(center = "*", zoom = "*", duration = 600)
+    })
+
+    observeEvent(input$compound_full, {
+      NGLVieweR::NGLVieweR_proxy("compound_view") |>
+        NGLVieweR::updateFullscreen(TRUE)
+    })
+
+    # A compound is always drawn by element, so its legend is the one NGL
+    # reports for that scheme -- carbon, nitrogen, oxygen and whatever else
+    # this molecule happens to contain.
+    compound_scheme <- reactiveVal(NULL)
+    observeEvent(input$compound_view_rendering, {
+      if (isTRUE(input$compound_view_rendering)) {
+        return()
+      }
+      ask_scheme_legend(session, "compound_view", "element")
+    })
+    observeEvent(input$compound_view_scheme_legend, {
+      compound_scheme(input$compound_view_scheme_legend)
+    }, ignoreNULL = FALSE)
+
+    compound_legend <- function() {
+      list(scheme_legend(compound_scheme()))
+    }
+
+    output$compound_legend_ui <- renderUI({
+      cmp <- drawable_compounds()
+      req(nrow(cmp))
+      if (!isTRUE(input$compound_legend)) {
+        return(NULL)
+      }
+      viewer_legend_ui(compound_legend())
+    })
+
+    setup_structure_dl(
+      input, output, session,
+      prefix = "campaign_compound",
+      widget_id = "compound_view",
+      build_fn = function(theme) {
+        req(input$compound_pick)
+        mol <- compound_molblock(input$compound_pick)
+        req(mol)
+        compound_widget(
+          mol,
+          style = input$compound_style %||% "ball+stick",
+          background = export_bg_color(theme, transparent = FALSE)
+        )
+      },
+      filename_fn = function() {
+        mol <- compound_molblock(input$compound_pick)
+        safe_name(mol$name %||% "Compound")
+      },
+      legend_fn = function(theme) {
+        if (!isTRUE(input$compound_legend)) {
+          return(NULL)
+        }
+        Filter(Negate(is.null), compound_legend())
+      },
+      available_fn = function() isTruthy(input$compound_pick)
+    )
+
+    observeEvent(input$compound_view_error, {
+      msg <- input$compound_view_error
+      req(length(msg) == 1L, nzchar(msg))
+      toast_error(paste("That compound could not be drawn:", msg))
+    })
 
     # ---- Correcting the library -------------------------------------------
     #
@@ -1113,6 +1443,26 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       }
       rows[selected[1], ]
     }
+
+    # The same shortcut the target cards have: the row is already chosen
+    # here, so choosing it again in the Structure tab's picker is work the
+    # table can do. Only an SDF carries coordinates, so a compound that has
+    # none is told so rather than being switched to an empty viewer.
+    observeEvent(input$open_compound_structure, {
+      req(has_campaign())
+      row <- selected_compound()
+      req(row)
+      drawable <- drawable_compounds()
+      if (!row$compound_id %in% drawable$compound_id) {
+        toast_warn(paste0(
+          row$name, " has no coordinates to draw. Only compounds imported ",
+          "from an SDF carry them, and KiwiMS does not invent any."
+        ))
+        return()
+      }
+      compound_pick(as.character(row$compound_id))
+      nav_select("section", "Structure", session = session)
+    })
 
     observeEvent(input$edit_compound, {
       req(has_campaign())
@@ -1147,7 +1497,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ))
         ),
         footer = tagList(
-          modalButton("Cancel"),
+          modalButton("Dismiss"),
           actionButton(ns("save_compound_edit"), "Save",
                        class = "btn-primary")
         )
@@ -1236,7 +1586,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ))
         ),
         footer = tagList(
-          modalButton("Cancel"),
+          modalButton("Dismiss"),
           actionButton(ns("confirm_remove_library"), "Remove",
                        class = "btn-danger")
         )
@@ -1265,8 +1615,19 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     # Compounds typed or pasted in, for the screens that do not start from a
     # vendor plate: a few from a collaborator, or one more to follow up a
     # hit. A name is enough; a formula after a comma also gets a mass shift.
+    # One button, whichever way the dialog was filled in. The open tab says
+    # which, so a half-typed list cannot be imported as a file and a chosen
+    # file cannot be ignored because the other box was empty.
     observeEvent(input$save_compounds, {
       req(has_campaign())
+      if (identical(input$add_how, "Import a file")) {
+        import_prepared_library()
+      } else {
+        add_typed_compounds()
+      }
+    })
+
+    add_typed_compounds <- function() {
       entered <- parse_compound_list(input$manual_compounds %||% "")
       if (!nrow(entered)) {
         toast_warn("Enter at least one compound name.")
@@ -1294,13 +1655,50 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         return()
       }
 
-      shiny::updateTextAreaInput(session, "manual_compounds", value = "")
+      removeModal()
       bump()
       write_log(sprintf("Campaign compounds added: %d", added))
       toast_ok(sprintf(
         "Added %d compound%s", added, if (added == 1L) "" else "s"
       ))
-    })
+    }
+
+    import_prepared_library <- function() {
+      res <- prepared()
+      if (is.null(res) || !nrow(res$compounds)) {
+        toast_warn("Choose a library file first.")
+        return()
+      }
+
+      ok <- tryCatch(
+        {
+          import_library(
+            path(),
+            res$compounds,
+            name = trimws(input$library_name %||% ""),
+            vendor = blank_na(input$library_vendor),
+            source_file = input$library_file$datapath
+          )
+          TRUE
+        },
+        error = function(e) {
+          toast_error(conditionMessage(e))
+          FALSE
+        }
+      )
+      if (!ok) {
+        return()
+      }
+
+      removeModal()
+      prepared(NULL)
+      bump()
+      write_log(sprintf(
+        "Campaign library imported: %s (%d compounds)",
+        input$library_name, nrow(res$compounds)
+      ))
+      toast_ok(sprintf("Imported %d compound(s)", nrow(res$compounds)))
+    }
 
     # ---- Plan -------------------------------------------------------------
     output$plan_controls <- renderUI({
@@ -1687,7 +2085,7 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
           ))
         ),
         footer = tagList(
-          modalButton("Cancel"),
+          modalButton("Dismiss"),
           actionButton(ns("confirm_register"), "Add", class = "btn-primary")
         )
       ))
@@ -1770,18 +2168,97 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       ))
     })
 
-    observeEvent(input$remove_experiment, {
-      req(has_campaign())
+    # Same ordering as output$experiment_table, for the same reason: DT hands
+    # back a row index, not a key.
+    selected_experiment <- function(columns = "experiment_id") {
       selected <- input$experiment_table_rows_selected
       if (!length(selected)) {
         toast_warn("Select an experiment in the table first.")
-        return()
+        return(NULL)
       }
       ex <- campaign_query(
         path(),
-        "SELECT experiment_id FROM experiment ORDER BY experiment_id DESC"
+        sprintf(
+          "SELECT %s FROM experiment ORDER BY experiment_id DESC", columns
+        )
       )
-      id <- ex$experiment_id[selected[1]]
+      if (selected[1] > nrow(ex)) {
+        return(NULL)
+      }
+      ex[selected[1], , drop = FALSE]
+    }
+
+    # ---- What an experiment was run under ---------------------------------
+    #
+    # Everything the registration recorded, in one place. A campaign is only
+    # worth ranking across if its experiments were analysed alike, and the
+    # row that says they were is no use if nothing shows it: this is where
+    # "why do these two numbers differ" is answered. The settings are
+    # compared against the campaign's rather than listed in full, because
+    # twenty-five rows that agree hide the two that do not.
+    observeEvent(input$experiment_details, {
+      req(has_campaign())
+      ex <- selected_experiment("*")
+      req(!is.null(ex))
+
+      line <- function(label, value) {
+        if (is.null(value) || !length(value) || is.na(value[1]) ||
+              !nzchar(as.character(value[1]))) {
+          return(NULL)
+        }
+        div(
+          class = "d-flex gap-2 small",
+          div(class = "text-muted flex-shrink-0", style = "width: 11rem;",
+              label),
+          div(class = "text-break font-monospace", as.character(value[1]))
+        )
+      }
+
+      drift <- settings_change_detail(
+        campaign_settings_read(path()) %||% list(),
+        settings_parse(ex$settings_json) %||% list()
+      )
+
+      showModal(modalDialog(
+        title = ex$name,
+        size = "l",
+        easyClose = TRUE,
+        div(
+          class = "d-flex flex-column gap-1",
+          line("Registered (UTC)", ex$registered_utc),
+          line("KiwiMS version", ex$kiwims_version),
+          line("Run date", ex$run_date),
+          line("Operator", ex$operator),
+          line("Purpose", ex$purpose),
+          line("Method", ex$method),
+          line("Buffer", ex$buffer),
+          line("Temperature [\u00b0C]", ex$temperature_c),
+          line("Analysis database", ex$decon_db_path),
+          line("Database SHA-256", ex$decon_db_sha256),
+          line("Configuration", ex$config_path),
+          line("Configuration SHA-256", ex$config_sha256),
+          line("Samples", ex$n_samples),
+          line("Binding points", ex$n_hits),
+          line("Notes", ex$notes),
+          status_line(
+            if (nzchar(drift)) "warn" else "ok",
+            if (nzchar(drift)) {
+              paste("Analysed under different settings than the campaign:",
+                    drift)
+            } else {
+              "Analysed under the campaign's settings."
+            }
+          )
+        ),
+        footer = modalButton("Dismiss")
+      ))
+    })
+
+    observeEvent(input$remove_experiment, {
+      req(has_campaign())
+      ex <- selected_experiment()
+      req(!is.null(ex))
+      id <- ex$experiment_id[1]
 
       ok <- tryCatch(
         {
@@ -1804,6 +2281,45 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     # The campaign's own analysis settings, against the session's. Applying
     # them writes a profile named for the campaign rather than over the
     # operator's own, so moving between campaigns is reversible.
+
+    # Anything the operator changes while a campaign is open changes how the
+    # next experiment in it will be analysed, so the campaign records it
+    # beside the experiments it affects. The app log is not where somebody
+    # looks when a ranking stops making sense.
+    #
+    # Debounced, because the Conversion and Deconvolution sidebars save a
+    # field the moment it is edited: working through the charge range and
+    # the mass window would otherwise write six lines of history where one
+    # says the same thing. Two seconds of quiet collapses a burst into the
+    # net change, which is the thing worth recording anyway.
+    #
+    # The first pass after a campaign opens only takes a baseline: settings
+    # that were already in force when the file was opened are not a change
+    # to report, and that includes the campaign's own, applied on open.
+    settings_seen <- reactiveVal(NULL)
+    settings_settled <- debounce(reactive({
+      settings_changed()
+      list(path = path(), values = settings_snapshot())
+    }), 2000)
+
+    observeEvent(settings_settled(), {
+      current <- settings_settled()
+      before <- isolate(settings_seen())
+      settings_seen(current)
+      if (!nzchar(current$path) || is.null(before) ||
+            !identical(before$path, current$path)) {
+        return()
+      }
+      detail <- settings_change_detail(before$values, current$values)
+      if (!nzchar(detail)) {
+        return()
+      }
+      log_campaign_event(
+        current$path, "settings_changed", "settings", NA_character_, detail
+      )
+      bump()
+    })
+
     settings_differences <- reactive({
       tick()
       # And on the session's settings, not only the campaign's. Without this
@@ -1887,15 +2403,23 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
       if (ok) {
         bump()
         write_log(paste("Campaign settings applied as profile:", name))
+        log_campaign_event(
+          path(), "settings_applied", "settings", NA_character_,
+          paste("Profile", name, "made active")
+        )
         toast_ok(paste("Settings profile", name, "is now active."))
       }
     })
 
     observeEvent(input$store_settings, {
       req(has_campaign())
+      # Read before the write, so the history line says what the campaign
+      # moved from and not only what it moved to.
+      before <- campaign_settings_read(path())
+      session_values <- read_user_settings()
       ok <- tryCatch(
         {
-          campaign_settings_write(path(), read_user_settings())
+          campaign_settings_write(path(), session_values)
           TRUE
         },
         error = function(e) {
@@ -1904,6 +2428,16 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
         }
       )
       if (ok) {
+        detail <- if (is.null(before)) {
+          "Recorded from the session"
+        } else {
+          settings_change_detail(before, settings_snapshot(session_values))
+        }
+        if (nzchar(detail)) {
+          log_campaign_event(
+            path(), "settings_recorded", "settings", NA_character_, detail
+          )
+        }
         bump()
         write_log("Campaign settings taken from the session")
         toast_ok("The campaign now carries the session's saved settings.")
@@ -1914,7 +2448,12 @@ server <- function(id, campaign_vars, conversion_sidebar_vars = NULL,
     # under the cursor as the box is ticked is worse than not.
     observeEvent(input$settings_auto, {
       req(has_campaign())
-      campaign_set_auto_apply(path(), isTRUE(input$settings_auto))
+      on <- isTRUE(input$settings_auto)
+      campaign_set_auto_apply(path(), on)
+      log_campaign_event(
+        path(), "settings_auto_apply", "settings", NA_character_,
+        if (on) "On: opening applies them" else "Off"
+      )
     }, ignoreInit = TRUE)
 
     reactive(path())
@@ -1966,6 +2505,167 @@ many_picker <- function(id, label, choices, selected) {
   )
 }
 
+# ---- The 3D viewers ------------------------------------------------------
+
+# One NGL representation per residue class, named for it.
+#
+# The viewer builds all six from the start, each with that class's fixed
+# colour and a selection that stays empty until the class is ticked. Showing
+# a class is then a change of selection rather than a new representation,
+# which is the difference between the camera staying where the operator put
+# it and snapping back to the start every time a box is ticked.
+site_repr <- function(code) paste0("site_", code)
+
+# The colour of each site representation in a theme, keyed by its name --
+# the form the browser wants for a themed snapshot.
+site_colors <- function(theme = "light") {
+  cols <- residue_colors(theme)
+  setNames(unname(cols), vapply(names(cols), site_repr, character(1)))
+}
+
+# Point the six site representations of an open viewer at the ticked classes
+show_sites <- function(widget_id, codes) {
+  codes <- as.character(codes)
+  for (code in residue_codes()) {
+    NGLVieweR::NGLVieweR_proxy(widget_id) |>
+      NGLVieweR::updateSelection(
+        site_repr(code),
+        sele = if (code %in% codes) residue_sele(code) else "none"
+      )
+  }
+}
+
+# protein_widget(): a target's structure as a scene, in one theme ----
+#
+# The same function builds what is on screen and what an export writes, so
+# the file cannot show something the viewer never did.
+protein_widget <- function(st, style, scheme, sites, theme, background,
+                           spin = FALSE) {
+  cols <- residue_colors(theme)
+  # File contents and a named format -- never a path, never an accession
+  # code. An accession would send NGL to RCSB for the structure, and KiwiMS
+  # has no network to send it over.
+  w <- NGLVieweR::NGLVieweR(st$text, format = st$format)
+  w <- NGLVieweR::stageParameters(w, backgroundColor = background)
+  w <- NGLVieweR::addRepresentation(
+    w, style, param = list(name = "main", colorScheme = scheme)
+  )
+  for (code in residue_codes()) {
+    w <- NGLVieweR::addRepresentation(
+      w, "ball+stick",
+      param = list(
+        name = site_repr(code),
+        sele = if (code %in% sites) residue_sele(code) else "none",
+        color = unname(cols[[code]])
+      )
+    )
+  }
+  if (isTRUE(spin)) {
+    w <- NGLVieweR::setSpin(w, TRUE)
+  }
+  w
+}
+
+# The residue classes, each beside the colour it is drawn in. The picker is
+# the legend for anyone who keeps the legend itself switched off, and the
+# grid is what keeps the boxes in columns -- inline checkboxes are as wide
+# as their labels, so Serine and Histidine never line up.
+residue_picker <- function(id, selected) {
+  cols <- residue_colors()
+  codes <- residue_codes()
+  div(
+    class = "residue-picker",
+    checkboxGroupInput(
+      id, "Show residues",
+      choiceValues = codes,
+      choiceNames = lapply(codes, function(code) {
+        tagList(
+          span(
+            class = "residue-swatch",
+            style = sprintf("--residue-color:%s", unname(cols[[code]]))
+          ),
+          span(residue_label(code))
+        )
+      }),
+      selected = selected
+    )
+  )
+}
+
+viewer_switches <- function(ns, prefix) {
+  div(
+    class = "d-flex flex-column justify-content-end",
+    input_switch(ns(paste0(prefix, "_legend")), "Legend", value = TRUE),
+    input_switch(ns(paste0(prefix, "_spin")), "Spin", value = FALSE)
+  )
+}
+
+# Put the camera back, and fill the screen with the structure. Both are
+# NGL's own, cost a line each, and are the two things anyone reaches for in
+# a viewer this size: the card gives the scene about a quarter of a screen,
+# and a fold is worth more than that.
+viewer_buttons <- function(ns, prefix) {
+  div(
+    class = "d-flex flex-column justify-content-end gap-1",
+    actionButton(ns(paste0(prefix, "_reset")), "Reset view",
+                 icon = icon("arrows-to-dot")),
+    actionButton(ns(paste0(prefix, "_full")), "Full screen",
+                 icon = icon("expand"))
+  )
+}
+
+# The viewer and the legend that floats over it, as one fillable block
+viewer_stage <- function(ns, prefix) {
+  as_fill_item(div(
+    class = "viewer-stage",
+    NGLVieweR::NGLVieweROutput(ns(paste0(prefix, "_view")), height = "100%"),
+    uiOutput(ns(paste0(prefix, "_legend_ui")))
+  ))
+}
+
+# A small drawing of the fold, beside the target's name. Rendered once per
+# target and kept in the campaign file (campaign_structure.R), so a card
+# that redraws on every change of the campaign is not re-reading every atom
+# of a crystal structure to put a 120 px picture on screen.
+target_thumb <- function(path, target_id) {
+  png <- tryCatch(target_thumbnail(path, target_id), error = function(e) NULL)
+  if (is.null(png)) {
+    return(NULL)
+  }
+  img(
+    class = "campaign-target-thumb",
+    src = dataURI(png, mime = "image/png"),
+    alt = ""
+  )
+}
+
+# A button on a target card that opens one of that target's own views with
+# the target already chosen there.
+#
+# One input for every card rather than one per card: a button per target
+# would need an observer per target, created and destroyed each time the
+# list redraws, and the id it would be keyed by is exactly the value this
+# sends instead.
+jump_button <- function(ns, input_id, target_id, label, icon_name,
+                        enabled = TRUE) {
+  tags$button(
+    type = "button",
+    class = "btn btn-default btn-sm",
+    disabled = if (enabled) NULL else NA,
+    onclick = sprintf(
+      "Shiny.setInputValue('%s', %d, {priority: 'event'});",
+      ns(input_id), as.integer(target_id)
+    ),
+    icon(icon_name), label
+  )
+}
+
+# A name a file system will take, for an export named after what it shows
+safe_name <- function(x) {
+  out <- gsub("[^A-Za-z0-9._-]+", "_", as.character(x)[1])
+  if (is.na(out) || !nzchar(out)) "Structure" else out
+}
+
 overview_ui <- function(ns) {
   section_card(
     ns,
@@ -2010,15 +2710,18 @@ target_ui <- function(ns) {
     nav_panel(
       "Structure",
       uiOutput(ns("structure_controls")),
-      uiOutput(ns("structure_view_ui"), fill = TRUE)
+      result_card(
+        ns, "Structure",
+        uiOutput(ns("structure_view_ui"), fill = TRUE),
+        export = structure_dl_popover(ns, "campaign_structure")
+      )
     ),
     nav_panel(
-      "Ligandability",
-      uiOutput(ns("ligandability_controls")),
-      uiOutput(ns("ligandability_note"), class = "campaign-notes"),
-      table_fill(ns, "ligandability_table")
-    ),
-    nav_panel("Sites", table_fill(ns, "residue_table"))
+      "Sites",
+      uiOutput(ns("sites_controls")),
+      uiOutput(ns("sites_note"), class = "campaign-notes"),
+      table_fill(ns, "residue_table")
+    )
   )
 }
 
@@ -2029,6 +2732,10 @@ library_ui <- function(ns) {
       "Compounds",
       div(
         class = "toolbar",
+        actionButton(ns("add_compounds"), "Add compounds",
+                     icon = icon("plus"), class = "btn-primary"),
+        actionButton(ns("open_compound_structure"), "Show structure",
+                     icon = icon("cube")),
         actionButton(ns("edit_compound"), "Edit selected",
                      icon = icon("pen")),
         actionButton(ns("remove_compound"), "Remove selected",
@@ -2041,40 +2748,11 @@ library_ui <- function(ns) {
     nav_panel(
       "Structure",
       uiOutput(ns("compound_controls")),
-      uiOutput(ns("compound_view_ui"), fill = TRUE)
-    ),
-    nav_panel(
-      "Add",
-      div(
-        class = "toolbar",
-        textInput(ns("manual_library"), "Library name",
-                  value = "Added by hand"),
-        actionButton(ns("save_compounds"), "Add to campaign",
-                     icon = icon("plus"), class = "btn-primary")
-      ),
-      as_fill_item(panel(
-        textAreaInput(
-          ns("manual_compounds"), "Compounds", rows = 12,
-          placeholder = paste(
-            "One compound per line.",
-            "Add a formula after a comma to get its mass shift:",
-            "\n\nBI-8925\nMLN-4760, C12H15Cl2NO3"
-          )
-        )
-      ))
-    ),
-    nav_panel(
-      "Import",
-      div(
-        class = "toolbar",
-        fileInput(
-          ns("library_file"), "Library file",
-          accept = c(".sdf", ".smi", ".smiles", ".csv", ".tsv", ".txt",
-                     ".xlsx", ".xls")
-        )
-      ),
-      uiOutput(ns("library_preview")),
-      table_fill(ns, "library_preview_table")
+      result_card(
+        ns, "Compound",
+        uiOutput(ns("compound_view_ui"), fill = TRUE),
+        export = structure_dl_popover(ns, "campaign_compound")
+      )
     )
   )
 }
@@ -2139,6 +2817,8 @@ results_ui <- function(ns) {
       div(
         class = "toolbar",
         uiOutput(ns("register_ui")),
+        actionButton(ns("experiment_details"), "Details",
+                     icon = icon("circle-info")),
         actionButton(ns("remove_experiment"), "Remove selected",
                      icon = icon("trash"))
       ),

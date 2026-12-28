@@ -202,3 +202,89 @@ test_that("every prompted key has a label an operator can read", {
     expect_false(grepl("_", label, fixed = TRUE))
   }
 })
+
+# The campaign's history is the one place a mid-campaign parameter change is
+# visible beside the experiments it moved, so the line it writes has to name
+# what changed and what it changed from.
+
+test_that("a settings change is described by label, from and to", {
+  before <- get_default_user_settings()
+  after <- before
+  after$peak_tolerance <- 2.5
+  after$hit_preference <- "mass"
+
+  detail <- cse$settings_change_detail(before, after)
+  expect_match(detail, "Peak tolerance", fixed = TRUE)
+  expect_match(detail, "3", fixed = TRUE)
+  expect_match(detail, "2.5", fixed = TRUE)
+  expect_match(detail, "Preferred assignment", fixed = TRUE)
+  # Labels, not keys: the history is read by whoever ran the campaign.
+  expect_false(grepl("peak_tolerance", detail, fixed = TRUE))
+})
+
+test_that("no change describes itself as nothing at all", {
+  values <- get_default_user_settings()
+  expect_equal(cse$settings_change_detail(values, values), "")
+  # The version counter moves on its own and is not a parameter.
+  bumped <- values
+  bumped$settings_version <- 99L
+  expect_equal(cse$settings_change_detail(values, bumped), "")
+})
+
+test_that("a wholesale change is cut off rather than filling the column", {
+  before <- get_default_user_settings()
+  after <- before
+  for (key in cse$prompted_settings()) {
+    if (is.numeric(before[[key]])) {
+      after[[key]] <- before[[key]] + 1
+    }
+  }
+  detail <- cse$settings_change_detail(before, after, max_changes = 3L)
+  expect_match(detail, "and \\d+ more")
+  expect_lt(length(strsplit(detail, ";", fixed = TRUE)[[1]]), 6L)
+})
+
+test_that("every prompted key can be given a field", {
+  for (key in cse$prompted_settings()) {
+    spec <- cse$setting_field(key)
+    expect_named(spec, c("min", "max", "step"))
+    if (!identical(key, "hit_preference")) {
+      expect_false(is.na(spec$min))
+      expect_false(is.na(spec$max))
+      expect_false(is.na(spec$step))
+      expect_lt(spec$min, spec$max)
+    }
+  }
+})
+
+test_that("the prompted groups cover the prompted keys exactly", {
+  from_groups <- unlist(lapply(cse$prompted_groups(), function(g) g$keys))
+  expect_setequal(from_groups, cse$prompted_settings())
+  expect_equal(length(from_groups), length(cse$prompted_settings()))
+  # The first group has no title: it is the one shown without a disclosure.
+  expect_null(cse$prompted_groups()[[1]]$title)
+})
+
+test_that("a kinetics threshold outside its bounds is refused", {
+  expect_null(cse$setting_problem("kinetics_curvature_alpha", 0.05))
+  expect_match(cse$setting_problem("kinetics_curvature_alpha", 1), "below 1")
+  expect_match(cse$setting_problem("kinetics_bootstrap_n", 150.5),
+               "whole number")
+  # Deconvolution parameters are clamped on read, so they are not refused.
+  expect_null(cse$setting_problem("peak_tolerance", 999))
+})
+
+test_that("an experiment's own snapshot reads back like the campaign's", {
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  values <- get_default_user_settings()
+  values$peak_tolerance <- 4.5
+  raw <- as.character(jsonlite::toJSON(
+    values, auto_unbox = TRUE, na = "null", digits = NA
+  ))
+  parsed <- cse$settings_parse(raw)
+  expect_equal(parsed$peak_tolerance, 4.5)
+  expect_true(is.character(parsed$hit_preference))
+  expect_null(cse$settings_parse(NA_character_))
+  expect_null(cse$settings_parse(""))
+  expect_null(cse$settings_parse("not json"))
+})

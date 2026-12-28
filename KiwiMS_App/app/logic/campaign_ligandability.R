@@ -329,20 +329,29 @@ store_ligandability <- function(path, target_id, scores) {
 
   changed <- with_campaign_tx(path, function(con) {
     sum(unlist(Map(
-      function(s, m, r, p) {
+      function(s, m, r, p, sasa, nb, ba, lig, di) {
         DBI::dbExecute(
           con,
           "UPDATE target_residue
               SET score = ?, score_method = ?, rationale = ?,
-                  source = 'structure'
+                  source = 'structure', sasa = ?, neighbours = ?,
+                  basic = ?, ligand_dist = ?, disulfide = ?
             WHERE target_id = ? AND position = ? AND aa = 'C'",
-          params = list(s, m, r, as.integer(target_id), as.integer(p))
+          params = list(s, m, r, sasa, nb, ba, lig, di,
+                        as.integer(target_id), as.integer(p))
         )
       },
       score,
       ifelse(scores$disulfide, "disulfide", SCORE_METHOD),
       rationale,
-      scores$position
+      scores$position,
+      # The same numbers the rationale spells out, kept as numbers too: the
+      # sentence is for reading, these are for sorting.
+      scores$sasa,
+      as.integer(scores$neighbours),
+      as.integer(scores$basic),
+      scores$ligand,
+      as.integer(scores$disulfide)
     )))
   })
   invisible(as.integer(changed))

@@ -160,43 +160,56 @@ campaign_ranking <- function(fits) {
     return(ranking_template())
   }
 
-  keys <- paste(fits$protein, fits$compound, sep = "\r")
-  split_rows <- split(seq_len(nrow(fits)), keys)
+  # Column at a time, not group at a time. A thousand compounds on eight
+  # targets is twelve thousand groups, and building twelve thousand one-row
+  # data frames and rbind-ing them took thirteen seconds -- longer than every
+  # query behind this put together, and all of it with the interface frozen.
+  key <- factor(paste(fits$protein, fits$compound, sep = "\r"))
+  finite_by <- function(x) lapply(split(x, key), function(v) v[is.finite(v)])
+  agg <- function(parts, f) {
+    vapply(parts, function(v) if (length(v)) f(v) else NA_real_,
+           numeric(1), USE.NAMES = FALSE)
+  }
 
-  rows <- lapply(split_rows, function(idx) {
-    sub <- fits[idx, , drop = FALSE]
-    ratio <- sub$ratio[is.finite(sub$ratio)]
-    kinact <- sub$kinact[is.finite(sub$kinact)]
-    ki <- sub$ki_m[is.finite(sub$ki_m)]
-    binding <- sub$max_binding[is.finite(sub$max_binding)]
+  ratio <- finite_by(fits$ratio)
+  n_fits <- lengths(ratio)
+  first <- vapply(split(seq_len(nrow(fits)), key), `[`, integer(1), 1L,
+                  USE.NAMES = FALSE)
 
-    data.frame(
-      protein = sub$protein[1],
-      compound = sub$compound[1],
-      compound_id = if ("compound_id" %in% names(sub)) {
-        sub$compound_id[1]
-      } else {
-        NA_integer_
-      },
-      n_experiments = nrow(sub),
-      n_fits = length(ratio),
-      ratio = if (length(ratio)) median(ratio) else NA_real_,
-      ratio_min = if (length(ratio)) min(ratio) else NA_real_,
-      ratio_max = if (length(ratio)) max(ratio) else NA_real_,
-      ratio_se = if (length(ratio) == 1L) sub$ratio_se[is.finite(sub$ratio)][1] else NA_real_,
-      kinact = if (length(kinact)) median(kinact) else NA_real_,
-      ki_m = if (length(ki)) median(ki) else NA_real_,
-      max_binding = if (length(binding)) max(binding) else NA_real_,
-      warnings = paste(
-        unique(sub$warnings[!is.na(sub$warnings)]),
-        collapse = " | "
-      ),
-      stringsAsFactors = FALSE
-    )
-  })
+  # The bootstrap interval only means anything where there is a single
+  # estimate; with more than one, the range across them says more, and
+  # rank_plot draws that instead.
+  se_parts <- split(fits$ratio_se, key)
+  finite_ratio <- split(is.finite(fits$ratio), key)
+  ratio_se <- vapply(seq_along(se_parts), function(i) {
+    v <- se_parts[[i]][finite_ratio[[i]]]
+    if (length(v) == 1L) as.numeric(v[1]) else NA_real_
+  }, numeric(1), USE.NAMES = FALSE)
 
-  out <- do.call(rbind, rows)
-  out$warnings[!nzchar(out$warnings)] <- NA_character_
+  out <- data.frame(
+    protein = fits$protein[first],
+    compound = fits$compound[first],
+    compound_id = if ("compound_id" %in% names(fits)) {
+      fits$compound_id[first]
+    } else {
+      rep(NA_integer_, length(first))
+    },
+    n_experiments = unname(tabulate(key)),
+    n_fits = n_fits,
+    ratio = agg(ratio, median),
+    ratio_min = agg(ratio, min),
+    ratio_max = agg(ratio, max),
+    ratio_se = ratio_se,
+    kinact = agg(finite_by(fits$kinact), median),
+    ki_m = agg(finite_by(fits$ki_m), median),
+    max_binding = agg(finite_by(fits$max_binding), max),
+    warnings = vapply(split(fits$warnings, key), function(v) {
+      v <- unique(v[!is.na(v) & nzchar(v)])
+      if (length(v)) paste(v, collapse = " | ") else NA_character_
+    }, character(1), USE.NAMES = FALSE),
+    stringsAsFactors = FALSE
+  )
+
   # Best first; compounds without a fit fall to the bottom but stay listed,
   # because "tested, did not react" is a campaign result.
   out[order(-replace_na(out$ratio, -Inf), -replace_na(out$max_binding, -Inf)), ]
@@ -315,7 +328,7 @@ rank_plot <- function(ranking, theme = "light", top_n = 30) {
 # unidentifiable and only the ratio is known, so plotting such a compound
 # would place it at an invented KI.
 #' @export
-kinact_ki_plot <- function(ranking, theme = "light") {
+kinact_ki_plot <- function(ranking, theme = "light", label_n = 15L) {
   pal <- plot_palette(theme)
   status <- status_colors(theme)
 
@@ -343,27 +356,74 @@ kinact_ki_plot <- function(ranking, theme = "light") {
   x_hi <- 10^(ceiling(log10(ki_range[2])) + 1)
   ratios <- iso_ratios(pts$ratio)
 
+  # Each diagonal carries its own value, at the end where it leaves the plot.
+  # A dotted line with nothing written on it is decoration; the whole reason
+  # the line is there is that everything on it has the same kinact/KI, and
+  # that only helps if the figure says which.
+  #
+  # They are not at 45 degrees and should not be: the axes span different
+  # numbers of decades, and a line of slope 1 in decade space is drawn at
+  # whatever angle that makes.
   for (r in ratios) {
     p <- plotly::add_trace(
       p,
       x = c(x_lo, x_hi),
       y = c(r * x_lo, r * x_hi),
       type = "scatter",
-      mode = "lines",
+      mode = "lines+text",
+      text = c("", fmt_sci(r)),
+      textposition = "top left",
+      textfont = list(size = 9, color = status$muted),
       line = list(color = status$muted, width = 1, dash = "dot"),
       hoverinfo = "text",
-      text = paste0("k<sub>inact</sub>/K<sub>I</sub> = ", fmt_sci(r)),
+      hovertext = paste0("k<sub>inact</sub>/K<sub>I</sub> = ", fmt_sci(r),
+                         " M\u207b\u00b9s\u207b\u00b9"),
       showlegend = FALSE
     )
   }
+
+  # Only the strongest few are named on the plot itself. A campaign of any
+  # size writes its labels over each other -- a hundred compounds on three
+  # targets is three hundred of them in one cloud -- and the point of this
+  # view is where a compound sits relative to the diagonals, which the
+  # marker already says. Everything else is on hover.
+  #
+  # Named once each: a ranking row is one compound against one target, so
+  # the same compound appears once per target it was screened against, and
+  # the first of its rows is its best one because the ranking arrives
+  # best-first. Three copies of one name stacked on each other is how this
+  # looked before.
+  best_row <- !duplicated(pts$compound)
+  named <- utils::head(which(best_row), label_n)
+  label <- rep("", nrow(pts))
+  label[named] <- pts$compound[named]
+
+  # One ready-made string per point rather than customdata indexing: plotly
+  # flattens a matrix handed to customdata, and the template then has
+  # nothing to index, so the hover box showed "%{customdata[0]}" literally.
+  hover <- paste0(
+    "<b>", pts$compound, "</b>",
+    if (length(unique(pts$protein)) > 1L) {
+      paste0("  \u00b7  ", pts$protein)
+    } else {
+      ""
+    },
+    "<br>K<sub>I</sub> ", fmt_sci(pts$ki_m), " M",
+    "<br>k<sub>inact</sub> ", fmt_sci(pts$kinact), " s\u207b\u00b9",
+    "<br>k<sub>inact</sub>/K<sub>I</sub> ", fmt_sci(pts$ratio),
+    " M\u207b\u00b9s\u207b\u00b9",
+    "<br>", pts$n_experiments, " experiment(s)"
+  )
 
   p <- plotly::add_trace(
     p,
     x = pts$ki_m,
     y = pts$kinact,
-    type = "scatter",
+    # WebGL above a couple of thousand markers, as the spectra do --
+    # webgl.js turns it back into SVG on a machine without it.
+    type = if (nrow(pts) > 2000L) "scattergl" else "scatter",
     mode = "markers+text",
-    text = pts$compound,
+    text = label,
     textposition = "top center",
     textfont = list(size = 10, color = pal$font),
     marker = list(
@@ -371,14 +431,8 @@ kinact_ki_plot <- function(ranking, theme = "light") {
       color = categorical_colors(1, theme),
       line = list(width = 1, color = pal$surface)
     ),
-    customdata = cbind(pts$compound, fmt_sci(pts$ratio), pts$n_experiments),
-    hovertemplate = paste0(
-      "<b>%{customdata[0]}</b><br>",
-      "K<sub>I</sub> %{x:.3g} M<br>",
-      "k<sub>inact</sub> %{y:.3g} s\u207b\u00b9<br>",
-      "k<sub>inact</sub>/K<sub>I</sub> %{customdata[1]} M\u207b\u00b9s\u207b\u00b9<br>",
-      "%{customdata[2]} experiment(s)<extra></extra>"
-    ),
+    hovertext = hover,
+    hovertemplate = "%{hovertext}<extra></extra>",
     showlegend = FALSE
   )
 
@@ -399,6 +453,18 @@ kinact_ki_plot <- function(ranking, theme = "light") {
         ))
       )
     ),
+    title = if (sum(best_row) > length(named)) {
+      list(
+        text = sprintf(
+          "%d strongest of %d compounds named; the rest on hover",
+          length(named), sum(best_row)
+        ),
+        font = list(size = 12, color = pal$font),
+        x = 0, xanchor = "left"
+      )
+    } else {
+      NULL
+    },
     legend = FALSE
   )
 }
@@ -429,21 +495,32 @@ coverage_plot <- function(fits, theme = "light", max_compounds = 60) {
   }
 
   experiments <- unique(fits$experiment)
-  compounds <- unique(fits$compound)
+
+  # A row is one compound on one target. Keying the grid on the compound
+  # alone gave the same cell to every target it was screened against, and
+  # the last one written silently won -- a counter-screen could overwrite
+  # the primary target's binding and nothing said so.
+  fits$series <- if (length(unique(fits$protein)) > 1L) {
+    paste0(fits$compound, " \u00b7 ", fits$protein)
+  } else {
+    fits$compound
+  }
+  compounds <- unique(fits$series)
+
   if (length(compounds) > max_compounds) {
-    # Keep the compounds that reacted: a campaign of several thousand is
-    # unreadable as a grid, and the ones worth looking at are the hits.
+    # Keep what reacted: a campaign of several thousand is unreadable as a
+    # grid, and the rows worth looking at are the hits.
     strength <- vapply(
       compounds,
       function(cmp) {
-        vals <- fits$max_binding[fits$compound == cmp]
+        vals <- fits$max_binding[fits$series == cmp]
         vals <- vals[is.finite(vals)]
         if (!length(vals)) -Inf else max(vals)
       },
       numeric(1L)
     )
     compounds <- names(sort(strength, decreasing = TRUE))[seq_len(max_compounds)]
-    fits <- fits[fits$compound %in% compounds, , drop = FALSE]
+    fits <- fits[fits$series %in% compounds, , drop = FALSE]
   }
 
   z <- matrix(
@@ -452,8 +529,15 @@ coverage_plot <- function(fits, theme = "light", max_compounds = 60) {
     ncol = length(experiments),
     dimnames = list(compounds, experiments)
   )
+  # Highest binding seen, so a repeat of the same cell raises it rather than
+  # replacing it: the caption says "max binding", and a second plate that
+  # happened to be quenched earlier should not erase the first.
   for (i in seq_len(nrow(fits))) {
-    z[fits$compound[i], fits$experiment[i]] <- fits$max_binding[i]
+    cell <- z[fits$series[i], fits$experiment[i]]
+    value <- fits$max_binding[i]
+    if (is.finite(value) && (is.na(cell) || value > cell)) {
+      z[fits$series[i], fits$experiment[i]] <- value
+    }
   }
 
   p <- plotly::plot_ly(
@@ -485,14 +569,21 @@ coverage_plot <- function(fits, theme = "light", max_compounds = 60) {
   )
 }
 
-# replicate_plot(): the same compound measured more than once ----
+# replicate_plot(): the same measurement made more than once ----
 #
-# One trace per compound across the experiments that measured it. Replicate
-# scatter is the campaign's own error bar: a compound whose kinact/KI moves by
-# a factor of five between plates is telling the analyst something the single
-# -plate confidence interval never did.
+# One trace per compound on one target, across the experiments that measured
+# it. Replicate scatter is the campaign's own error bar: a compound whose
+# kinact/KI moves by a factor of five between plates is telling the analyst
+# something the single-plate confidence interval never did.
+#
+# Per compound AND target, not per compound. A compound screened against
+# three targets has three fits in every experiment, usually orders of
+# magnitude apart, and joining them into one line drew a trace that crossed
+# the whole panel between plates -- which reads as wild irreproducibility
+# when what it actually showed was selectivity.
 #' @export
-replicate_plot <- function(fits, theme = "light", min_experiments = 2L) {
+replicate_plot <- function(fits, theme = "light", min_experiments = 2L,
+                           top_n = 25L) {
   pal <- plot_palette(theme)
 
   if (is.null(fits) || !nrow(fits)) {
@@ -504,19 +595,48 @@ replicate_plot <- function(fits, theme = "light", min_experiments = 2L) {
     return(empty_plot("No kinact/KI fits to compare yet", pal))
   }
 
-  counts <- table(usable$compound)
+  # One target: the compound's name is enough, and naming the target on
+  # every legend entry of a single-target campaign is noise.
+  usable$series <- if (length(unique(usable$protein)) > 1L) {
+    paste0(usable$compound, " \u00b7 ", usable$protein)
+  } else {
+    usable$compound
+  }
+
+  counts <- table(usable$series)
   repeated <- names(counts)[counts >= min_experiments]
   if (!length(repeated)) {
     return(empty_plot(
       "No compound has been measured on more than one plate yet", pal
     ))
   }
-  usable <- usable[usable$compound %in% repeated, , drop = FALSE]
+  usable <- usable[usable$series %in% repeated, , drop = FALSE]
+
+  # One trace and one legend entry per series, so a library-sized campaign
+  # would draw thousands of each: megabytes of figure and a legend nobody
+  # can read. This plot is asked one question -- where do repeats disagree
+  # -- so it answers it with the ones that disagree most, and the title says
+  # how many of how many that is.
+  spread <- vapply(repeated, function(name) {
+    v <- usable$ratio[usable$series == name]
+    log10(max(v) / min(v))
+  }, numeric(1), USE.NAMES = FALSE)
+  shown <- repeated[order(-spread)]
+  capped <- length(shown) > top_n
+  if (capped) {
+    shown <- shown[seq_len(top_n)]
+    usable <- usable[usable$series %in% shown, , drop = FALSE]
+  }
+  repeated <- shown
 
   colors <- categorical_colors(length(repeated), theme)
   p <- plotly::plot_ly()
   for (i in seq_along(repeated)) {
-    sub <- usable[usable$compound == repeated[i], , drop = FALSE]
+    sub <- usable[usable$series == repeated[i], , drop = FALSE]
+    # In the order the experiments were registered, not the order the rows
+    # happen to sit in: the line joins one plate to the next.
+    sub <- sub[order(match(sub$experiment, unique(fits$experiment))), ,
+               drop = FALSE]
     p <- plotly::add_trace(
       p,
       x = sub$experiment,
@@ -542,6 +662,18 @@ replicate_plot <- function(fits, theme = "light", min_experiments = 2L) {
       "k<sub>inact</sub>/K<sub>I</sub>  [M\u207b\u00b9 s\u207b\u00b9]",
       pal, list(type = "log")
     ),
+    title = if (capped) {
+      list(
+        text = sprintf(
+          "%d of %d repeated measurements, widest spread first",
+          length(repeated), length(counts[counts >= min_experiments])
+        ),
+        font = list(size = 12, color = pal$font),
+        x = 0, xanchor = "left"
+      )
+    } else {
+      NULL
+    },
     margin = list(l = 10, r = 10, t = 30, b = 60)
   )
 }
@@ -572,7 +704,7 @@ progress_plot <- function(progress, theme = "light") {
     y = c("Compounds", "Compounds"),
     type = "bar",
     orientation = "h",
-    marker = list(color = c(status$correct, status$unassigned)),
+    marker = list(color = c(status$brand, status$unassigned)),
     name = "",
     text = c(
       paste(tested, "tested"),
@@ -586,7 +718,14 @@ progress_plot <- function(progress, theme = "light") {
   campaign_layout(
     p,
     pal,
-    xaxis = campaign_axis("", pal, list(showgrid = FALSE)),
+    # The axis counts compounds, so it is stepped in whole ones. Left to
+    # plotly a short library gets ticks at 0.5, and half a compound is not a
+    # thing. The step keeps the label count near five whatever the size.
+    xaxis = campaign_axis("", pal, list(
+      showgrid = FALSE,
+      tickformat = "d",
+      dtick = max(1, ceiling(max(total, tested) / 5))
+    )),
     yaxis = campaign_axis("", pal, list(showticklabels = FALSE)),
     legend = FALSE,
     barmode = "stack",

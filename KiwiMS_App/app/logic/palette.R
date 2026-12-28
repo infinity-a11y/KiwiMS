@@ -150,7 +150,12 @@ status_palette <- list(
     correct = "#15803D",
     unmatched = "#DC2626",
     unassigned = "#454B57",
-    accent = "#7777F9"
+    accent = "#7777F9",
+    # The signature indigo of --kiwi-indigo, which is what .btn-primary is
+    # drawn in. Progress belongs to the campaign rather than to a fit, so it
+    # is coloured like the app's own controls and not like a result. Its dark
+    # variant is --kiwi-violet, the pairing the tokens already make.
+    brand = "#35357A"
   ),
   dark = list(
     muted = "#9AA0AD",
@@ -159,7 +164,8 @@ status_palette <- list(
     correct = "#4ADE80",
     unmatched = "#F87171",
     unassigned = "#C4C8D0",
-    accent = "#9D9DFF"
+    accent = "#9D9DFF",
+    brand = "#7777F9"
   )
 )
 

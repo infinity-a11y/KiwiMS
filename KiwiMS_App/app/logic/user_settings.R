@@ -97,6 +97,12 @@ setting_limits <- list(
   deconv_massbins = c(0.1, 10)
 )
 
+# setting_limit(): the range one of them accepts, NULL when it is unbounded ----
+#' @export
+setting_limit <- function(key) {
+  setting_limits[[key]]
+}
+
 within_limits <- function(s) {
   for (key in names(setting_limits)) {
     v <- s[[key]]

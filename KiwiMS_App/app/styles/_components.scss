@@ -26,6 +26,18 @@ code {
   --bs-btn-disabled-opacity: 0.45;
 }
 
+// The one button that confirms something irreversible. Bootstrap's own red
+// is the only colour in the interface that comes from nowhere; this is the
+// red the status lines and the error toasts already use.
+.btn-danger {
+  --bs-btn-bg: var(--kiwi-err-text);
+  --bs-btn-border-color: var(--kiwi-err-text);
+  --bs-btn-hover-bg: #8d1916;
+  --bs-btn-hover-border-color: #8d1916;
+  --bs-btn-active-bg: #8d1916;
+  --bs-btn-active-border-color: #8d1916;
+}
+
 .btn-default:not(.btn-primary),
 [data-bs-theme="light"] .btn-default:not(.btn-primary) {
   --bs-btn-color: var(--kiwi-ink);

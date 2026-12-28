@@ -215,6 +215,10 @@ ui <- function(id) {
       # Ctrl+S in the declaration tables
       shiny$tags$script(
         src = asset_url("static/js/declaration.js")
+      ),
+      # Legend and image export of the campaign's 3D structure viewers
+      shiny$tags$script(
+        src = asset_url("static/js/structure.js")
       )
     ),
     shiny$div(id = "blocking-overlay"),
@@ -1836,8 +1840,7 @@ ui <- function(id) {
       workspace(
         "Campaign",
         campaign_sidebar$ui(ns("campaign_sidebar")),
-        campaign_main$ui(ns("campaign_main")),
-        icon = shiny$icon("diagram-project")
+        campaign_main$ui(ns("campaign_main"))
       ),
       workspace(
         "Logs",

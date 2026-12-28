@@ -24,9 +24,10 @@ box::use(
 box::use(
   app / logic / campaign_db[campaign_info, campaign_meta_get,
                             campaign_meta_set],
+  app / logic / kinetics_fields[kinetics_fields, kinetics_problem],
   app / logic / user_settings[bump_active_profile, get_default_user_settings,
                               migrate_settings, read_user_settings,
-                              save_user_settings],
+                              save_user_settings, setting_limit],
 )
 
 SETTINGS_KEY <- "settings_json"
@@ -36,11 +37,47 @@ AUTO_APPLY_KEY <- "settings_auto_apply"
 # list as belonging to a campaign rather than to the operator.
 PROFILE_PREFIX <- "Campaign: "
 
-# The settings worth naming when a campaign is set up. The rest are taken
-# from whatever the operator is working with, because a dialog asking for
-# twenty-five parameters before a campaign exists is a dialog nobody fills
-# in honestly.
-PROMPTED <- c("peak_tolerance", "max_multiples", "hit_preference")
+# The settings a campaign settles when it is created, in the groups the
+# dialog shows them in. What decides whether a peak is called a hit is asked
+# for outright; deconvolution and the kinetics thresholds sit behind a
+# disclosure, because a dialog opening on twenty-five fields is one nobody
+# fills in honestly and their defaults are the session's own anyway.
+# Folders, and anything else that cannot move a result, are recorded with
+# the rest of the snapshot but never asked for.
+PROMPTED_GROUPS <- list(
+  list(title = NULL, keys = c(
+    "peak_tolerance", "max_multiples", "hit_preference"
+  )),
+  list(title = "Deconvolution", keys = c(
+    "deconv_startz", "deconv_endz", "deconv_minmz", "deconv_maxmz",
+    "deconv_masslb", "deconv_massub", "deconv_peakwindow",
+    "deconv_peakthresh", "deconv_massbins"
+  )),
+  list(title = "Binding kinetics", keys = vapply(
+    kinetics_fields, function(f) f$key, character(1)
+  ))
+)
+
+PROMPTED <- unlist(
+  lapply(PROMPTED_GROUPS, function(g) g$keys),
+  use.names = FALSE
+)
+
+# Step sizes of the numeric fields above. The bounds are not repeated here:
+# they come from whoever already owns them -- setting_limit() for the
+# deconvolution parameters, kinetics_fields for the thresholds -- so a limit
+# has one place to be changed rather than two that can disagree.
+PROMPTED_STEPS <- c(
+  peak_tolerance = 0.1, max_multiples = 1,
+  deconv_startz = 1, deconv_endz = 1, deconv_minmz = 1, deconv_maxmz = 1,
+  deconv_masslb = 1, deconv_massub = 1, deconv_peakwindow = 1,
+  deconv_peakthresh = 0.01, deconv_massbins = 0.1
+)
+
+kinetics_field <- function(key) {
+  found <- Filter(function(f) identical(f$key, key), kinetics_fields)
+  if (length(found)) found[[1]] else NULL
+}
 
 LABELS <- c(
   peak_tolerance = "Peak tolerance [Da]",
@@ -73,6 +110,42 @@ LABELS <- c(
 #' @export
 prompted_settings <- function() {
   PROMPTED
+}
+
+# prompted_groups(): the same keys, grouped as the dialog shows them ----
+#' @export
+prompted_groups <- function() {
+  PROMPTED_GROUPS
+}
+
+# setting_field(): the bounds and step one prompted field needs ----
+#' @export
+setting_field <- function(key) {
+  kin <- kinetics_field(key)
+  if (!is.null(kin)) {
+    return(list(min = kin$min, max = kin$max, step = kin$step))
+  }
+  limit <- setting_limit(key)
+  list(
+    min = if (length(limit)) limit[[1]] else NA,
+    max = if (length(limit)) limit[[2]] else NA,
+    step = unname(PROMPTED_STEPS[key])
+  )
+}
+
+# setting_problem(): what is wrong with a prompted value, NULL if nothing ----
+#
+# Only the kinetics thresholds are checked. The deconvolution parameters are
+# clamped to their limits every time they are read, so a value outside them
+# costs nothing; a curvature alpha of 5 or a plateau fraction of 0 is
+# carried into the fit exactly as given, so it is refused here instead.
+#' @export
+setting_problem <- function(key, value) {
+  kin <- kinetics_field(key)
+  if (is.null(kin)) {
+    return(NULL)
+  }
+  kinetics_problem(kin, value)
 }
 
 # setting_label(): a key as it is shown to an operator ----
@@ -131,14 +204,15 @@ campaign_settings_write <- function(path, values) {
   invisible(TRUE)
 }
 
-# campaign_settings_read(): the snapshot, or NULL when there is none ----
+# settings_parse(): a stored snapshot, as settings ----
 #
-# A campaign written before this existed simply has no key, which reads as
-# "no opinion" rather than as an error.
+# The campaign's own snapshot and the one every experiment carries are
+# written by the same code, so they are read by the same code: the
+# experiment row is what says how that run was analysed, and it is worth no
+# less than the campaign's when the two disagree.
 #' @export
-campaign_settings_read <- function(path) {
-  raw <- campaign_meta_get(path, SETTINGS_KEY)
-  if (is.null(raw) || !length(raw) || is.na(raw) || !nzchar(raw)) {
+settings_parse <- function(raw) {
+  if (is.null(raw) || !length(raw) || is.na(raw[1]) || !nzchar(raw[1])) {
     return(NULL)
   }
   stored <- tryCatch(
@@ -167,6 +241,15 @@ campaign_settings_read <- function(path) {
     out[[key]] <- coerce_like(value, defaults[[key]])
   }
   out
+}
+
+# campaign_settings_read(): the campaign's own snapshot, or NULL ----
+#
+# A campaign written before this existed simply has no key, which reads as
+# "no opinion" rather than as an error.
+#' @export
+campaign_settings_read <- function(path) {
+  settings_parse(campaign_meta_get(path, SETTINGS_KEY))
 }
 
 # has_campaign_settings(): does this campaign carry any? ----
@@ -205,6 +288,37 @@ same_setting <- function(a, b) {
                             abs(as.numeric(a) - as.numeric(b)) < 1e-12)))
   }
   identical(as.character(a), as.character(b))
+}
+
+# settings_change_detail(): what changed between two snapshots, in a line ----
+#
+# For the campaign's own history. A parameter changed halfway through moves
+# everything registered after it, and the app log is not where somebody
+# looks when a ranking stops making sense -- the campaign's history is. Long
+# lists are cut off rather than filling the column: the point of the line is
+# that something changed and roughly what, not a full diff.
+#' @export
+settings_change_detail <- function(before, after, max_changes = 6L) {
+  keys <- setdiff(union(names(before), names(after)), "settings_version")
+  changed <- Filter(
+    function(key) !same_setting(before[[key]], after[[key]]), keys
+  )
+  if (!length(changed)) {
+    return("")
+  }
+  lines <- vapply(changed, function(key) {
+    strtrim(sprintf(
+      "%s: %s \u2192 %s", setting_label(key),
+      format_setting(before[[key]]), format_setting(after[[key]])
+    ), 80L)
+  }, character(1), USE.NAMES = FALSE)
+  if (length(lines) > max_changes) {
+    lines <- c(
+      lines[seq_len(max_changes)],
+      sprintf("and %d more", length(lines) - max_changes)
+    )
+  }
+  paste(lines, collapse = "; ")
 }
 
 # campaign_settings_table(): the campaign's settings beside the session's ----

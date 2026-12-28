@@ -34,6 +34,7 @@ box::use(
     removeModal,
     span,
     tagList,
+    tags,
     textInput,
     textAreaInput,
     uiOutput,
@@ -49,14 +50,20 @@ box::use(
     campaign_info,
     create_campaign_db,
     is_campaign_db,
+    log_campaign_event,
     open_campaign_db,
   ],
   app / logic / campaign_settings[
     apply_campaign_settings,
     campaign_auto_apply,
+    campaign_profile_name,
     campaign_set_auto_apply,
     campaign_settings_write,
+    prompted_groups,
+    prompted_settings,
+    setting_field,
     setting_label,
+    setting_problem,
   ],
   app / logic / conversion_functions[hit_preference_choices],
   app / logic / folder_picker[folder_picker],
@@ -247,23 +254,9 @@ server <- function(id) {
           #
           # No rule above this: the dialog's body scrolls at 800px tall, and
           # the 30px a rule and its margins cost are exactly what pushes the
-          # checkbox below the fold, where nobody finds it.
-          layout_column_wrap(
-            width = "150px",
-            numericInput(
-              ns("new_peak_tolerance"), setting_label("peak_tolerance"),
-              value = seed$peak_tolerance, min = 0.1, step = 0.1
-            ),
-            numericInput(
-              ns("new_max_multiples"), setting_label("max_multiples"),
-              value = seed$max_multiples, min = 1, max = 20, step = 1
-            ),
-            selectInput(
-              ns("new_hit_preference"), setting_label("hit_preference"),
-              choices = hit_preference_choices(),
-              selected = seed$hit_preference
-            )
-          ),
+          # checkbox below the fold, where nobody finds it. For the same
+          # reason the two larger groups open only when they are asked for.
+          settings_fields(ns, seed),
           checkboxInput(
             ns("new_auto_apply"),
             "Apply these settings whenever this campaign is opened",
@@ -271,7 +264,7 @@ server <- function(id) {
           )
         ),
         footer = tagList(
-          modalButton("Cancel"),
+          modalButton("Dismiss"),
           actionButton(ns("create_campaign"), "Create", class = "btn-primary")
         )
       ))
@@ -310,6 +303,27 @@ server <- function(id) {
         return()
       }
 
+      # Read before the file is created: a threshold the fit cannot use is
+      # worth saying so about while the dialog is still open, not after a
+      # campaign exists carrying it.
+      values <- read_user_settings()
+      for (key in prompted_settings()) {
+        value <- input[[paste0("new_", key)]]
+        if (!length(value) || is.na(value[1])) {
+          next
+        }
+        problem <- setting_problem(key, value[1])
+        if (!is.null(problem)) {
+          show_toast(
+            title = paste0(setting_label(key), ": ", problem),
+            text = NULL, type = "warning", timer = 5000,
+            timerProgressBar = TRUE
+          )
+          return()
+        }
+        values[[key]] <- value[1]
+      }
+
       path <- file.path(folder, paste0(safe_file_name(name), ".", CAMPAIGN_EXT))
       created <- tryCatch(
         create_campaign_db(
@@ -333,25 +347,22 @@ server <- function(id) {
       # Written after the file exists, and never allowed to take the campaign
       # down with it: a campaign without settings is usable, a half-created
       # one is not.
+      #
+      # The campaign gets a settings profile of its own and works under it
+      # from the start. The operator has just said what this campaign is to
+      # be analysed under, so the alternative -- recording that and then
+      # running the next experiment under something else -- is the mistake
+      # the campaign exists to prevent. Their own profile is untouched and
+      # one click away in the Settings modal.
       tryCatch(
         {
-          values <- read_user_settings()
-          prompted <- list(
-            peak_tolerance = input$new_peak_tolerance,
-            max_multiples = input$new_max_multiples,
-            hit_preference = input$new_hit_preference
-          )
-          for (key in names(prompted)) {
-            value <- prompted[[key]]
-            if (length(value) && !is.na(value[1])) {
-              values[[key]] <- value[1]
-            }
-          }
           campaign_settings_write(path, values)
           campaign_set_auto_apply(path, isTRUE(input$new_auto_apply))
-          if (isTRUE(input$new_auto_apply)) {
-            apply_campaign_settings(path)
-          }
+          apply_campaign_settings(path)
+          log_campaign_event(
+            path, "settings_recorded", "settings", NA_character_,
+            paste("Profile", campaign_profile_name(name))
+          )
         },
         error = function(e) {
           write_log(paste("Campaign settings not stored:", conditionMessage(e)))
@@ -362,9 +373,12 @@ server <- function(id) {
       campaign_path(path)
       bump()
       write_log(paste("Campaign created:", name))
+      # The settings profile changing under them is the one thing here they
+      # would otherwise find out about by accident.
       show_toast(
         title = paste("Created", name),
-        text = NULL, type = "success", timer = 3000, timerProgressBar = TRUE
+        text = "Its settings profile is now the active one.",
+        type = "success", timer = 4000, timerProgressBar = TRUE
       )
     })
 
@@ -459,6 +473,43 @@ file_action <- function(id, icon_name, label) {
     label,
     placement = "bottom"
   )
+}
+
+# The analysis settings the new campaign will be ranked under, seeded from
+# the session so the common case is to confirm rather than to fill in.
+#
+# A plain <details> for the groups: it is the browser's own disclosure, it
+# needs no state on the server and no script, and a modal is the one place
+# where a collapsing panel that the server has to track is most likely to
+# come back open in the wrong state.
+settings_fields <- function(ns, seed) {
+  field <- function(key) {
+    if (identical(key, "hit_preference")) {
+      return(selectInput(
+        ns(paste0("new_", key)), setting_label(key),
+        choices = hit_preference_choices(), selected = seed[[key]]
+      ))
+    }
+    spec <- setting_field(key)
+    numericInput(
+      ns(paste0("new_", key)), setting_label(key),
+      value = seed[[key]], min = spec$min, max = spec$max, step = spec$step
+    )
+  }
+  lapply(prompted_groups(), function(group) {
+    body <- do.call(
+      layout_column_wrap,
+      c(list(width = "150px"), lapply(group$keys, field))
+    )
+    if (is.null(group$title)) {
+      return(body)
+    }
+    tags$details(
+      class = "campaign-settings-group",
+      tags$summary(group$title),
+      body
+    )
+  })
 }
 
 # A campaign name becomes a file name, and operators name campaigns with

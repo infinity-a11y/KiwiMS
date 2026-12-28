@@ -109,6 +109,7 @@ schema_statements <- function() {
        structure_format TEXT,
        structure        BLOB,
        structure_source TEXT,
+       thumbnail        BLOB,
        added_utc        TEXT,
        notes            TEXT
      )",
@@ -125,6 +126,11 @@ schema_statements <- function() {
        score_method TEXT,
        rationale    TEXT,
        source       TEXT,
+       sasa         REAL,
+       neighbours   INTEGER,
+       basic        INTEGER,
+       ligand_dist  REAL,
+       disulfide    INTEGER,
        UNIQUE (target_id, chain, position)
      )",
 
@@ -587,7 +593,23 @@ campaign_schema_version <- function(path) {
 # Only ever additive, and only ever nullable. A column that something
 # depends on being present is a bump, and belongs below with the rest.
 ADDED_COLUMNS <- list(
-  compound = c(molblock = "TEXT")
+  compound = c(molblock = "TEXT"),
+  # A small drawing of the fold, kept beside the structure it was made
+  # from. Rendering it costs a parse of every atom, which is far too much
+  # to pay each time a card is drawn, and the campaign file is where
+  # anything derived from the structure belongs -- it travels with it.
+  target = c(thumbnail = "BLOB"),
+  # The ligandability measurements. They used to exist only inside the
+  # rationale sentence, which reads well and sorts not at all; as columns a
+  # campaign can rank its own candidate sites by exposure or by how close a
+  # ligand already comes, which is the question the Sites view is asked.
+  target_residue = c(
+    sasa = "REAL",
+    neighbours = "INTEGER",
+    basic = "INTEGER",
+    ligand_dist = "REAL",
+    disulfide = "INTEGER"
+  )
 )
 
 add_missing_columns <- function(con) {

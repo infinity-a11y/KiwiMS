@@ -17,7 +17,12 @@ box::use(
 )
 
 box::use(
-  app / logic / campaign_db[campaign_query],
+  app / logic / campaign_db[campaign_query, with_campaign_tx],
+  app / logic / palette[categorical_colors],
+)
+
+box::use(
+  DBI[dbExecute],
 )
 
 # The text formats NGL parses that a protein campaign plausibly has to hand.
@@ -216,6 +221,53 @@ structure_text <- function(path, target_id) {
 #' @export
 residue_choices <- function() {
   setNames(names(RESIDUE_NAMES), RESIDUE_LABELS)
+}
+
+# residue_codes(): the one-letter codes, in the order they are offered ----
+#' @export
+residue_codes <- function() {
+  names(RESIDUE_NAMES)
+}
+
+# residue_label(): a code as it is shown to an operator ----
+#' @export
+residue_label <- function(code) {
+  hit <- match(toupper(as.character(code)), names(RESIDUE_NAMES))
+  ifelse(is.na(hit), as.character(code), RESIDUE_LABELS[hit])
+}
+
+# residue_colors(): one fixed colour per residue class ----
+#
+# Taken from the app's categorical palette rather than picked here, so a
+# cysteine is the same blue as the first series of every plot and keeps that
+# identity in a light or a dark export. The first six categorical colours are
+# the ones palette.R guarantees stay apart from each other under deuteranopia
+# and protanopia as well, which is exactly the number of classes there are --
+# so the set needs no thinning and no second opinion.
+#
+# Fixed by class, never by position in the selection: a structure drawn with
+# cysteine and lysine ticked and one drawn with lysine alone have to give
+# lysine the same colour, or the two pictures cannot be compared.
+#' @export
+residue_colors <- function(theme = "light") {
+  setNames(
+    categorical_colors(length(RESIDUE_NAMES), theme),
+    names(RESIDUE_NAMES)
+  )
+}
+
+# residue_sele(): the NGL selection for ONE residue class ----
+#
+# The per-class twin of residue_selection(). One representation per class is
+# what lets each carry its own colour; a single combined selection can only
+# be one colour, which is what the viewer did before.
+#' @export
+residue_sele <- function(code) {
+  code <- toupper(as.character(code))
+  if (length(code) != 1L || is.na(code) || !code %in% names(RESIDUE_NAMES)) {
+    return("none")
+  }
+  unname(RESIDUE_NAMES[code])
 }
 
 # residue_selection(): residue classes -> an NGL selection string ----
@@ -483,6 +535,164 @@ structure_residues <- function(text, format = "pdb") {
            drop = FALSE]
   out <- residue_frame(at$chain, at$resno, unname(AA3[at$res3]))
   out[!duplicated(out[c("chain", "resno")]), , drop = FALSE]
+}
+
+# structure_thumbnail(): a small picture of the fold, as PNG bytes ----
+#
+# A target card has a name and six numbers on it, and nothing that says
+# which protein this is at a glance. A 120 px drawing of the backbone does,
+# and it costs no dependency: the alpha carbons are already parsed above,
+# and a fold is recognisable from its trace alone.
+#
+# The view is chosen rather than guessed. Principal components of the CA
+# coordinates give the plane the structure is widest in -- the broadside
+# view, the one a person would turn it to -- and the third component is
+# depth, which the colour follows so the trace reads as an object rather
+# than as a tangle. Far segments are drawn first so near ones cover them.
+#
+# What it is not: a cartoon. There is no secondary structure here, no
+# surface and no ligand, because drawing those properly is what NGL is for
+# and this has to run server-side in base R. It is a silhouette, and the
+# Structure tab is one click away for anything more.
+#' @export
+structure_thumbnail <- function(text, format = "pdb", px = 120L) {
+  at <- structure_atoms(text, format)
+  at <- at[at$name == "CA" & at$res3 %in% names(AA3) &
+             is.finite(at$x) & is.finite(at$y) & is.finite(at$z), ,
+           drop = FALSE]
+  if (nrow(at) < 4L) {
+    return(NULL)
+  }
+  at <- at[order(at$chain, at$resno), , drop = FALSE]
+
+  # prcomp() centres for us; no scaling, because the axes are all angstroms
+  # and scaling them apart would stretch the protein out of shape.
+  proj <- stats::prcomp(
+    as.matrix(at[, c("x", "y", "z")]), center = TRUE, scale. = FALSE
+  )$x
+  if (ncol(proj) < 3L) {
+    return(NULL)
+  }
+
+  # A segment joins consecutive residues of one chain. Dropping the pairs
+  # that cross a chain, or a gap in the numbering, is what keeps a complex
+  # from being drawn with a straight line between its subunits and a
+  # disordered loop from being bridged across the middle of the picture.
+  from <- seq_len(nrow(at) - 1L)
+  step <- at$resno[from + 1L] - at$resno[from]
+  from <- from[at$chain[from] == at$chain[from + 1L] & step > 0L & step <= 4L]
+  if (!length(from)) {
+    return(NULL)
+  }
+
+  depth <- (proj[from, 3L] + proj[from + 1L, 3L]) / 2
+  span <- range(depth)
+  level <- if (diff(span) > 0) (depth - span[1]) / diff(span) else
+    rep(0.5, length(depth))
+  shade <- grDevices::colorRamp(
+    c("#A9ADD2", "#2B2B63"), space = "Lab"
+  )(level)
+  colours <- grDevices::rgb(shade, maxColorValue = 255)
+
+  # Far first, so what is nearer covers it and the trace reads as depth
+  # rather than as a flat tangle.
+  order_by <- order(depth)
+
+  # One scale for both axes, so the protein is not stretched to fill a
+  # square it is not shaped like.
+  pad <- 0.04
+  wide <- max(diff(range(proj[, 1L])), diff(range(proj[, 2L])), 1e-6)
+  half <- wide / 2 * (1 + 2 * pad)
+  mid_x <- mean(range(proj[, 1L]))
+  mid_y <- mean(range(proj[, 2L]))
+
+  file <- tempfile(fileext = ".png")
+  on.exit(unlink(file), add = TRUE)
+
+  # Transparent, so the card's own background shows through it exactly as
+  # it does behind the viewer. Graphics parameters are per device, and this
+  # device is closed below, so none of them have to be put back.
+  grDevices::png(
+    filename = file, width = px, height = px, units = "px",
+    bg = "transparent", type = "cairo", antialias = "default"
+  )
+  drawn <- tryCatch(
+    {
+      graphics::par(mar = c(0, 0, 0, 0))
+      graphics::plot.new()
+      graphics::plot.window(
+        xlim = c(mid_x - half, mid_x + half),
+        ylim = c(mid_y - half, mid_y + half),
+        asp = 1
+      )
+      graphics::segments(
+        proj[from[order_by], 1L], proj[from[order_by], 2L],
+        proj[from[order_by] + 1L, 1L], proj[from[order_by] + 1L, 2L],
+        col = colours[order_by],
+        lwd = max(1, px / 60),
+        lend = "round"
+      )
+      TRUE
+    },
+    error = function(e) FALSE
+  )
+  grDevices::dev.off()
+
+  size <- file.info(file)$size
+  if (!drawn || !isTRUE(is.finite(size)) || size <= 0) {
+    return(NULL)
+  }
+  readBin(file, "raw", size)
+}
+
+# target_thumbnail(): one target's drawing, made once and kept ----
+#
+# Computed on demand and written back, so a campaign made before this
+# existed grows its pictures the first time its targets are looked at
+# rather than needing a migration that re-reads every structure in the file.
+#' @export
+target_thumbnail <- function(path, target_id) {
+  row <- campaign_query(
+    path,
+    "SELECT thumbnail, structure_format, structure
+       FROM target WHERE target_id = ?",
+    params = list(as.integer(target_id))
+  )
+  if (!nrow(row)) {
+    return(NULL)
+  }
+  kept <- row$thumbnail[[1]]
+  if (length(kept)) {
+    return(as.raw(kept))
+  }
+
+  bytes <- row$structure[[1]]
+  if (!length(bytes)) {
+    return(NULL)
+  }
+  fmt <- as.character(row$structure_format[[1]])
+  if (is.na(fmt) || !nzchar(fmt)) {
+    fmt <- "pdb"
+  }
+  png <- tryCatch(
+    structure_thumbnail(structure_to_text(bytes), tolower(fmt)),
+    error = function(e) NULL
+  )
+  if (is.null(png)) {
+    return(NULL)
+  }
+  # Best effort: a campaign open read-only, or on a share that has gone
+  # away, still gets its picture -- it just makes it again next time.
+  tryCatch(
+    with_campaign_tx(path, function(con) {
+      dbExecute(
+        con, "UPDATE target SET thumbnail = ? WHERE target_id = ?",
+        params = list(list(png), as.integer(target_id))
+      )
+    }),
+    error = function(e) NULL
+  )
+  png
 }
 
 # sequence_offset(): how a structure's numbering relates to the sequence ----

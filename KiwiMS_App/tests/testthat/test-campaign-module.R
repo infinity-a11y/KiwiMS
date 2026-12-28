@@ -579,9 +579,9 @@ test_that("the scores of a structure are saved to the sites", {
     args = list(campaign_vars = campaign_vars_for(db, "target")),
     {
       session$flushReact()
-      session$setInputs(ligandability_target = "1")
-      session$setInputs(score_cysteines = 1)
-      session$setInputs(save_scores = 1)
+      # Sites scores and stores in one step now: the button exists only
+      # while a structure is unscored, and writes as it scores.
+      session$setInputs(score_sites = 1)
 
       scored <- campaign_query(
         db, "SELECT position FROM target_residue WHERE score IS NOT NULL"

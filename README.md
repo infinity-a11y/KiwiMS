@@ -14,6 +14,9 @@ Built on UniDec, it processes whole microplates in parallel and outputs interact
 Developed at Furtwangen University. Funded by Federal Ministry of Research, Technologies and Space.
 
 <br><br>
+## Documentation
+- [How an analysis becomes part of a campaign](docs/campaign-data-flow.md) — what a `.kiwicamp` file holds, how a finished run is merged into it, and what is recorded for reproducibility
+<br><br>
 ## Reporting a problem
 **Help** in the navigation bar creates a support package: one ZIP file to send along with your report. KiwiMS never sends it by itself. It contains
 

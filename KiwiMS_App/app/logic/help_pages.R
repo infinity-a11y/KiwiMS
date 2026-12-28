@@ -3032,35 +3032,25 @@ campaign_sites_page <- function() {
       "histidine, because warheads exist for all of them."
     ),
     shiny::p(
+      "Where the target also carries a structure, its cysteines are ranked ",
+      "by how reachable that structure makes them look, and the ranking ",
+      "fills the rest of the columns. That happens by itself when the ",
+      "target is added -- there is nothing to press. The table is sorted ",
+      "with the scored cysteines first, best first, and everything the ",
+      "sequence offered after them in sequence order."
+    ),
+    shiny::p(
       "Positions count along the sequence as it was given, starting at one. ",
       "They are sequence positions, not a structure's author numbering."
-    ),
-    help_note(
-      "The list is what is chemically possible, not what is reactive. ",
-      "Which of these residues a compound actually modifies is what the ",
-      "screen measures; KiwiMS does not guess at it beforehand."
-    )
-  )
-}
-
-campaign_ligandability_page <- function() {
-  help_modal(
-    "Ranking Cysteines by Ligandability",
-    shiny::p(
-      "Which cysteine on this target is worth aiming a covalent warhead ",
-      "at. Everything here is measured from the structure attached to the ",
-      "target, and it is a ranking rather than an answer: it exists so a ",
-      "screen starts with four or five cysteines rather than with all ",
-      "nineteen."
     ),
     help_section(
       "What the columns mean",
       shiny::tags$ul(
         shiny::tags$li(
-          shiny::tags$b("In structure"), " -- the residue number the file ",
-          "uses, which is what to type into the viewer. ",
-          shiny::tags$b("Position"), " is the same residue counted along ",
-          "the sequence, which is how the campaign lists it under Sites."
+          shiny::tags$b("Position"), " -- the residue counted along the ",
+          "sequence. ", shiny::tags$b("Chain"), " is the chain of the ",
+          "structure the measurements were taken from, whose own numbering ",
+          "may differ; the Why column spells that number out."
         ),
         shiny::tags$li(
           shiny::tags$b("SASA"), " -- how much of the thiol sulfur a water ",
@@ -3109,17 +3099,23 @@ campaign_ligandability_page <- function() {
       )
     ),
     help_section(
-      "Saving",
+      "When a cysteine has no score",
       shiny::p(
-        "Save to sites writes each score onto the matching residue under ",
-        "Sites, along with the measurements behind it. A cysteine the ",
-        "structure has and the sequence does not -- an expression tag, a ",
-        "fusion partner -- lands nowhere, and the message says how many ",
-        "did."
+        "Scoring matches the structure's residues back to the sequence the ",
+        "target was given. A cysteine the structure has and the sequence ",
+        "does not -- an expression tag, a fusion partner -- lands nowhere. ",
+        "If the two barely match at all, the structure is a different ",
+        "protein, and a message says so when the target is added."
+      ),
+      shiny::p(
+        "A target added before scoring became automatic has no scores ",
+        "either. Where that is the case a button appears above the table, ",
+        "and it is the only thing it does."
       )
     ),
     help_note(
-      "A structure is one conformation of one construct in one crystal. A ",
+      "The list is what is chemically possible, not what is reactive, and ",
+      "a structure is one conformation of one construct in one crystal. A ",
       "cysteine buried in it may be exposed in solution, and one the model ",
       "likes may be chemically inert for reasons no geometry shows. The ",
       "screen is what settles it."
@@ -3145,55 +3141,49 @@ campaign_compounds_page <- function() {
         "can, and the shift follows from it."
       )
     ),
+    help_section(
+      "Adding compounds: typing a list",
+      shiny::p(
+        "One compound per line. A name on its own is enough. To get a mass ",
+        "shift computed, add a molecular formula after a comma:"
+      ),
+      shiny::tags$pre("BI-8925\nMLN-4760, C12H15Cl2NO3\nAcrylamide-3, C6H9NO2"),
+      shiny::p(
+        "Semicolons and tabs separate just as well as commas, so two ",
+        "columns pasted straight out of a spreadsheet work without ",
+        "editing. Compounds entered this way accumulate into a single ",
+        "library rather than making a new one each time, and names already ",
+        "in it are skipped -- so pasting a list that overlaps an earlier ",
+        "one adds what is new instead of failing."
+      )
+    ),
+    help_section(
+      "Adding compounds: importing a file",
+      shiny::p(
+        "A vendor file: .sdf, .smi, .csv, .tsv, .txt or Excel. KiwiMS reads ",
+        "the columns it recognises -- name, catalogue number, SMILES, ",
+        "formula, molecular weight, warhead class -- under any of the names ",
+        "suppliers commonly give them, and shows what it matched before ",
+        "anything is written."
+      ),
+      shiny::p(
+        "From a formula it computes the compound's mass and, from the ",
+        "warhead it recognises, the mass shift a bound compound produces. ",
+        "Nothing is inferred from a structure beyond that: KiwiMS does no ",
+        "cheminformatics of its own. Check the preview before importing: a ",
+        "column mapped wrongly is far easier to correct there than after a ",
+        "thousand compounds are in the campaign."
+      ),
+      shiny::p(
+        "Each import is a library of its own, and a campaign may hold any ",
+        "number of them. The Library column says which one a compound came ",
+        "from, and Remove library takes one back out whole."
+      )
+    ),
     help_note(
       "A compound with neither a formula nor a SMILES has no computable ",
       "mass shift. It can still be planned onto a plate, but nothing will ",
       "match it in the measurement until a shift is known."
-    )
-  )
-}
-
-campaign_add_compounds_page <- function() {
-  help_modal(
-    "Adding Compounds by Hand",
-    shiny::p(
-      "One compound per line. A name on its own is enough. To get a mass ",
-      "shift computed, add a molecular formula after a comma:"
-    ),
-    shiny::tags$pre("BI-8925\nMLN-4760, C12H15Cl2NO3\nAcrylamide-3, C6H9NO2"),
-    shiny::p(
-      "Semicolons and tabs separate just as well as commas, so two columns ",
-      "pasted straight out of a spreadsheet work without editing."
-    ),
-    help_note(
-      "Compounds entered by hand accumulate into a single library rather ",
-      "than making a new one each time. Names already in that library are ",
-      "skipped, so pasting a list that overlaps an earlier one adds what is ",
-      "new instead of failing."
-    )
-  )
-}
-
-campaign_import_page <- function() {
-  help_modal(
-    "Importing a Compound Library",
-    shiny::p(
-      "A vendor file: .sdf, .smi, .csv, .tsv, .txt or Excel. KiwiMS reads ",
-      "the columns it recognises -- name, catalogue number, SMILES, ",
-      "formula, molecular weight, warhead class -- under any of the names ",
-      "suppliers commonly give them, and shows what it matched before ",
-      "anything is written."
-    ),
-    shiny::p(
-      "From a formula it computes the compound's mass and, from the ",
-      "warhead it recognises, the mass shift a bound compound produces. ",
-      "Nothing is inferred from a structure beyond that: KiwiMS does no ",
-      "cheminformatics of its own."
-    ),
-    help_note(
-      "Check the preview before importing. Duplicate names within a file ",
-      "are dropped, and a column mapped wrongly is far easier to correct ",
-      "here than after a thousand compounds are in the campaign."
     )
   )
 }
@@ -3343,6 +3333,21 @@ campaign_experiments_page <- function() {
       "make a campaign reproducible later. They cost a moment at ",
       "registration and cannot be recovered afterwards."
     ),
+    help_defs(
+      help_def(
+        "Details",
+        "Everything the registration recorded for the selected experiment: ",
+        "the KiwiMS version, the analysis settings it ran under, and the ",
+        "files it came from with their checksums. It also says whether ",
+        "those settings matched the campaign's."
+      ),
+      help_def(
+        "Remove selected",
+        "Takes the experiment and its results out of the campaign. The ",
+        "library, the targets and the plates are the campaign's and are ",
+        "left alone."
+      )
+    ),
     help_note(
       "Results are stored in SI units -- concentrations in molar, times in ",
       "seconds -- whatever units the analysis was declared in. That is what ",
@@ -3359,7 +3364,13 @@ campaign_settings_page <- function() {
       "analysed the same way. A peak tolerance changed halfway through a ",
       "campaign does not announce itself in the ranking; it just moves ",
       "compounds. So the campaign records the analysis settings it expects, ",
-      "taken when it was created."
+      "settled when it was created, and works under a settings profile of ",
+      "its own named after it."
+    ),
+    shiny::p(
+      "Changing any setting while a campaign is open is written to its ",
+      "history, with the values before and after. Overview \u2192 History ",
+      "has it, next to every other change to the file."
     ),
     help_defs(
       help_def(
@@ -3375,9 +3386,10 @@ campaign_settings_page <- function() {
       ),
       help_def(
         "Apply when opened",
-        "Off by default. Opening a file is not by itself a request to ",
-        "change what every other tab runs on; tick this only for a campaign ",
-        "you work on exclusively."
+        "Off by default. A new campaign's settings are applied once, when ",
+        "it is created; after that, opening a file is not by itself a ",
+        "request to change what every other tab runs on. Tick this only ",
+        "for a campaign you work on exclusively."
       )
     ),
     shiny::p(
@@ -3399,12 +3411,9 @@ campaign_help <- list(
   help_overview_history = campaign_history_page,
   help_target_targets = campaign_targets_page,
   help_target_structure = campaign_structure_page,
-  help_target_ligandability = campaign_ligandability_page,
   help_target_sites = campaign_sites_page,
   help_library_compounds = campaign_compounds_page,
   help_library_structure = campaign_compound_structure_page,
-  help_library_add = campaign_add_compounds_page,
-  help_library_import = campaign_import_page,
   help_plan_design = campaign_plan_design_page,
   help_plan_layout = campaign_plan_layout_page,
   help_plan_plates = campaign_plan_plates_page,
