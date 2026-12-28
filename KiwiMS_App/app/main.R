@@ -3548,16 +3548,18 @@ server <- function(id) {
       )
     }
 
-    # What a config holds, beside its state
-    config_summary <- function(state, df) {
+    # The file of a config and what it holds, beside its state
+    config_summary <- function(state, filename, df) {
       config_badge(
         "ok",
         state,
-        paste0(
-          nrow(df),
-          " samples \u00b7 ",
-          length(grep("^Compound_\\d+$", names(df))),
-          " compound column(s)"
+        c(
+          filename,
+          paste(nrow(df), "samples"),
+          paste(
+            length(grep("^Compound_\\d+$", names(df))),
+            "compound column(s)"
+          )
         )
       )
     }
@@ -3671,7 +3673,7 @@ server <- function(id) {
             "Please verify the table below matches your experiment layout.",
             " Confirm to activate this config across all modules."
           ),
-          config_summary("Valid", pending_config()),
+          config_summary("Valid", pending_config_name(), pending_config()),
           shiny$hr(),
           shiny$div(
             class = "config-table-scroll",
@@ -3681,12 +3683,7 @@ server <- function(id) {
       } else {
         shiny$div(
           class = "config-modal-body",
-          shiny$tags$p("A configuration file is currently active."),
-          config_summary("Active", configfile()),
-          shiny$tags$p(
-            shiny$icon("file"),
-            shiny$tags$span(class = "config-filename-text", config_filename())
-          ),
+          config_summary("Active", config_filename(), configfile()),
           shiny$hr(),
           shiny$div(
             class = "config-table-scroll",
