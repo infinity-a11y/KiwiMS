@@ -1108,7 +1108,10 @@ samples_declaration_page <- function() {
         "protein and compounds of a sample from names found in the sample ",
         "name itself. Such a name is only taken ",
         "when the sample name spells it out exactly; nothing is guessed, and ",
-        "a sample naming two proteins is left for you to decide."
+        "a sample naming two proteins is left for you to decide. All three ",
+        "tables are then saved at once, except one that is still incomplete, ",
+        "or a Samples table that contradicts the configuration: it opens with ",
+        "a hint on what to check. Edit reopens a saved table."
       )
     ),
     help_section(
@@ -1456,7 +1459,11 @@ compound_distribution_page <- function() {
           "Maximum scales the binding axis to the highest binding, 100 to the ",
           "full 0 – 100 %."
         ),
-        help_def("Show Labels", "Writes the names below the bars."),
+        help_def(
+          "Show Labels",
+          "Writes the names below the bars. Off by default for more than 40 ",
+          "samples or compounds, which leave no room for them."
+        ),
         help_def(
           "Show Unmatched [%]",
           "Marks each sample's Unmatched [%] with a red dot."

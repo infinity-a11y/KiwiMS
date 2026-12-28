@@ -4,9 +4,7 @@
 # report.R.
 
 box::use(
-  app /
-    logic /
-    conversion_functions[multiple_spectra],
+  app / logic / conversion_spectra[multiple_spectra],
   app /
     logic /
     deconvolution_functions[

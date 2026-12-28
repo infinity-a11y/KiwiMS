@@ -4,7 +4,7 @@
 # fixture; the others pin the rules on synthetic declarations.
 
 box::use(
-  app/logic/conversion_functions[compute_replicate_labels, sort_series],
+  app/logic/conversion_labels[compute_replicate_labels, sort_series],
 )
 
 B <- function(name) paste0("baseline/", name)

@@ -4,8 +4,8 @@
 
 box::use(
   app/logic/conversion_constants[sample_include_js],
-  app/logic/conversion_functions[
-    add_hits,
+  app/logic/conversion_run[add_hits, summarize_hits],
+  app/logic/conversion_tables[
     check_sample_table,
     clean_sample_table,
     confirm_sample_table,
@@ -18,7 +18,6 @@ box::use(
     restore_inclusion,
     sample_handsontable,
     sample_inclusion,
-    summarize_hits
   ],
 )
 

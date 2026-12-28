@@ -4,21 +4,22 @@
 # synthetic peak lists.
 
 box::use(
-  app/logic/conversion_functions[
-    add_hits,
+  app/logic/conversion_labels[hit_preference_rule],
+  app/logic/conversion_log[log_mass_ambiguities],
+  app/logic/conversion_run[add_hits, summarize_hits],
+  app/logic/conversion_tables[
     check_table,
-    declaration_ambiguities,
-    hit_preference_rule,
-    is_complex_row,
-    log_mass_ambiguities,
-    mass_ambiguities,
-    prefer_hits,
     prot_comp_handsontable,
     shift_multiples,
     shift_multiples_message,
     show_preferred_column,
-    summarize_hits,
-    unbound_species
+  ],
+  app/logic/hit_search[
+    declaration_ambiguities,
+    is_complex_row,
+    mass_ambiguities,
+    prefer_hits,
+    unbound_species,
   ],
   app/logic/conversion_constants[hit_preference_rules, shift_multiple_limits],
 )

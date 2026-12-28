@@ -12,7 +12,7 @@
 # deconvolution.
 
 box::use(
-  app/logic/conversion_functions[read_decon_result, validate_decon_db],
+  app/logic/conversion_input[read_decon_result, validate_decon_db],
 )
 
 source(

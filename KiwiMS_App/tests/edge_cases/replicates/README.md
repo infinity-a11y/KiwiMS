@@ -19,7 +19,8 @@ Replicates are counted per condition, series across the whole experiment.
 
 ## Implementation
 
-`app/logic/conversion_functions.R`, unless noted.
+In `app/logic/`: the names and order of the series in `conversion_labels.R`, the
+checks in `conversion_tables.R`, unless noted.
 
 - **Naming (`compute_replicate_labels()`):** the Replicate column of the
   Samples table holds the series, resolved per sample:

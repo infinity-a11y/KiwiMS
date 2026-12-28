@@ -31,7 +31,7 @@ $(document).on('shiny:message', function (e) {
 });
 
 // Plot busy state (see spectrum_busy() in deconvolution_main.R and the
-// overview spectrum in conversion_main.R; loaded for the whole page)
+// overview spectrum in conversion_binding.R; loaded for the whole page)
 // The server is done with a figure well before it is on screen: "Show All"
 // sends every spectrum of the run, and plotly takes seconds to draw that
 // scene. So the server only raises the spinner, as its render starts, and it

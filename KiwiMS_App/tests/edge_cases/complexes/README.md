@@ -6,7 +6,8 @@ run into protein-compound complexes. Setup and conventions are in the
 
 ## Implementation
 
-All in `app/logic/conversion_functions.R`.
+In `app/logic/`: the kinetics per complex in `kinetics_fit.R`, the screening in
+`conversion_run.R`, the checks in `conversion_tables.R`.
 
 - **Screening (`add_hits()`):** a sample is screened for every compound in its
   Compound 1 … n columns, matched with `%in%` against the compound table.

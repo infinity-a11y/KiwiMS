@@ -228,3 +228,18 @@ status_line <- function(state = c("ok", "warn", "err", "info"), ...) {
     shiny$div(...)
   )
 }
+
+# Content of a value card: the value, and a line below it for each of `...`
+#' @export
+stat_value <- function(value, ..., class = NULL) {
+  shiny$tagList(
+    shiny$div(class = paste(c("stat-value", class), collapse = " "), value),
+    lapply(list(...), shiny$div, class = "stat-sub")
+  )
+}
+
+# What a card shows in place of its plot
+#' @export
+plot_placeholder <- function(...) {
+  shiny$div(class = "m-auto p-3 text-center", ...)
+}

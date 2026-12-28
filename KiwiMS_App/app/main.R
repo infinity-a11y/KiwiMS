@@ -94,9 +94,7 @@ box::use(
       take_state,
       unregister_live,
     ],
-  app /
-    logic /
-    conversion_functions[hit_preference_choices, hit_preference_rule],
+  app / logic / conversion_labels[hit_preference_choices, hit_preference_rule],
 )
 
 suppressWarnings(library(logr))
@@ -1780,6 +1778,27 @@ ui <- function(id) {
       }
       $(document).on('shown.bs.popover', function() {
         Object.keys(_exportStates).forEach(applyExportState);
+      });
+    "
+    )),
+    # Tab goes from field to field in the settings. bslib gives every tooltip
+    # trigger a tabindex="0" as it enters the page, which made each label with a
+    # hint a stop of its own (KIWI-203). The hint describes the field instead.
+    shiny$tags$script(shiny$HTML(
+      "
+      $(document).on('shown.bs.modal', '.settings-modal', function() {
+        this.querySelectorAll('.settings-label-tooltip')
+          .forEach(function(el) {
+            el.tabIndex = -1;
+            var tip = el.closest('bslib-tooltip');
+            tip = tip && tip.firstElementChild; // bslib keeps the text there
+            var cell = el.closest('td, .settings-param > span');
+            cell = cell && cell.nextElementSibling;
+            var field = cell && cell.querySelector('input, select');
+            if (tip && field) {
+              field.setAttribute('aria-description', tip.textContent.trim());
+            }
+          });
       });
     "
     )),
@@ -3527,16 +3546,18 @@ server <- function(id) {
       )
     }
 
-    # What a config holds, beside its state
-    config_summary <- function(state, df) {
+    # The file of a config and what it holds, beside its state
+    config_summary <- function(state, filename, df) {
       config_badge(
         "ok",
         state,
-        paste0(
-          nrow(df),
-          " samples \u00b7 ",
-          length(grep("^Compound_\\d+$", names(df))),
-          " compound column(s)"
+        c(
+          filename,
+          paste(nrow(df), "samples"),
+          paste(
+            length(grep("^Compound_\\d+$", names(df))),
+            "compound column(s)"
+          )
         )
       )
     }
@@ -3650,7 +3671,7 @@ server <- function(id) {
             "Please verify the table below matches your experiment layout.",
             " Confirm to activate this config across all modules."
           ),
-          config_summary("Valid", pending_config()),
+          config_summary("Valid", pending_config_name(), pending_config()),
           shiny$hr(),
           shiny$div(
             class = "config-table-scroll",
@@ -3660,12 +3681,7 @@ server <- function(id) {
       } else {
         shiny$div(
           class = "config-modal-body",
-          shiny$tags$p("A configuration file is currently active."),
-          config_summary("Active", configfile()),
-          shiny$tags$p(
-            shiny$icon("file"),
-            shiny$tags$span(class = "config-filename-text", config_filename())
-          ),
+          config_summary("Active", config_filename(), configfile()),
           shiny$hr(),
           shiny$div(
             class = "config-table-scroll",

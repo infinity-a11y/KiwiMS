@@ -8,27 +8,63 @@
 box::use(
   app /
     logic /
-    conversion_functions[
-      batch_plate_heatmap,
-      compound_mass_entries,
+    conversion_colors[
       default_color_variable,
+      key_colors,
+      key_marker_symbols,
+      key_symbols,
+      sample_level_colors,
+      sample_view_colors,
+      stats_groups,
+    ],
+  app / logic / conversion_labels[kinetic_symbols_html],
+  app /
+    logic /
+    conversion_spectra[
+      multiple_spectra,
+      overview_choices,
+      overview_colors,
+      overview_subset,
+      spectrum_sample_ids,
+    ],
+  app /
+    logic /
+    conversion_units[
       conc_display,
       convert_conc_keys,
       convert_kinact_ki_units,
       convert_kobs_result_units,
       convert_result_list_units,
-      declared_masses,
+    ],
+  app /
+    logic /
+    distribution_plots[
+      distribution_max_labels,
+      overview_compound_distribution,
+      overview_distribution_note,
+    ],
+  app /
+    logic /
+    hit_search[
+      is_complex_row,
+      hits_per_sample,
+      max_observed_stoichiometry,
+    ],
+  app /
+    logic /
+    hits_tables[
       filter_hits_table,
-      fmt_sci_html,
-      has_proteoforms,
       hits_col_choices,
       hits_view_table,
-      is_complex_row,
-      key_colors,
-      key_marker_symbols,
-      key_symbols,
-      kinetic_symbols_html,
-      hits_per_sample,
+      sample_view_columns,
+      sort_hits_table,
+      transform_per_adduct,
+    ],
+  app / logic / kinetics_fit[proteoform_kinetics, select_complex_kinetics],
+  app /
+    logic /
+    kinetics_plots[
+      fmt_sci_html,
       make_binding_plot,
       make_binding_surface_plot,
       make_kinetics_plateau_plot,
@@ -36,34 +72,34 @@ box::use(
       make_kinetics_saturation_plot,
       make_kinetics_series_plot,
       make_kobs_plot,
-      max_observed_stoichiometry,
-      multiple_spectra,
-      overview_choices,
-      overview_colors,
-      overview_compound_distribution,
-      overview_distribution_note,
-      overview_subset,
+    ],
+  app /
+    logic /
+    mass_shifts[
+      compound_mass_entries,
+      declared_masses,
+      protein_mass_entries,
+    ],
+  app /
+    logic /
+    proteoforms[
+      has_proteoforms,
       proteoform_binding,
       proteoform_colors,
       proteoform_comparison_table,
-      proteoform_kinetics,
       proteoform_kobs_plot,
       proteoform_limit_note,
       proteoform_paired_has_limits,
       proteoform_paired_plot,
-      protein_mass_entries,
-      sample_level_colors,
-      sample_view_colors,
-      sample_view_columns,
-      select_complex_kinetics,
-      sort_hits_table,
-      spectrum_sample_ids,
+    ],
+  app /
+    logic /
+    stats_plots[
+      batch_plate_heatmap,
       stats_boxplot,
-      stats_groups,
       stats_histogram,
       stats_scatter,
       stats_violin,
-      transform_per_adduct,
     ],
   app /
     logic /
@@ -1138,7 +1174,8 @@ conv_distribution <- function(ctx, protein, compounds) {
     distribution_scale = view$scale,
     # The names of many samples leave the bars no room
     distribution_labels = if (
-      length(compounds) == 1 && length(unique(ctx$hits$`Sample ID`[shown])) > 40
+      length(compounds) == 1 &&
+        length(unique(ctx$hits$`Sample ID`[shown])) > distribution_max_labels
     ) {
       FALSE
     } else if (conv_on_screen(ctx, protein, compounds)) {

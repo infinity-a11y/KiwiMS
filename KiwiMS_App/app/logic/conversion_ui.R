@@ -15,19 +15,19 @@ box::use(
     conversion_constants[
       popover_autoclose,
     ],
+  app / logic / conversion_colors[color_key, default_color_variable],
   app /
     logic /
-    conversion_functions[
-      color_key,
-      default_color_variable,
-      hits_col_choices,
-      is_complex_row,
+    conversion_spectra[
       overview_choices,
       overview_selection,
       overview_status_note,
       overview_subset,
-      unit_symbol,
     ],
+  app / logic / conversion_units[unit_symbol],
+  app / logic / distribution_plots[distribution_labels_default],
+  app / logic / hit_search[is_complex_row],
+  app / logic / hits_tables[hits_col_choices],
   app / logic / helper_functions[config_icon],
   app /
     logic /
@@ -674,6 +674,11 @@ overview_results_panel <- function(
   labels_show <- length(sample_ids) < 2 ||
     (length(sample_ids) <= 8 && max(nchar(sample_ids)) <= 20)
   symbols_show <- length(sample_ids) <= 20
+  distribution_labels <- if (length(selected$compounds) > 1) {
+    distribution_labels_default(selected$compounds, compounds = TRUE)
+  } else {
+    distribution_labels_default(sample_ids)
+  }
 
   nav_panel(
     "Overview",
@@ -734,7 +739,11 @@ overview_results_panel <- function(
             "Range",
             c("Maximum", "100")
           ),
-          input_switch(ns("overview_distribution_labels"), "Show Labels", TRUE),
+          input_switch(
+            ns("overview_distribution_labels"),
+            "Show Labels",
+            distribution_labels
+          ),
           # A marker per sample: the spectrum no protein or complex explains,
           # e.g. an unexpected mass shift
           input_switch(

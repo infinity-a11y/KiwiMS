@@ -1243,6 +1243,31 @@ fill_sample_cells <- function(tbl, config) {
   list(table = tbl, filled = filled)
 }
 
+# Samples of the table `tbl` whose protein or compounds are others than in
+# `config`, the same table with the values of the config. The order of the
+# compounds does not matter, and what the config leaves out is no difference.
+#' @export
+config_mismatches <- function(tbl, config) {
+  names_of <- function(x, i, cols) {
+    x <- trimws(as.character(unlist(x[i, cols])))
+    unique(x[!is.na(x) & nzchar(x)])
+  }
+  compounds <- intersect(paste("Compound", 1:5), names(tbl))
+  differs <- vapply(
+    seq_len(nrow(tbl)),
+    function(i) {
+      length(setdiff(
+        names_of(config, i, "Protein"), names_of(tbl, i, "Protein")
+      )) > 0 ||
+        length(setdiff(
+          names_of(config, i, compounds), names_of(tbl, i, compounds)
+        )) > 0
+    },
+    logical(1)
+  )
+  as.character(tbl$Sample[differs])
+}
+
 # Padding of the deconvolution mass range around the species a config
 # describes: wide enough that a modification or adduct the config does not
 # name still lands inside, narrow enough to stay a useful constraint.

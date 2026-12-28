@@ -6,21 +6,18 @@ box::use(
 )
 
 box::use(
+  app / logic / conversion_labels[hit_preference_rule, hit_preference_choices],
+  app / logic / conversion_log[log_mass_ambiguities],
+  app / logic / conversion_run[add_hits, summarize_hits],
+  app / logic / conversion_tables[shift_multiples, shift_multiples_message],
+  app / logic / hit_search[declaration_ambiguities],
   app /
     logic /
-    conversion_functions[
-      add_hits,
-      summarize_hits,
+    kinetics_fit[
       complex_kinetics,
       select_complex_kinetics,
       add_proteoform_fit,
       run_complexes,
-      declaration_ambiguities,
-      log_mass_ambiguities,
-      hit_preference_rule,
-      hit_preference_choices,
-      shift_multiples,
-      shift_multiples_message,
     ],
   app / logic / conversion_constants[hit_preference_rules],
   app / logic / help_modal[bind_help],
@@ -340,12 +337,13 @@ server <- function(
             ns("magic_fill_btn"),
             "Magic Fill",
             icon = shiny::icon("wand-magic-sparkles"),
-            class = "w-100"
+            class = "w-100",
+            `data-hold` = "magic"
           ),
           paste(
             "Fills what is still empty in the Proteins, Compounds and Samples",
-            "tables from the config, and from names found in the sample names.",
-            "Nothing already filled in is changed."
+            "tables from the config, and from names found in the sample names,",
+            "and saves them. Nothing already filled in is changed."
           ),
           placement = "top"
         )

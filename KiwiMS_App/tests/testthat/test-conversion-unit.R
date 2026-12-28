@@ -3,74 +3,87 @@
 # needed.
 
 box::use(
-  app/logic/conversion_functions[
-    add_hits,
+  app/logic/conversion_colors[color_key, key_colors],
+  app/logic/conversion_input[read_uploaded_file],
+  app/logic/conversion_labels[format_scientific],
+  app/logic/conversion_log[close_log_block, nest_log_block],
+  app/logic/conversion_run[add_hits, summarize_hits],
+  app/logic/conversion_spectra[
+    multiple_spectra,
+    overview_choices,
+    overview_colors,
+    overview_selection,
+    overview_status_note,
+    overview_subset,
+  ],
+  app/logic/conversion_tables[
     check_sample_table,
     check_table,
-    color_key,
     clean_prot_comp_table,
-    close_log_block,
-    complex_hits,
-    complex_kinetics,
-    get_conversion_factor,
-    make_unit_view,
     process_uploaded_table,
     read_hot,
+    restore_assignments,
+    prot_comp_handsontable,
+  ],
+  app/logic/conversion_units[
+    get_conversion_factor,
+    make_unit_view,
     unit_symbol,
-    compound_mass_entries,
-    ensure_trace,
-    format_scientific,
-    fmt_sci_html,
+    conc_display,
+  ],
+  app/logic/distribution_plots[
+    distribution_labels_default,
+    overview_compound_distribution,
+    overview_distribution_note,
+    overview_has_distribution,
+  ],
+  app/logic/hit_search[
+    is_complex_row,
+    hits_per_sample,
+    mass_ambiguities,
+    mass_shift_label,
+    max_observed_stoichiometry,
+    predict_peaks,
+    unbound_label,
+    unbound_species,
+  ],
+  app/logic/hits_tables[
     hits_bar_cols,
     hits_base_col,
     hits_col_choices,
     hits_col_tooltip,
     hits_view_table,
     sample_view_col_kind,
-    is_complex_row,
-    hits_per_sample,
-    key_colors,
-    make_kobs_plot,
-    mass_ambiguities,
-    mass_shift_card,
-    mass_shift_label,
-    max_observed_stoichiometry,
-    multiple_spectra,
-    nest_log_block,
-    overview_choices,
-    overview_colors,
-    overview_compound_distribution,
-    overview_distribution_note,
-    overview_has_distribution,
-    overview_selection,
-    overview_status_note,
-    overview_subset,
-    predict_peaks,
-    prot_comp_handsontable,
-    proteoform_binding,
-    proteoform_limit_note,
+    render_hits_table,
+    render_hits_view,
+    render_table_view,
+    transform_hits,
+    transform_per_adduct,
+  ],
+  app/logic/kinetics_fit[
+    complex_hits,
+    complex_kinetics,
     classic_two_step,
-    conc_display,
+    select_complex_kinetics,
+    add_proteoform_fit,
+  ],
+  app/logic/kinetics_plots[
+    ensure_trace,
+    fmt_sci_html,
+    make_kobs_plot,
     global_binding_curves,
     legend_key_group,
     make_binding_plot,
     make_binding_surface_plot,
     make_kinetics_plateau_plot,
-    read_uploaded_file,
-    render_hits_table,
-    render_hits_view,
-    render_table_view,
-    select_complex_kinetics,
-    add_proteoform_fit,
+  ],
+  app/logic/mass_shifts[compound_mass_entries, mass_shift_card],
+  app/logic/proteoforms[proteoform_binding, proteoform_limit_note],
+  app/logic/stats_plots[
     stats_boxplot,
     stats_histogram,
     stats_scatter,
     stats_violin,
-    summarize_hits,
-    transform_hits,
-    transform_per_adduct,
-    unbound_label,
-    unbound_species
   ],
   app/logic/conversion_ui[binding_results_ui, hits_results_ui],
   app/logic/deconvolution_functions[spectrum_plot],
@@ -81,6 +94,7 @@ box::use(
     config_mass_range,
     config_units,
     fill_declaration_table,
+    config_mismatches,
     fill_sample_cells,
     match_declared_in_sample,
     normalize_config_units,
@@ -1954,6 +1968,16 @@ test_that("the Overview distribution draws all bars as one trace", {
   }
 })
 
+test_that("the axis labels of a distribution start off for many samples", {
+  # Short names do not make room for a whole plate (KIWI-206)
+  expect_true(distribution_labels_default(paste0("s", 1:40)))
+  expect_false(distribution_labels_default(paste0("s", 1:41)))
+  expect_true(distribution_labels_default(rep(strrep("x", 60), 50)))
+  expect_false(distribution_labels_default(strrep("x", 23), compounds = TRUE))
+  expect_true(distribution_labels_default(c("A", NA, "B"), compounds = TRUE))
+  expect_true(distribution_labels_default(character(0), compounds = TRUE))
+})
+
 test_that("the Overview distribution's Maximum range follows the bars alone", {
   view <- overview_run()$view
   # A sample with little binding but most of its spectrum unmatched
@@ -2512,6 +2536,56 @@ test_that("mass columns feed the declarations and the mass range", {
 
   cfg$Protein_Mass <- c("-1", "50000")
   expect_match(validate_config(cfg)[1], "^'Protein_Mass'")
+})
+
+test_that("a rebuilt sample table keeps the assignments still declared", {
+  # Saving a declaration rebuilds the table; Magic Fill saves all at once and
+  # must not lose what was assigned before (KIWI-205)
+  tbl <- function(...) data.frame(..., check.names = FALSE)
+  old <- tbl(
+    Sample = c("a", "b", "c", "d"),
+    Protein = c("P", "gone", NA, "P"),
+    `Compound 1` = c("A", "A", "", "A"),
+    `Compound 2` = c("B", "", "", "gone")
+  )
+  new <- tbl(
+    Sample = c("d", "c", "b", "a", "new"),
+    Protein = "Q",
+    `Compound 1` = "Z",
+    `Compound 2` = ""
+  )
+  out <- restore_assignments(new, old, c("P", "Q"), c("A", "B", "Z"))
+  expect_equal(out$Protein, c("P", "Q", "Q", "P", "Q"))
+  expect_equal(out$`Compound 1`, c("Z", "Z", "A", "A", "Z"))
+  expect_equal(out$`Compound 2`, c("", "", "", "B", ""))
+  # The only protein of before was filled in, not chosen: a second one leaves
+  # the samples to be assigned again
+  blank <- tbl(Sample = "a", Protein = "", `Compound 1` = "", `Compound 2` = "")
+  was <- list(proteins = "P", compounds = c("A", "B"))
+  out <- restore_assignments(blank, old, c("P", "Q"), c("A", "B"), was = was)
+  expect_equal(out$Protein, "")
+  expect_equal(out$`Compound 1`, "A")
+  expect_equal(restore_assignments(blank, old, "P", "A", was = was)$Protein, "P")
+  # Nothing declared yet: nothing to check the names against
+  expect_equal(restore_assignments(new, old)$`Compound 2`[1], "gone")
+})
+
+test_that("samples assigned otherwise than in the config are found", {
+  tbl <- function(...) data.frame(..., check.names = FALSE)
+  own <- tbl(
+    Sample = c("a", "b", "c", "d"),
+    Protein = c("P", "P", "P", "P"),
+    `Compound 1` = c("A", "A", "B", "A"),
+    `Compound 2` = c("B", "", "A", "")
+  )
+  config <- tbl(
+    Sample = c("a", "b", "c", "d"),
+    Protein = c("P", "Q", "", "P"),
+    `Compound 1` = c("B", "A", "A", "C"),
+    `Compound 2` = c("A", NA, "", "")
+  )
+  expect_equal(config_mismatches(own, config), c("b", "d"))
+  expect_length(config_mismatches(own[0, ], config[0, ]), 0)
 })
 
 test_that("magic fill adds declarations without touching filled rows", {
