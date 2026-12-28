@@ -2,10 +2,15 @@
 # is made of, and the deconvolution report of a small run database.
 
 box::use(
-  app/logic/conversion_functions[
-    add_hits, color_key, kinetic_symbols_html, label_smart_clean,
-    convert_kinact_ki_units, make_unit_view, parse_log_lines, sort_hits_table, summarize_hits, transform_hits
+  app/logic/conversion_colors[color_key],
+  app/logic/conversion_labels[
+    kinetic_symbols_html,
+    label_smart_clean,
+    parse_log_lines,
   ],
+  app/logic/conversion_run[add_hits, summarize_hits],
+  app/logic/conversion_units[convert_kinact_ki_units, make_unit_view],
+  app/logic/hits_tables[sort_hits_table, transform_hits],
   app/logic/helper_functions[config_badge],
   app/logic/report[
     figure_json, once_per_flush, one_break, report_elements, report_server,

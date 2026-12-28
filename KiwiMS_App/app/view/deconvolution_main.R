@@ -102,7 +102,7 @@ box::use(
       unidec_problem,
       unidec_values
     ],
-  app / logic / conversion_functions[multiple_spectra],
+  app / logic / conversion_spectra[multiple_spectra],
   app / logic / palette[sample_colors],
   app /
     logic /

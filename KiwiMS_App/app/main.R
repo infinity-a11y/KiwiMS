@@ -94,9 +94,7 @@ box::use(
       take_state,
       unregister_live,
     ],
-  app /
-    logic /
-    conversion_functions[hit_preference_choices, hit_preference_rule],
+  app / logic / conversion_labels[hit_preference_choices, hit_preference_rule],
 )
 
 suppressWarnings(library(logr))

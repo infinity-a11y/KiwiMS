@@ -15,20 +15,19 @@ box::use(
     conversion_constants[
       popover_autoclose,
     ],
+  app / logic / conversion_colors[color_key, default_color_variable],
   app /
     logic /
-    conversion_functions[
-      color_key,
-      default_color_variable,
-      distribution_labels_default,
-      hits_col_choices,
-      is_complex_row,
+    conversion_spectra[
       overview_choices,
       overview_selection,
       overview_status_note,
       overview_subset,
-      unit_symbol,
     ],
+  app / logic / conversion_units[unit_symbol],
+  app / logic / distribution_plots[distribution_labels_default],
+  app / logic / hit_search[is_complex_row],
+  app / logic / hits_tables[hits_col_choices],
   app / logic / helper_functions[config_icon],
   app /
     logic /

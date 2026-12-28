@@ -6,7 +6,9 @@ conventions are in the [kit README](../README.md); B0 is in
 
 ## Implementation
 
-All in `app/logic/conversion_functions.R`.
+In `app/logic/`: the predicted peaks, ambiguities and hit choice in
+`hit_search.R`, the table checks in `conversion_tables.R`, the binding in
+`proteoforms.R`, the protocol lines in `conversion_log.R`.
 
 - **`predict_peaks()`** lists every peak the declaration predicts: each
   declared mass of the protein unbound, and with every mass shift of every

@@ -1,6 +1,6 @@
 # Unit tests of the static colour system of the conversion results: the
 # palettes (app/logic/palette.R) and the result colour key
-# (color_key()/key_colors()/key_symbols() in conversion_functions.R).
+# (color_key()/key_colors()/key_symbols() in conversion_colors.R).
 
 box::use(
   app/logic/palette[
@@ -21,12 +21,9 @@ box::use(
     tier_symbol,
     tint,
   ],
-  app/logic/conversion_functions[
-    batch_plate_heatmap,
+  app/logic/conversion_colors[
     color_key,
-    concentration_symbol_map,
     default_color_role,
-    overview_colors,
     sample_level_colors,
     sample_view_colors,
     key_colors,
@@ -35,12 +32,12 @@ box::use(
     key_symbols,
     key_tiers,
     key_variable,
-    legend_key_group,
-    proteoform_colors,
-    stats_scatter,
-    stats_violin,
-    transform_hits,
   ],
+  app/logic/conversion_spectra[overview_colors],
+  app/logic/hits_tables[transform_hits],
+  app/logic/kinetics_plots[concentration_symbol_map, legend_key_group],
+  app/logic/proteoforms[proteoform_colors],
+  app/logic/stats_plots[batch_plate_heatmap, stats_scatter, stats_violin],
 )
 
 # The grey plot cards of the app, darkest and lightest spots (sampled from a

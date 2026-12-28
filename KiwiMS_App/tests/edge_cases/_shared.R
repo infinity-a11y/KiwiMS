@@ -7,22 +7,26 @@
 # the application root (KiwiMS_App).
 
 box::use(
-  app / logic / conversion_functions[
-    add_hits,
-    check_sample_table,
-    check_table,
-    complex_kinetics,
-    is_complex_row,
-    main_proteoform,
-    process_uploaded_table,
-    proteoform_binding,
-    proteoform_kinetics,
-    read_uploaded_file,
-    run_complexes,
-    select_complex_kinetics,
-    add_proteoform_fit,
-    summarize_hits
-  ],
+  app / logic / conversion_input[read_uploaded_file],
+  app / logic / conversion_run[add_hits, summarize_hits],
+  app /
+    logic /
+    conversion_tables[
+      check_sample_table,
+      check_table,
+      process_uploaded_table,
+    ],
+  app / logic / hit_search[is_complex_row],
+  app /
+    logic /
+    kinetics_fit[
+      complex_kinetics,
+      proteoform_kinetics,
+      run_complexes,
+      select_complex_kinetics,
+      add_proteoform_fit,
+    ],
+  app / logic / proteoforms[main_proteoform, proteoform_binding],
   app / logic / helper_functions[
     normalize_colnames,
     normalize_config_units,

@@ -5,7 +5,8 @@
 # rules on synthetic declarations.
 
 box::use(
-  app/logic/conversion_functions[is_complex_row, run_complexes],
+  app/logic/hit_search[is_complex_row],
+  app/logic/kinetics_fit[run_complexes],
 )
 
 B <- function(name) paste0("baseline/", name)

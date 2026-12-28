@@ -1,5 +1,5 @@
 // Sets the kinetic parameters in the plain text of any tooltip with their
-// subscripts, as kinetic_symbols_html() (conversion_functions.R) does for text
+// subscripts, as kinetic_symbols_html() (conversion_labels.R) does for text
 // on the page. The event comes before the tooltip is placed, so its position
 // fits the result.
 document.addEventListener('inserted.bs.tooltip', function () {
