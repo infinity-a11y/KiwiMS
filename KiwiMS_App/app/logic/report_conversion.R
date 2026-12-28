@@ -13,6 +13,7 @@ box::use(
       compound_mass_entries,
       default_color_variable,
       conc_display,
+      distribution_max_labels,
       convert_conc_keys,
       convert_kinact_ki_units,
       convert_kobs_result_units,
@@ -1138,7 +1139,8 @@ conv_distribution <- function(ctx, protein, compounds) {
     distribution_scale = view$scale,
     # The names of many samples leave the bars no room
     distribution_labels = if (
-      length(compounds) == 1 && length(unique(ctx$hits$`Sample ID`[shown])) > 40
+      length(compounds) == 1 &&
+        length(unique(ctx$hits$`Sample ID`[shown])) > distribution_max_labels
     ) {
       FALSE
     } else if (conv_on_screen(ctx, protein, compounds)) {

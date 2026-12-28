@@ -105,6 +105,7 @@ box::use(
       overview_selection,
       overview_subset,
       overview_colors,
+      distribution_labels_default,
       overview_compound_distribution,
       overview_distribution_note,
       overview_has_distribution,
@@ -3639,23 +3640,15 @@ server <- function(
             # screen.
             ov_dist_labels <- shiny::reactiveVal(NULL)
             track_iface_observer(shiny::observeEvent(
-              list(ov_selection(), input$truncate_names),
+              ov_selection(),
               {
                 tbl <- ov_subset()
                 # Every picked compound is plotted, with a hit or without
                 cmps <- unique(stats::na.omit(tbl$`Cmp Name`))
-                sample_ids <- if (isTRUE(input$truncate_names)) {
-                  tbl$truncSample_ID
-                } else {
-                  tbl$`Sample ID`
-                }
-                sample_ids <- unique(as.character(stats::na.omit(sample_ids)))
-
                 ov_dist_labels(if (length(cmps) > 1) {
-                  max(nchar(cmps)) <= 22
+                  distribution_labels_default(cmps, compounds = TRUE)
                 } else {
-                  length(sample_ids) <= 50 ||
-                    max(nchar(sample_ids), 0) <= 22
+                  distribution_labels_default(tbl$`Sample ID`)
                 })
                 bslib::update_switch(
                   "overview_distribution_labels",

@@ -39,6 +39,7 @@ box::use(
     nest_log_block,
     overview_choices,
     overview_colors,
+    distribution_labels_default,
     overview_compound_distribution,
     overview_distribution_note,
     overview_has_distribution,
@@ -1952,6 +1953,16 @@ test_that("the Overview distribution draws all bars as one trace", {
       }
     }
   }
+})
+
+test_that("the axis labels of a distribution start off for many samples", {
+  # Short names do not make room for a whole plate (KIWI-206)
+  expect_true(distribution_labels_default(paste0("s", 1:40)))
+  expect_false(distribution_labels_default(paste0("s", 1:41)))
+  expect_true(distribution_labels_default(rep(strrep("x", 60), 50)))
+  expect_false(distribution_labels_default(strrep("x", 23), compounds = TRUE))
+  expect_true(distribution_labels_default(c("A", NA, "B"), compounds = TRUE))
+  expect_true(distribution_labels_default(character(0), compounds = TRUE))
 })
 
 test_that("the Overview distribution's Maximum range follows the bars alone", {

@@ -20,6 +20,7 @@ box::use(
     conversion_functions[
       color_key,
       default_color_variable,
+      distribution_labels_default,
       hits_col_choices,
       is_complex_row,
       overview_choices,
@@ -674,6 +675,11 @@ overview_results_panel <- function(
   labels_show <- length(sample_ids) < 2 ||
     (length(sample_ids) <= 8 && max(nchar(sample_ids)) <= 20)
   symbols_show <- length(sample_ids) <= 20
+  distribution_labels <- if (length(selected$compounds) > 1) {
+    distribution_labels_default(selected$compounds, compounds = TRUE)
+  } else {
+    distribution_labels_default(sample_ids)
+  }
 
   nav_panel(
     "Overview",
@@ -734,7 +740,11 @@ overview_results_panel <- function(
             "Range",
             c("Maximum", "100")
           ),
-          input_switch(ns("overview_distribution_labels"), "Show Labels", TRUE),
+          input_switch(
+            ns("overview_distribution_labels"),
+            "Show Labels",
+            distribution_labels
+          ),
           # A marker per sample: the spectrum no protein or complex explains,
           # e.g. an unexpected mass shift
           input_switch(

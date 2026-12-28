@@ -14396,6 +14396,21 @@ add_unmatched_markers <- function(
   do.call(plotly::layout, layout_args)
 }
 
+# Samples or compounds up to which a compound distribution names each one on
+# its axis. At the usual width of the card, more leave the bars no room.
+#' @export
+distribution_max_labels <- 40
+
+# Whether a compound distribution opens with its axis labels: `names` are what
+# the axis shows, the samples of one compound or, with `compounds`, the
+# compounds. Those are written along the axis and have to be short as well.
+#' @export
+distribution_labels_default <- function(names, compounds = FALSE) {
+  names <- unique(as.character(stats::na.omit(names)))
+  length(names) <= distribution_max_labels &&
+    (!compounds || max(nchar(names), 0) <= 22)
+}
+
 # Make compound distribution plot for proteins tab. Samples a compound was
 # declared for but not found in keep their place in its group, with an empty
 # bar at 0 % (none if nothing was measured); show_unmatched marks every
@@ -14576,18 +14591,12 @@ prot_compound_distribution <- function(
   # Steps of 20 on the full scale, finer on a short Maximum range
   dtick <- diff(pretty(range))[1]
 
-  condition <- ifelse(
-    length(levels(tbl$`Cmp Name`)) > 1,
-    max(nchar(levels(tbl$`Cmp Name`))) <= 22,
-    length(levels(tbl$`Sample ID`)) <= 50 |
-      max(nchar(levels(tbl$`Sample ID`))) <= 22
-  )
-
-  showticklabels <- ifelse(
-    !is.null(distribution_labels),
-    distribution_labels,
-    condition
-  )
+  multi_compound <- length(levels(tbl$`Cmp Name`)) > 1
+  showticklabels <- distribution_labels %||%
+    distribution_labels_default(
+      levels(tbl[[if (multi_compound) "Cmp Name" else "Sample ID"]]),
+      compounds = multi_compound
+    )
 
   axis_color <- if (theme == "light") "black" else "#ffffff"
   grid_color <- if (theme == "light") "rgba(0,0,0,0.2)" else "#7f7f7fff"
@@ -15009,11 +15018,8 @@ cmp_compound_distribution <- function(
         showgrid = FALSE,
         zeroline = FALSE,
         color = axis_color,
-        showticklabels = if (!is.null(distribution_labels)) {
-          distribution_labels
-        } else {
-          TRUE
-        }
+        showticklabels = distribution_labels %||%
+          distribution_labels_default(levels(tbl$`Sample ID`))
       ),
       yaxis = list(
         range = range,

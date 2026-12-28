@@ -1456,7 +1456,11 @@ compound_distribution_page <- function() {
           "Maximum scales the binding axis to the highest binding, 100 to the ",
           "full 0 – 100 %."
         ),
-        help_def("Show Labels", "Writes the names below the bars."),
+        help_def(
+          "Show Labels",
+          "Writes the names below the bars. Off by default for more than 40 ",
+          "samples or compounds, which leave no room for them."
+        ),
         help_def(
           "Show Unmatched [%]",
           "Marks each sample's Unmatched [%] with a red dot."
