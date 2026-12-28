@@ -32,6 +32,11 @@ as testthat would otherwise skip the files that need it and pass. They also
 need a UTF-8 locale; in another one (`LC_ALL=C`) they switch to one themselves,
 or stop when the system has none.
 
+`dbplyr` is in `ignored.packages` of `renv/settings.json` on purpose: renv
+assumes it wherever a project uses both dplyr and a database package. KiwiMS
+queries its databases through DBI alone, so without that entry
+`renv::status()` would always report `dbplyr` as used but not installed.
+
 ## What runs where
 
 | Layer | Files | Needs | Time |
