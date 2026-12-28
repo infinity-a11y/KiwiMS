@@ -84,18 +84,52 @@
   align-items: center;
   min-height: var(--kiwi-bar-height);
 
+  // The status in line with the bar, which is as high as the buttons. The
+  // status keeps its width, or the bar would change with every text; a long
+  // one takes a second line.
   .progress-group {
+    display: flex;
     flex: 1 1 16rem;
+    align-items: center;
+    gap: 0.6rem;
     min-width: 0;
   }
 
   .progress-text {
-    display: block;
-    overflow: hidden;
+    flex: 0 1 12rem;
+    min-width: 0;
     font-size: 0.85rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.2;
   }
+
+  .progress {
+    --bs-progress-height: 2.2rem;
+
+    flex: 1 1 8rem;
+    margin: 0;
+  }
+}
+
+// Sample picker, its label in line with it. As wide whatever is picked, or
+// the progress bar would change with every sample.
+.run-sample > .shiny-input-container {
+  display: flex;
+  flex: 1 1 19rem;
+  align-items: center;
+  gap: 0.5rem;
+  width: auto;
+  min-width: 0;
+  max-width: 30rem;
+  margin: 0;
+}
+
+.run-sample .control-label {
+  margin: 0;
+}
+
+.run-sample .bootstrap-select {
+  flex: 1;
+  min-width: 0;
 }
 
 .run-status {

@@ -16,7 +16,6 @@ box::use(
     ui_components[
       card_grid,
       number_field,
-      panel,
       result_card,
       save_button,
     ],
@@ -352,6 +351,8 @@ deconvolution_status_controls <- function(ns, state = NULL) {
       title = state$title %||% "Initiating Deconvolution",
       display_pct = TRUE
     ),
+    shiny$uiOutput(ns("result_picker_ui"), class = "run-sample"),
+    shiny$uiOutput(ns("running_dest_ui")),
     if (Sys.getenv("KIWIMS_DEV_MODE") == "TRUE") {
       shiny$actionButton(ns("show_log"), NULL, icon = shiny$icon("code"))
     },
@@ -432,20 +433,12 @@ deconvolution_results_ui <- function(ns, state = NULL) {
       deconvolution_status_controls(ns, state),
       card_grid(
         col_widths = c(5, 7),
-        card_grid(
-          col_widths = 12,
-          row_heights = c("auto", "1fr"),
-          panel(
-            shiny$uiOutput(ns("running_dest_ui")),
-            shiny$uiOutput(ns("result_picker_ui"))
-          ),
-          result_card(
-            ns,
-            "Sample Distribution",
-            withWaiter(plotlyOutput(ns("heatmap"), height = "100%")),
-            export = report_toggle(ns, "plate"),
-            help = "well_plate_tooltip_bttn"
-          )
+        result_card(
+          ns,
+          "Sample Distribution",
+          withWaiter(plotlyOutput(ns("heatmap"), height = "100%")),
+          export = report_toggle(ns, "plate"),
+          help = "well_plate_tooltip_bttn"
         ),
         result_card(
           ns,
