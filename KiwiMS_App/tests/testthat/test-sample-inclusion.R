@@ -18,6 +18,7 @@ box::use(
     restore_inclusion,
     sample_handsontable,
     sample_inclusion,
+    has_text_mass,
   ],
 )
 
@@ -191,7 +192,66 @@ test_that("filling and cleaning keep Include and Replicate in place", {
   expect_equal(filled$Concentration, c(1, 2, 3))
 })
 
+test_that("reopening a table without concentration and time adds them", {
+  clean <- clean_sample_table(declared())
+  filled <- fill_sample_table(clean, kinact_ki = TRUE)
+  expect_equal(
+    names(filled),
+    c(
+      "Include", "Sample", "Replicate", "Protein", paste("Compound", 1:5),
+      "Concentration", "Time"
+    )
+  )
+  expect_true(all(is.na(filled$Concentration)))
+
+  # Magic Fill adds the columns before the checkbox is on
+  kin <- clean_sample_table(declared(kinact = TRUE))
+  expect_equal(
+    names(fill_sample_table(kin, kinact_ki = FALSE)),
+    c("Include", "Sample", "Replicate", "Protein", paste("Compound", 1:5))
+  )
+})
+
 # ---- The checks ---------------------------------------------------------------
+
+test_that("a mass that is no number is noticed", {
+  row <- function(...) list("P", ...)
+  expect_false(has_text_mass(NULL))
+  expect_false(has_text_mass(list(data = list(row(20000, NULL), row("300.5", "")))))
+  expect_true(has_text_mass(list(data = list(row(20000, "x")))))
+  expect_true(has_text_mass(list(data = list(row("21638,84", 20000)))))
+})
+
+test_that("kinact/KI needs concentration, time and their units", {
+  # Three concentrations at three times each
+  tbl <- declared(samples = paste0("S", 1:9), kinact = TRUE)
+  tbl$Concentration <- rep(1:3, each = 3)
+  tbl$Time <- rep(1:3, 3)
+  expect_true(isTRUE(check(tbl, kinact_ki = TRUE)))
+
+  # Without the columns: fine for a screening, refused for the kinetics
+  bare <- tbl[, !names(tbl) %in% c("Concentration", "Time")]
+  expect_true(isTRUE(check(bare)))
+  expect_equal(check(bare, kinact_ki = TRUE), "Fill Concentrations and Time")
+
+  expect_equal(
+    check(tbl, kinact_ki = TRUE, units_missing = c("concentration", "time")),
+    "Select the concentration and time unit"
+  )
+
+  # As the table hands them in, before they are read as numbers
+  text <- tbl
+  text$Concentration <- as.character(text$Concentration)
+  expect_true(isTRUE(check(text, kinact_ki = TRUE)))
+  text$Concentration[1] <- "abc"
+  expect_equal(check(text, kinact_ki = TRUE), "Fill Concentrations")
+
+  tbl$Time[1] <- -1
+  expect_equal(
+    check(tbl, kinact_ki = TRUE),
+    "Concentrations and times must be 0 or above"
+  )
+})
 
 test_that("a left-out sample is not checked", {
   # An undeclared compound, as in a sample of a compound missing from the

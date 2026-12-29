@@ -1,7 +1,8 @@
 // Ctrl+S saves the declaration table in view, as its Save button does.
 // The server gets an edit debounced by 500 ms (*_table_input in
 // conversion_declaration.R) and only then checks the table, so a save right
-// after typing waits for both: it would store the previous table otherwise.
+// after typing waits for both. While the page is blocked it waits as well: the
+// button cannot be clicked then either. What may be saved the server decides.
 (function () {
   var SETTLE = 900;   // ms after the last edit until its check has started
   var STEP = 100;     // ms between two looks
@@ -45,6 +46,7 @@
     var idle = 0;
     timer = setInterval(function () {
       var busy = document.documentElement.classList.contains('shiny-busy') ||
+        document.getElementById('blocking-overlay').style.display === 'block' ||
         Date.now() - changed < SETTLE;
       idle = busy ? 0 : idle + 1;
       if (idle < 2 && button.isConnected) return;
