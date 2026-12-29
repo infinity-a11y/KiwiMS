@@ -330,6 +330,13 @@ server <- function(
 
     ## Experiment Configuration status panel ----
     output$conversion_config_status_ui <- shiny::renderUI({
+      fill_btn <- shiny::actionButton(
+        ns("magic_fill_btn"),
+        "Magic Fill",
+        icon = shiny::icon("wand-magic-sparkles"),
+        class = "w-100",
+        `data-hold` = "magic"
+      )
       sidebar_section(
         "Experiment Configuration",
         if (is.null(config_file())) {
@@ -338,18 +345,16 @@ server <- function(
           config_badge("ok", "Active", config_filename())
         },
         config_button(ns),
+        # A disabled button has no hover events, its wrapper has
         tooltip(
-          shiny::actionButton(
-            ns("magic_fill_btn"),
-            "Magic Fill",
-            icon = shiny::icon("wand-magic-sparkles"),
-            class = "w-100",
-            `data-hold` = "magic"
+          shiny::div(
+            if (is.null(config_file())) shinyjs::disabled(fill_btn) else fill_btn
           ),
           paste(
             "Fills what is still empty in the Proteins, Compounds and Samples",
             "tables from the config, and from names found in the sample names,",
-            "and saves them. Nothing already filled in is changed."
+            "and saves them. Nothing already filled in is changed. Needs a",
+            "loaded experiment configuration."
           ),
           placement = "top"
         )
