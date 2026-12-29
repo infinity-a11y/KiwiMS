@@ -82,6 +82,16 @@
   }
 }
 
+// Name and value rows (value_table()) share the height of their card; more of
+// them than fit scroll
+.workspace .datatables .dataTables_scroll:has(.value-table) .dataTables_scrollBody {
+  flex: 1 1 0;
+
+  > .value-table {
+    height: 100% !important;
+  }
+}
+
 // Hits table: count, help and search in a line above it, the pages below
 .workspace .dataTables_wrapper:has(> .dataTables_filter) {
   display: grid;

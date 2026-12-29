@@ -9,7 +9,13 @@ box::use(
   app / logic / conversion_labels[hit_preference_rule, hit_preference_choices],
   app / logic / conversion_log[log_mass_ambiguities],
   app / logic / conversion_run[add_hits, summarize_hits],
-  app / logic / conversion_tables[shift_multiples, shift_multiples_message],
+  app /
+    logic /
+    conversion_tables[
+      check_sample_table,
+      shift_multiples,
+      shift_multiples_message,
+    ],
   app / logic / hit_search[declaration_ambiguities],
   app /
     logic /
@@ -498,6 +504,35 @@ server <- function(
       input$run_binding_analysis,
       {
         if (analysis_status() == "pending") {
+          # What the page allows is not relied on: no run without three saved
+          # tables, on settings it cannot use, or with a samples table that
+          # does not pass its check for them
+          refuse <- function(title, text) {
+            write_log(
+              paste0("Conversion refused - ", title, ": ", text),
+              level = "WARN"
+            )
+            shinyWidgets::show_toast(
+              title,
+              text = text,
+              type = "error",
+              timer = 6000
+            )
+            invisible(NULL)
+          }
+          if (!isTRUE(conversion_main_vars$conversion_ready())) {
+            return(refuse("Tables not saved", "Save all three tables first."))
+          }
+          if (
+            !isTRUE(input$peak_tolerance >= 0) ||
+              !isTRUE(input$max_multiples >= 1)
+          ) {
+            return(refuse(
+              "Check the Binding Analysis settings",
+              "Enter a peak tolerance and a maximum stoichiometry."
+            ))
+          }
+
           # The peak tolerance and the maximum stoichiometry can have changed
           # since the sample table was checked, so the mass ambiguities are
           # checked again for the settings the run uses. Compounds of one
@@ -548,6 +583,16 @@ server <- function(
               timer = 6000
             )
             return(invisible(NULL))
+          }
+
+          table_check <- check_sample_table(
+            declared$Samples_Table,
+            declared$Protein_Table$Protein,
+            declared$Compound_Table$Compound,
+            kinact_ki = isTRUE(input$run_kinact_ki)
+          )
+          if (!isTRUE(table_check)) {
+            return(refuse("Check the Samples table", as.character(table_check)))
           }
 
           # The limits of the fields leave out what the fit cannot use, such as

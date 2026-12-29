@@ -529,8 +529,28 @@ protocol_log_card <- function(ns) {
 #' @export
 summary_results_ui <- function(ns, batch_control) {
   # The value cards: output `pstat_<id>`, help page `pstat_<id>_help`
-  stat <- function(title, id) {
-    stat_card(ns, title, paste0("pstat_", id), paste0("pstat_", id, "_help"))
+  stat <- function(title, id, ...) {
+    stat_card(
+      ns,
+      title,
+      paste0("pstat_", id),
+      paste0("pstat_", id, "_help"),
+      ...
+    )
+  }
+
+  # A value card picking the hit rate the plots show: its body is a radio
+  # button, invisible and as large as the body. The grid around the cards is
+  # the input (class shiny-input-radiogroup).
+  metric_choice <- function(value, checked = NULL) {
+    shiny::tags$input(
+      type = "radio",
+      class = "card-choice",
+      name = ns("stats_show_metric"),
+      value = value,
+      checked = checked,
+      `aria-label` = paste("Show", value, "[%] in the plots")
+    )
   }
 
   tabset(
@@ -566,16 +586,20 @@ summary_results_ui <- function(ns, batch_control) {
       card_grid(
         col_widths = c(4, 4, 4, 6, 6),
         row_heights = c(1, 1),
-        card_grid(
-          col_widths = c(12, 6, 6),
-          row_heights = c("auto", "1fr"),
-          panel(choice_buttons(
-            ns("stats_show_metric"),
-            "Hit Rate Parameter",
-            c("Correct", "Unmatched")
-          )),
-          stat("Correct [%]", "correct_stat"),
-          stat("Unmatched [%]", "unmatched_stat")
+        htmltools::tagAppendAttributes(
+          card_grid(
+            col_widths = c(6, 6),
+            stat("Correct [%]", "correct_stat", metric_choice("Correct", NA)),
+            stat(
+              "Unmatched [%]",
+              "unmatched_stat",
+              metric_choice("Unmatched")
+            )
+          ),
+          id = ns("stats_show_metric"),
+          class = "shiny-input-radiogroup",
+          role = "radiogroup",
+          `aria-label` = "Hit rate shown in the plots"
         ),
         plot_card(
           ns,

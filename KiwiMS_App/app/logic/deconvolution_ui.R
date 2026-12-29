@@ -1,6 +1,7 @@
 # app/logic/deconvolution_ui.R
 box::use(
   bslib[as_fill_carrier, card, card_body, input_switch, tooltip],
+  DT[DTOutput, datatable, formatStyle, JS],
   plotly[plotlyOutput],
   shiny,
   shinyjs[disabled, hidden],
@@ -9,7 +10,7 @@ box::use(
 )
 
 box::use(
-  app / logic / plot_download[plot_dl_popover],
+  app / logic / plot_download[plot_dl_popover, table_dl_popover],
   app / logic / report[report_toggle],
   app /
     logic /
@@ -372,11 +373,17 @@ deconvolution_status_controls <- function(ns, state = NULL) {
     # One text for both states of the button: the tooltip is built once, while
     # the button is enabled when the run ends
     tooltip(
-      shiny$span(if (isTRUE(state$report)) report_button else disabled(report_button)),
+      shiny$span(
+        if (isTRUE(state$report)) report_button else disabled(report_button)
+      ),
       "Create a report of the finished run",
       placement = "top"
     ),
-    if (isTRUE(state$forward)) conversion_button else disabled(conversion_button)
+    if (isTRUE(state$forward)) {
+      conversion_button
+    } else {
+      disabled(conversion_button)
+    }
   )
 }
 
@@ -400,7 +407,7 @@ spectrum_settings <- function(ns) {
       class = "decon-settings-single",
       shiny$radioButtons(
         ns("toggle_result"),
-        "Spectrum",
+        NULL,
         choiceNames = list("Deconvoluted", "Raw m/z"),
         choiceValues = list(FALSE, TRUE)
       ),
@@ -413,12 +420,38 @@ spectrum_settings <- function(ns) {
       input_switch(ns("spectrum_symbols_all"), "Show Symbols")
     ),
     # No effect on the raw m/z view
-    input_switch(ns("spectrum_fit"), "Fit Mass Range", TRUE),
-    # The sample's metrics, or their mean and SD for "Show All"
-    input_switch(ns("spectrum_metrics"), "Show Metrics", TRUE),
-    # The run's deconvolution settings, the same for every spectrum
-    input_switch(ns("spectrum_params"), "Show Parameters", TRUE)
+    input_switch(ns("spectrum_fit"), "Fit Mass Range", TRUE)
   )
+}
+
+# value_table(): A name and a value per row, styled as the app's other tables
+#' @export
+value_table <- function(rows, empty = "No data") {
+  datatable(
+    rows,
+    rownames = FALSE,
+    selection = "none",
+    class = "order-column value-table",
+    options = list(
+      dom = "t",
+      paging = FALSE,
+      ordering = FALSE,
+      scrollX = TRUE,
+      scrollY = TRUE,
+      scrollCollapse = TRUE,
+      language = list(emptyTable = empty),
+      # The columns are sized once the table is laid out
+      initComplete = JS(
+        "function(settings, json) {",
+        "  var api = this.api();",
+        "  setTimeout(function() { api.columns.adjust(); }, 50);",
+        "}"
+      ),
+      columnDefs = list(list(targets = "_all", className = "dt-center"))
+    )
+  ) |>
+    # Light rows, as in the Hits table
+    formatStyle(names(rows), color = "black", backgroundColor = "#f2f2f2")
 }
 
 # Deconvolution running interface (no batch mode); `state` as for
@@ -433,12 +466,38 @@ deconvolution_results_ui <- function(ns, state = NULL) {
       deconvolution_status_controls(ns, state),
       card_grid(
         col_widths = c(5, 7),
-        result_card(
-          ns,
-          "Sample Distribution",
-          withWaiter(plotlyOutput(ns("heatmap"), height = "100%")),
-          export = report_toggle(ns, "plate"),
-          help = "well_plate_tooltip_bttn"
+        card_grid(
+          col_widths = c(12, 6, 6),
+          row_heights = c("minmax(0, 3fr)", "minmax(0, 2fr)"),
+          result_card(
+            ns,
+            "Sample Distribution",
+            withWaiter(plotlyOutput(ns("heatmap"), height = "100%")),
+            export = report_toggle(ns, "plate"),
+            help = "well_plate_tooltip_bttn"
+          ),
+          # The selected sample's metrics, or their mean and SD for "Show All"
+          result_card(
+            ns,
+            "Metrics",
+            DTOutput(ns("metrics_table")),
+            # The ids of the two tables in the report (decon_report_elements)
+            export = table_dl_popover(ns, "metrics"),
+            help = "decon_metrics_tooltip_bttn"
+          ),
+          # The run's deconvolution settings, the same for every spectrum
+          result_card(
+            ns,
+            "Parameters",
+            DTOutput(ns("params_table")),
+            settings = input_switch(
+              ns("params_advanced"),
+              "Show Advanced Settings",
+              TRUE
+            ),
+            export = table_dl_popover(ns, "params"),
+            help = "decon_params_tooltip_bttn"
+          )
         ),
         result_card(
           ns,

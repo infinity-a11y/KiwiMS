@@ -119,10 +119,11 @@ result_card <- function(
 }
 
 #' @export
-stat_card <- function(ns, title, output_id, help) {
+stat_card <- function(ns, title, output_id, help, choice = NULL) {
   result_card(
     ns,
     title,
+    choice,
     with_spinner(shiny$uiOutput(ns(output_id), class = "stat")),
     help = help,
     class = "stat-card",

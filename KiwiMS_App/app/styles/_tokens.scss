@@ -6,27 +6,23 @@
   --kiwi-mint: #d1dfd3;
   --kiwi-sage: #bed1c1;
   --kiwi-ink: #14151f;
-  --kiwi-gradient: linear-gradient(
-    135deg,
-    #35357a,
-    #4a4a89,
-    #77778f,
-    #b0b0b8,
-    #e0e0e0
-  );
-  --kiwi-gradient-navbar: linear-gradient(
-    135deg,
-    #a2a2f5,
-    #9797df,
-    #f0ffe085,
-    #b0b0b8,
-    #8f8fa5
-  );
+  --kiwi-gradient: linear-gradient(135deg,
+      #35357a,
+      #4a4a89,
+      #77778f,
+      #b0b0b8,
+      #e0e0e0);
+  --kiwi-gradient-navbar: linear-gradient(135deg,
+      #a2a2f5,
+      #9797df,
+      #f0ffe085,
+      #b0b0b8,
+      #8f8fa5);
 
   // Surfaces and the lines between them
   --kiwi-edge: 2px solid var(--kiwi-indigo); // navbar, sidebar, main area
   --kiwi-line: #6d6f86; // between cards
-  --kiwi-surface: rgb(219 225 220 / 62%); // cards over the gradient
+  --kiwi-surface: rgb(219 225 220 / 80%); // cards over the gradient
   --kiwi-surface-solid: #b3b8b9; // the same without the gradient behind it
   --kiwi-shade: rgb(20 21 31 / 38%); // bars and tab strips over the gradient
   --kiwi-bar-height: 2.75rem; // tab strip and first sidebar title: one line
@@ -118,7 +114,7 @@ html {
   --bs-dropdown-link-active-bg: var(--kiwi-indigo);
 
   // bootstrap-select marks the entry, not its link: a fixed blue in bslib
-  > li.active > a {
+  >li.active>a {
     background-color: var(--kiwi-indigo);
   }
 }

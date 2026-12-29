@@ -243,6 +243,16 @@ read_hot <- function(input) {
   rhandsontable::hot_to_r(input)
 }
 
+# Whether a mass cell of the proteins or compounds table holds text that is no
+# number (a decimal comma, a typo). read_hot() hands it on as empty, and the
+# table would be saved without that mass.
+#' @export
+has_text_mass <- function(input) {
+  cells <- trimws(unlist(lapply(input$data, function(row) row[-1])))
+  cells <- cells[!is.na(cells) & !cells %in% c("", "NA")]
+  anyNA(suppressWarnings(as.numeric(cells)))
+}
+
 # Render function for protein/compound declaration tables
 #' @export
 prot_comp_handsontable <- function(
@@ -676,22 +686,22 @@ fill_sample_table <- function(sample_table, kinact_ki) {
   lead_cols <- sample_table[, lead, drop = FALSE]
   sample_table <- sample_table[, !names(sample_table) %in% lead, drop = FALSE]
 
-  if (kinact_ki) {
-    conc_time <- sample_table[, sapply(
-      c("Concentration", "Time"),
-      grep,
-      names(sample_table)
-    )]
-    names(conc_time) <- c("Concentration", "Time")
-
-    sample_table <- sample_table[,
-      -sapply(
-        c("Concentration", "Time"),
-        grep,
-        names(sample_table)
-      )
-    ]
-  }
+  # Empty where the table has no such column yet
+  conc_time <- lapply(
+    c(Concentration = "^Concentration", Time = "^Time"),
+    function(pattern) {
+      col <- grep(pattern, names(sample_table))
+      if (length(col)) {
+        sample_table[[col[1]]]
+      } else {
+        rep(NA_real_, nrow(sample_table))
+      }
+    }
+  )
+  sample_table <- sample_table[,
+    !grepl("^Concentration|^Time", names(sample_table)),
+    drop = FALSE
+  ]
 
   col_diff <- abs(ncol(sample_table) - 7)
 
@@ -706,7 +716,7 @@ fill_sample_table <- function(sample_table, kinact_ki) {
   # Re-attach Concentration/Time outside the col_diff block so they are
   # preserved regardless of whether padding was needed.
   if (kinact_ki) {
-    sample_table <- cbind(sample_table, conc_time)
+    sample_table[names(conc_time)] <- conc_time
   }
 
   # Reattach Include before and Replicate right after Sample
@@ -940,7 +950,9 @@ check_sample_table <- function(
   protein_table = NULL,
   compound_table = NULL,
   tolerance = NULL,
-  max_multiples = NULL
+  max_multiples = NULL,
+  kinact_ki = FALSE,
+  units_missing = character(0)
 ) {
   # Samples left out of the conversion are not checked: every rule below
   # applies to the samples that are converted
@@ -1047,9 +1059,15 @@ check_sample_table <- function(
     return("Duplicated compounds")
   }
 
+  # kinact/KI needs both columns, whatever the table looks like
+  if (isTRUE(kinact_ki) && !has_conc_time) {
+    return("Fill Concentrations and Time")
+  }
+
   if (has_conc_time) {
-    conc_vals <- conc_time_tbl[[conc_col]]
-    time_vals <- conc_time_tbl[[time_col]]
+    # Text that is no number counts as missing
+    conc_vals <- suppressWarnings(as.numeric(conc_time_tbl[[conc_col]]))
+    time_vals <- suppressWarnings(as.numeric(conc_time_tbl[[time_col]]))
 
     # Check for missing values
     if (any(is.na(conc_vals))) {
@@ -1057,6 +1075,10 @@ check_sample_table <- function(
     }
     if (any(is.na(time_vals))) {
       return("Fill Time")
+    }
+    # A config is not held to the limits of the table cells
+    if (any(!is.finite(c(conc_vals, time_vals)) | c(conc_vals, time_vals) < 0)) {
+      return("Concentrations and times must be 0 or above")
     }
 
     # At least 3 and at most 10 distinct non-zero concentrations required
@@ -1224,6 +1246,11 @@ check_sample_table <- function(
         "Replicates are samples named alike up to their _R<n> ending."
       }
     ))
+  }
+
+  # Bare numbers: without the picked units nothing says what they mean
+  if (length(units_missing)) {
+    return(paste("Select the", paste(units_missing, collapse = " and "), "unit"))
   }
 
   # Warnings of a passed check, shown together in the orange hint
@@ -1858,8 +1885,7 @@ edit_ui_changes <- function(
     icon = shiny::icon("bookmark")
   )
 
-  # Enable confirm button
-  shinyjs::enable(paste0("confirm_", tab_low))
+  # The confirm button stays off: the check of the reopened table enables it
 
   # Disable edit button
   shinyjs::disable(paste0("edit_", tab_low))
@@ -1924,7 +1950,10 @@ table_observe <- function(
   tolerance = 3,
   protein_table = NULL,
   compound_table = NULL,
-  max_multiples = NULL
+  max_multiples = NULL,
+  kinact_ki = FALSE,
+  units_missing = character(0),
+  text_mass = FALSE
 ) {
   # Loading state on the info panel itself, shown for at least 0.25 seconds;
   # on.exit ensures it is always cleared. (A waiter overlay here switches the
@@ -1964,14 +1993,20 @@ table_observe <- function(
         protein_table = protein_table,
         compound_table = compound_table,
         tolerance = tolerance,
-        max_multiples = max_multiples
+        max_multiples = max_multiples,
+        kinact_ki = kinact_ki,
+        units_missing = units_missing
       )
     } else {
       check_function <- "check_table"
       args <- list(tab = table, tolerance = tolerance, type = tab)
     }
 
-    table_check <- do.call(what = check_function, args = args)
+    table_check <- if (text_mass) {
+      "Mass fields require numeric values"
+    } else {
+      do.call(what = check_function, args = args)
+    }
 
     if (isTRUE(table_check)) {
       # A passed check can still carry a warning (e.g. ambiguous masses)

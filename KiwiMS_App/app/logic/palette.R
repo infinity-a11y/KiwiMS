@@ -209,6 +209,17 @@ status_colors <- function(theme = "light") {
   status_palette[[palette_variant(theme)]]
 }
 
+# An empty well of a plate heatmap: a shade over whatever the plate is drawn
+# on. The gaps between the wells show that ground itself.
+#' @export
+empty_well_color <- function(theme = "light") {
+  if (palette_variant(theme) == "dark") {
+    "rgba(255,255,255,0.16)"
+  } else {
+    "rgba(20,21,31,0.16)"
+  }
+}
+
 # The first n categorical colours, repeating past twelve
 #' @export
 categorical_colors <- function(n, theme = "light") {

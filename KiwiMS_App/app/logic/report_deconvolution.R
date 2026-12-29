@@ -662,7 +662,7 @@ scene_beside_legend <- function(plot) {
   plot
 }
 
-# The "Show All" figure of the Spectrum card, without its side tables. `colors`
+# The "Show All" figure of the Spectrum card. `colors`
 # are named by the samples.
 #' @export
 decon_overlay <- function(

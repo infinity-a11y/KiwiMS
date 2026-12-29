@@ -287,14 +287,8 @@ ui <- function(id) {
         var paper = div.getBoundingClientRect();
         if (!paper.width || !paper.height) return Promise.resolve();
         var grow = { l: 0, t: 0, b: 0 };
-        var anns = (div.layout && div.layout.annotations) || [];
         var nodes = div.querySelectorAll('.infolayer .annotation, .infolayer .g-gtitle');
         Array.prototype.forEach.call(nodes, function(node) {
-          // The side tables hang from the top of the plot area, so a bigger
-          // bottom margin never brings them back onto the canvas - it only
-          // squashed the spectrum. kiwiFitSideTables sizes the canvas for them.
-          var ann = anns[+node.getAttribute('data-index')];
-          if (node.classList.contains('annotation') && kiwiIsSideTable(ann)) return;
           var b = node.getBoundingClientRect();
           if (!b.width && !b.height) return;
           grow.l = Math.max(grow.l, paper.left - b.left);
@@ -310,39 +304,6 @@ ui <- function(id) {
           }
         });
         return any ? Plotly.relayout(div, update) : Promise.resolve();
-      }
-
-      // The tables add_side_tables() (deconvolution_functions.R) draws beside
-      // a spectrum: annotations and pixel-sized lines carrying this name.
-      function kiwiIsSideTable(item) {
-        return !!item && item.name === 'kiwims-side-table';
-      }
-
-      function kiwiHasSideTables(layout) {
-        return (layout.shapes || []).some(kiwiIsSideTable);
-      }
-
-      // The tables are placed in pixels down from the top of the plot area,
-      // so once their text is scaled up for export they can run longer than
-      // the plot is tall and off the bottom of the canvas. Grow the canvas by
-      // exactly the shortfall: the top margin stays put, so the plot area
-      // takes all of the extra height and the tables end inside it. Resolves
-      // to the canvas height.
-      function kiwiFitSideTables(div, height) {
-        var extent = 0;
-        ((div.layout && div.layout.shapes) || []).forEach(function(s) {
-          if (!kiwiIsSideTable(s) || s.ysizemode !== 'pixel') return;
-          extent = Math.max(extent, -Math.min(s.y0, s.y1));
-        });
-        var plotHeight = div._fullLayout && div._fullLayout._size &&
-                         div._fullLayout._size.h;
-        if (!(extent > 0) || !(plotHeight > 0)) return Promise.resolve(height);
-        var shortfall = Math.ceil(extent + 8 - plotHeight);
-        if (shortfall <= 0) return Promise.resolve(height);
-        var newHeight = height + shortfall;
-        div.style.height = newHeight + 'px';
-        return Plotly.relayout(div, { height: newHeight })
-          .then(function() { return newHeight; });
       }
 
       // A legend at the default x=1.02/xref='paper' is NOT positioned relative
@@ -989,12 +950,11 @@ ui <- function(id) {
         var hasLegend = div._fullLayout.showlegend !== false &&
                         !!div.querySelector('.infolayer .legend');
         var pad = kiwiLegendSafetyPad(div);
-        // The legend, the gap before it, and room for kiwiFitLegendClip, on
-        // top of any gutter the side tables hold already
+        // The legend, the gap before it, and room for kiwiFitLegendClip
         var gutter = hasLegend ? Math.ceil(kiwiLegendWidth(div) + 3 * pad) : 0;
         // TRIAL: the axis key goes in the same column, below the legend
         var axisKey = kiwiAxisKey(div);
-        if (axisKey && axisKey.node && !kiwiHasSideTables(div._fullLayout))
+        if (axisKey && axisKey.node)
           gutter = Math.max(gutter,
             Math.ceil(axisKey.node.getBoundingClientRect().width + 3 * pad));
         var start = gutter > 0 ?
@@ -1032,25 +992,18 @@ ui <- function(id) {
         });
       }
 
-      // TRIAL: puts the axis key beside the drawn scene, below the legend
-      // and the side tables (or top-aligned with the scene without either)
+      // TRIAL: puts the axis key beside the drawn scene, below the legend (or
+      // top-aligned with the scene without one)
       function kiwiPlaceAxisKey(div, box, pad) {
         var key = kiwiAxisKey(div);
         if (!box || !key) return Promise.resolve();
         var page = div.getBoundingClientRect();
         var top = box.top;
-        var nodes = [div.querySelector('.infolayer .legend .scrollbox')];
-        var anns = div._fullLayout.annotations || [];
-        Array.prototype.forEach.call(
-          div.querySelectorAll('.infolayer g.annotation[data-index]'),
-          function(node) {
-            if (kiwiIsSideTable(anns[+node.getAttribute('data-index')])) nodes.push(node);
-          });
-        nodes.forEach(function(node) {
-          if (!node) return;
-          var b = node.getBoundingClientRect();
+        var legend = div.querySelector('.infolayer .legend .scrollbox');
+        if (legend) {
+          var b = legend.getBoundingClientRect();
           if (b.width && b.height) top = Math.max(top, b.bottom - page.top + 2 * pad);
-        });
+        }
         var size = div._fullLayout._size;
         var update = {};
         update['annotations[' + key.index + '].x'] = (box.right + pad - size.l) / size.w;
@@ -1060,39 +1013,8 @@ ui <- function(id) {
         return Plotly.relayout(div, update);
       }
 
-      // The side tables of the cubic spectrum are anchored at the right edge
-      // of the plot area, in the gutter the export keeps for them. The fitted
-      // cube rarely reaches that edge, so the tables are moved in to start
-      // their own gap past the drawn scene, top-aligned with it where they
-      // still fit the canvas that way.
-      function kiwiPlaceSideTables(div, box) {
-        var full = div._fullLayout;
-        if (!box || !kiwiHasSideTables(full)) return Promise.resolve();
-        var size = full._size;
-        var x = Math.min(1, (box.right - size.l) / size.w);
-        var extent = 0;
-        (full.shapes || []).forEach(function(s) {
-          if (kiwiIsSideTable(s) && s.ysizemode === 'pixel')
-            extent = Math.max(extent, -Math.min(s.y0, s.y1));
-        });
-        var y = box.top + extent + 8 <= full.height ?
-          Math.min(1, 1 - (box.top - size.t) / size.h) : 1;
-        var update = {};
-        (full.annotations || []).forEach(function(a, i) {
-          if (!kiwiIsSideTable(a)) return;
-          update['annotations[' + i + '].x'] = x;
-          update['annotations[' + i + '].y'] = y;
-        });
-        (full.shapes || []).forEach(function(s, i) {
-          if (!kiwiIsSideTable(s)) return;
-          update['shapes[' + i + '].xanchor'] = x;
-          update['shapes[' + i + '].yanchor'] = y;
-        });
-        return Plotly.relayout(div, update);
-      }
-
-      // The part of the canvas to keep: the drawn scene, the legend and the
-      // side tables, with `pad` pixels all round, in the div's own pixels.
+      // The part of the canvas to keep: the drawn scene and the legend, with
+      // `pad` pixels all round, in the div's own pixels.
       function kiwiCubicCrop(div, box, pad) {
         var W = div._fullLayout.width, H = div._fullLayout.height;
         if (!box) return { x: 0, y: 0, w: W, h: H };
@@ -1114,7 +1036,7 @@ ui <- function(id) {
           div.querySelectorAll('.infolayer g.annotation[data-index]'),
           function(node) {
             var ann = annotations[+node.getAttribute('data-index')];
-            if (kiwiIsSideTable(ann) || (ann && ann.name === 'kiwims-axis-key'))
+            if (ann && ann.name === 'kiwims-axis-key')
               include(node);
           });
         var x = Math.max(0, Math.floor(l - pad));
@@ -1264,7 +1186,8 @@ ui <- function(id) {
         if (_kiwiPendingCamera) {
           Object.keys(_kiwiPendingCamera).forEach(function(sceneKey) {
             if (!fig.layout[sceneKey]) return;
-            fig.layout[sceneKey].camera = _kiwiPendingCamera[sceneKey];
+            fig.layout[sceneKey].camera = _kiwiPendingCamera[sceneKey].camera;
+            fig.layout[sceneKey].aspectratio = _kiwiPendingCamera[sceneKey].aspectratio;
           });
           _kiwiPendingCamera = null;
         }
@@ -1381,18 +1304,16 @@ ui <- function(id) {
             // Plotly's default shape outline is 2 px
             shape.line = shape.line || {};
             if (typeof shape.line.width !== 'number') shape.line.width = 2;
-            // A side-table rule divides text, so it goes with the text
-            shape.line.width = roundW(shape.line.width *
-              (kiwiIsSideTable(shape) ? contextScale : lineScale));
+            shape.line.width = roundW(shape.line.width * lineScale);
             ['arrowwidth', 'standoff'].forEach(function(key) {
               if (typeof shape[key] === 'number')
                 shape[key] = roundW(shape[key] * contextScale);
             });
-            // A shape sized in pixels (the grid of the spectrum's side tables)
-            // is placed like an annotation's xshift/yshift - a pixel offset
-            // from its anchor - so it has to grow by the same factor. Left
-            // alone, the table lines stayed at their on-screen size in the
-            // top corner while the text they divide grew away from them.
+            // A shape sized in pixels is placed like an annotation's
+            // xshift/yshift - a pixel offset from its anchor - so it has to grow
+            // by the same factor. Left
+            // alone, it would stay at its on-screen size while the text beside
+            // it grows away from it.
             if (shape.xsizemode === 'pixel')
               ['x0', 'x1'].forEach(function(key) {
                 if (typeof shape[key] === 'number')
@@ -1496,47 +1417,7 @@ ui <- function(id) {
           // grow them itself: moving a legend taller than the canvas made it
           // push the bottom margin out, which shrank the scene after it had
           // been fitted.
-          // The exception is the side tables' gutter (add_side_tables() in
-          // R, 'Show All' with metrics or parameters on): they live in
-          // margin.r, already scaled with their text above, and the canvas
-          // grows by it below. The scene then has the plot area to itself,
-          // without the on-screen domain that kept it clear of the tables.
-          // The tables were scaled with the 2D labels above, which drew them
-          // large beside the scene's much smaller axis labels. Bring them,
-          // their grid and their gutter (which holds nothing else here) to
-          // the scene's factor instead.
-          if (kiwiHasSideTables(fig.layout) && contextScale > 0) {
-            var tableScale = scene3DScale / contextScale;
-            (fig.layout.annotations || []).forEach(function(anno) {
-              if (!kiwiIsSideTable(anno)) return;
-              if (anno.font && typeof anno.font.size === 'number')
-                anno.font.size = Math.max(1, Math.round(anno.font.size * tableScale));
-              ['xshift', 'yshift'].forEach(function(key) {
-                if (typeof anno[key] === 'number')
-                  anno[key] = Math.round(anno[key] * tableScale);
-              });
-            });
-            (fig.layout.shapes || []).forEach(function(shape) {
-              if (!kiwiIsSideTable(shape)) return;
-              if (shape.line && typeof shape.line.width === 'number')
-                shape.line.width = roundW(shape.line.width * tableScale);
-              ['x0', 'x1', 'y0', 'y1'].forEach(function(key) {
-                if (typeof shape[key] === 'number')
-                  shape[key] = Math.round(shape[key] * tableScale);
-              });
-            });
-            if (fig.layout.margin && typeof fig.layout.margin.r === 'number')
-              fig.layout.margin.r = Math.round(fig.layout.margin.r * tableScale);
-          }
-          var tableGutter = kiwiHasSideTables(fig.layout) ?
-            ((fig.layout.margin && fig.layout.margin.r) || 0) : 0;
-          fig.layout.margin = { l: 0, r: tableGutter, t: 0, b: 0, pad: 0, autoexpand: false };
-          if (tableGutter > 0) {
-            Object.keys(fig.layout).forEach(function(key) {
-              if (/^scene[0-9]*$/.test(key) && fig.layout[key])
-                fig.layout[key].domain = { x: [0, 1], y: [0, 1] };
-            });
-          }
+          fig.layout.margin = { l: 0, r: 0, t: 0, b: 0, pad: 0, autoexpand: false };
           // The scene reaches the file as a raster of its WebGL canvas, which
           // is drawn at the screen's pixel ratio - upscaled, and soft, in an
           // export at twice that. Draw it at the export's own scale instead,
@@ -1573,14 +1454,7 @@ ui <- function(id) {
             legend.itemwidth = Math.max(
               30, Math.round(LEGEND_MARKER_MAX * legendSymbolScale * 2.2));
         }
-        // The spectrum's side tables live in margin.r, which grew with the
-        // labels above - at the larger label sizes to well over half the
-        // canvas, leaving the spectrum a sliver. Append that gutter to the
-        // canvas instead, the way kiwiFitLegend does for a legend, so the plot
-        // keeps the size it has without tables.
         var exportWidth = q.width, exportHeight = q.height;
-        if (kiwiHasSideTables(fig.layout))
-          exportWidth += (fig.layout.margin && fig.layout.margin.r) || 0;
         document.body.style.cursor = 'progress';
         var div = document.createElement('div');
         div.style.width  = exportWidth + 'px';
@@ -1606,14 +1480,8 @@ ui <- function(id) {
         }).then(function() {
           if (isCubicSpectra) {
             var sceneBox;
-            // Tables taller than the canvas grow it first, so the scene is
-            // fitted to the final height
-            return kiwiFitSideTables(div, q.height).then(function() {
-              return kiwiFitCubic(div);
-            }).then(function(box) {
+            return kiwiFitCubic(div).then(function(box) {
               sceneBox = box;
-              return kiwiPlaceSideTables(div, box);
-            }).then(function() {
               return kiwiPlaceAxisKey(div, sceneBox, kiwiLegendSafetyPad(div));
             }).then(function() {
               kiwiScaleLegendSymbols(div, legendSymbolScale);
@@ -1625,9 +1493,7 @@ ui <- function(id) {
             });
           }
           return kiwiFitPaper(div).then(function() {
-            return kiwiFitSideTables(div, q.height);
-          }).then(function(tablesHeight) {
-            return kiwiFitLegendHeight(div, tablesHeight);
+            return kiwiFitLegendHeight(div, q.height);
           }).then(function(finalHeight) {
             exportHeight = finalHeight;
             return kiwiFitLegend(div, exportWidth);
@@ -1689,7 +1555,10 @@ ui <- function(id) {
           var cam = (sc._scene && sc._scene.getCamera && sc._scene.getCamera()) ||
                     (gd.layout && gd.layout[key] && gd.layout[key].camera) ||
                     sc.camera;
-          if (cam) cameras[key] = JSON.parse(JSON.stringify(cam));
+          // With the proportions, which follow the card for the spectra of a
+          // run (fitScene() in static/js/deconvolution.js)
+          if (cam) cameras[key] = JSON.parse(JSON.stringify(
+            { camera: cam, aspectratio: sc.aspectratio }));
         });
 
         // The tick values the scene's numeric axes drew, read off the gl
