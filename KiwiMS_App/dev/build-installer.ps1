@@ -196,13 +196,29 @@ if (Test-Path $envPython) {
     # multiplierz\mzTools\chargeTransform.py declares a global after using it. None
     # of them is reachable from `import unidec` and none could ever be imported, so
     # excluding them costs nothing and makes a non-zero exit code meaningful again.
+    #
+    # Positron and VS Code terminals set PYTHONPYCACHEPREFIX, which sends every .pyc
+    # to the editor's own cache instead of env_kiwims: the payload is left as it was,
+    # and the mirrored paths can exceed MAX_PATH. Clear it for this call.
+    #
+    # Two passes, as in setup_script.iss: the parallel workers import standard
+    # library modules themselves, and Windows refuses to replace a .pyc another
+    # worker has open (WinError 5). So the standard library goes first, in one
+    # process, then site-packages in parallel, with -S keeping the .pth files out.
+    $previousPrefix = $env:PYTHONPYCACHEPREFIX
+    $env:PYTHONPYCACHEPREFIX = $null
     $previousEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    & $envPython -W ignore -m compileall -q -f -j 0 `
+    & $envPython -W ignore -m compileall -q -f `
         --invalidation-mode unchecked-hash `
-        -x '(netpubsub|wx_monitor|chargeTransform)\.py$' $envLib
-    $compileExit = $LASTEXITCODE
+        -x '\\site-packages\\' $envLib
+    $stdlibExit = $LASTEXITCODE
+    & $envPython -S -W ignore -m compileall -q -f -j 0 `
+        --invalidation-mode unchecked-hash `
+        -x '(netpubsub|wx_monitor|chargeTransform)\.py$' (Join-Path $envLib 'site-packages')
+    $compileExit = [math]::Max($stdlibExit, $LASTEXITCODE)
     $ErrorActionPreference = $previousEap
+    $env:PYTHONPYCACHEPREFIX = $previousPrefix
     $global:LASTEXITCODE = 0
     if ($compileExit -eq 0) {
         Write-Host "      Bytecode regenerated for the whole environment." -ForegroundColor Green
