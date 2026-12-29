@@ -298,12 +298,7 @@ report_params <- function(rows, values, title = NULL) {
   changed <- changed_values(values)
   paste0(
     report_values(rows[basic, ], title),
-    '<details class="advanced"><summary>Advanced parameters',
-    # Not to be missed while collapsed
-    if (length(changed)) {
-      sprintf(" <span>(%d changed from the UniDec default)</span>", length(changed))
-    },
-    "</summary>",
+    '<details class="advanced"><summary>Advanced parameters</summary>',
     report_values(rows[!basic, ]),
     unidec(changed, "Changed from the UniDec default"),
     unidec(values[setdiff(names(values), names(changed))], "At the UniDec default"),
@@ -729,12 +724,25 @@ report_server <- function(
             ),
             footer_button(
               "running",
-              shiny$actionButton(ns("report_cancel"), "Cancel")
+              # The step being run ends first; released by set_state()
+              shiny$actionButton(
+                ns("report_cancel"),
+                "Cancel",
+                `data-hold` = "report",
+                `data-hold-wait` = NA
+              )
             ),
             footer_button("done", shiny$modalButton("Close")),
             footer_button(
               "done",
-              shiny$downloadButton(ns("report_download"), "Save", icon = NULL)
+              # A download does not count as busy; released once it is ready
+              shiny$downloadButton(
+                ns("report_download"),
+                "Save",
+                icon = NULL,
+                `data-hold` = "report",
+                `data-hold-wait` = NA
+              )
             ),
             footer_button(
               "done",
@@ -751,16 +759,50 @@ report_server <- function(
     })
   }
 
+  # Feedback on Save and Open, as the exports of the cards give it
+  file_toast <- function(title) {
+    show_toast(
+      title,
+      type = "info",
+      timer = 3000,
+      timerProgressBar = TRUE,
+      session = session
+    )
+  }
+  # The finished file, or a message and a stop if it is gone
+  need_file <- function() {
+    if (is.null(current$file) || !file.exists(current$file)) {
+      show_toast(
+        "Report not found",
+        text = "The file is no longer available. Create the report again.",
+        type = "error",
+        timer = 6000,
+        session = session
+      )
+      shiny$req(FALSE)
+    }
+    current$file
+  }
+
   output$report_download <- shiny$downloadHandler(
     filename = function() filename(),
-    content = function(file) file.copy(current$file, file, overwrite = TRUE),
+    content = function(file) {
+      on.exit(session$sendCustomMessage(
+        "kiwi-hold",
+        list(name = "report", off = TRUE)
+      ))
+      from <- need_file()
+      file_toast("Saving report")
+      file.copy(from, file, overwrite = TRUE)
+    },
     contentType = "text/html"
   )
   shiny$outputOptions(output, "report_download", suspendWhenHidden = FALSE)
 
   shiny$observeEvent(input$report_open, {
-    shiny$req(current$file, file.exists(current$file))
-    utils::browseURL(current$file)
+    file <- need_file()
+    file_toast("Opening report")
+    utils::browseURL(file)
   })
 
   shiny$observeEvent(input$report_cancel, {

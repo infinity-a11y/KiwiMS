@@ -229,7 +229,7 @@ test_that("a report collapses the advanced deconvolution parameters", {
 
   params$unidec <- "psfun 1\nmzsig 1.2"
   html <- shown(params)
-  expect_match(html[2], "(2 changed from the UniDec default)", fixed = TRUE)
+  expect_match(html[2], "<summary>Advanced parameters</summary>", fixed = TRUE)
   expect_match(html[2], "Lorentzian.*At the UniDec default.*Charge smoothing")
 
   # Values a base configuration may have set, but the run did not record
