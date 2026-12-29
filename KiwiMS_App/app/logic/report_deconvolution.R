@@ -200,9 +200,11 @@ decon_spectrum_json <- function(
   uniscore = FALSE
 ) {
   as_json <- function(x, d) {
-    figure_json(if (uniscore) color_by_uniscore(x, d$uniscore) else x)
+    figure_json(color_by_uniscore(x, d$uniscore, fill = uniscore))
   }
   build <- function(d) {
+    # Left to as_json(), as the figure serves the other samples too
+    d$uniscore <- NULL
     spectrum_plot(
       plot_data = d,
       show_peak_labels = labels,
@@ -275,7 +277,9 @@ decon_params <- function(params) {
 #           a named list of process_plot_data_db() results.
 # view:     the settings of the app's spectrum: masses (labels) and markers
 #           (symbols) of the single spectra, markers of the overlays
-#           (symbols_all), markers filled by UniScore (uniscore). An element looks as its card does.
+#           (symbols_all), markers filled by UniScore (uniscore), the plate
+#           coloured by "peaks" or "uniscore" (plate). An element looks as its
+#           card does.
 #' @export
 decon_report <- function(
   db,
@@ -344,10 +348,16 @@ decon_report <- function(
   }
   if (has("plate")) {
     add("plate", "Sample distribution", "Sample distribution", function() {
-      counts <- tab[!is.na(tab$n_peaks), c("sample", "n_peaks")]
+      counts <- tab[!is.na(tab$n_peaks), c("sample", "n_peaks", "uniscore")]
+      by_score <- identical(view$plate, "uniscore")
       part("plate", report_figure(
-        plate_heatmap(plate, counts, res$failed),
-        "Detected peaks per sample",
+        plate_heatmap(
+          plate,
+          counts,
+          res$failed,
+          color_by = if (by_score) "uniscore" else "peaks"
+        ),
+        if (by_score) "UniScore per sample" else "Detected peaks per sample",
         paste0(
           if (plate$by_well) {
             "Arranged by well."
@@ -698,14 +708,9 @@ decon_overlay <- function(
     symbols_show = symbols,
     fit_range = fit,
     theme = "light",
-    plot_data = data
+    plot_data = data,
+    uniscore = uniscore
   )
-  if (uniscore) {
-    plot$x <- color_by_uniscore(
-      plot$x,
-      vapply(data, function(d) d$uniscore %||% NA_real_, numeric(1))
-    )
-  }
   if (kind == "cubic") {
     plot <- scene_beside_legend(plot)
   }

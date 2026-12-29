@@ -13,6 +13,9 @@ box::use(
       spectrum_focus_range,
       spectrum_x_meta,
       process_plot_data,
+      sample_uniscore,
+      score_trace,
+      uniscore_scale,
       unmatched_marker,
       unmatched_trace_tag,
     ],
@@ -155,7 +158,7 @@ restyle_peak_symbols <- function(
       "    }",
       "    return true;",
       "  });",
-      "  Plotly.restyle(gd, {visible: vis}, idx);",
+      "  kiwiShowPeakSymbols(gd, vis, idx);",
       "})();"
     ),
     session$ns(output_id),
@@ -268,7 +271,7 @@ binding_ordered_hits <- function(
   tbl[order(match(sid, sample_order)), , drop = FALSE]
 }
 
-# Sample order for the annotated spectrum traces
+# Sample order for the Spectrum traces
 #
 # `hits_summary` is arranged by concentration and time whenever both units are
 # available, so the plain row order groups the spectra by concentration. With
@@ -467,13 +470,22 @@ multiple_spectra <- function(
   plot_data = NULL,
   key = NULL,
   # Show the mass range with signal only, see spectrum_focus_range()
-  fit_range = TRUE
+  fit_range = TRUE,
+  # Fill the peak markers by the UniScore of their sample
+  uniscore = FALSE
 ) {
   # Omit NA in samples
   samples <- samples[!is.na(samples)]
 
   # Treat unset toggles as enabled
   symbols_show <- !isFALSE(symbols_show)
+  spectrum_score <- function(s) {
+    if (is.null(plot_data)) {
+      sample_uniscore(results_list$deconvolution[[s]])
+    } else {
+      plot_data[[s]]$uniscore
+    }
+  }
   legend_show <- !isFALSE(legend_show)
 
   # Points per spectrum, after the 1 Da display bins: at most 1500, fewer the
@@ -932,7 +944,11 @@ multiple_spectra <- function(
       if (type == "scatter3d") {
         trace$z <- I(rows$z_pos)
       }
-      lines[[length(lines) + 1]] <- trace
+      lines[[length(lines) + 1]] <- score_trace(
+        trace,
+        spectrum_score(s),
+        fill = FALSE
+      )
     }
 
     markers <- list()
@@ -989,7 +1005,11 @@ multiple_spectra <- function(
         if (marker$type == "scatter3d") {
           trace$z <- I(peaks_lvl$z_pos)
         }
-        markers[[length(markers) + 1]] <- trace
+        markers[[length(markers) + 1]] <- score_trace(
+          trace,
+          spectrum_score(s),
+          fill = isTRUE(uniscore)
+        )
       }
     }
 
@@ -1022,7 +1042,8 @@ multiple_spectra <- function(
         um = um,
         inv_color = inv_color,
         time = time,
-        units = units
+        units = units,
+        score = spectrum_score
       )
     )
     plot <- add_unmatched_traces(
@@ -1079,7 +1100,6 @@ multiple_spectra <- function(
         )
         plot <- do.call(plotly::add_trace, args)
       }
-
     }
     if (!time) {
       # The spectra are the time points of one concentration in time
@@ -1253,7 +1273,8 @@ multiple_spectra <- function(
         um = um,
         inv_color = inv_color,
         time = time,
-        units = units
+        units = units,
+        score = spectrum_score
       )
     )
     plot_2d <- add_unmatched_traces(
@@ -1311,7 +1332,6 @@ multiple_spectra <- function(
         )
         plot_2d <- do.call(plotly::add_trace, args)
       }
-
     }
     if (nrow(peaks_data) > 0 || !time) {
       # As in the cubic branch: set after the final build
@@ -1417,7 +1437,11 @@ multiple_spectra <- function(
         xaxis = list(
           title = "Mass [Da]",
           unit = "Da",
-          lim = if (fit_range) focus else range(spectrum_data$mass, na.rm = TRUE),
+          lim = if (fit_range) {
+            focus
+          } else {
+            range(spectrum_data$mass, na.rm = TRUE)
+          },
           thousands = TRUE,
           at = c(0.5, 0, 1),
           shift = c(-74, -42)
@@ -1457,6 +1481,24 @@ multiple_spectra <- function(
       }
     }
   }
+
+  scored <- vapply(
+    fig$x$data,
+    function(t) !is.null(t$marker$coloraxis),
+    logical(1)
+  )
+  if (any(scored)) {
+    fig$x$layout <- uniscore_scale(
+      fig$x$layout,
+      offset = if (cubic) 8 else 50,
+      show = symbols_show
+    )
+    # The legend names the shapes of the compounds only, not their colours
+    names <- setdiff(peaks_trace_indices(fig) + 1L, which(scored))
+    for (i in names) {
+      fig$x$data[[i]]$marker$color <- font_color
+    }
+  }
   fig
 }
 
@@ -1479,7 +1521,9 @@ unmatched_sample_traces <- function(
   um,
   inv_color,
   time = FALSE,
-  units = NULL
+  units = NULL,
+  # The UniScore of a spectrum
+  score = function(s) NA
 ) {
   if (is.null(unmatched_data) || nrow(unmatched_data) == 0) {
     return(list())
@@ -1543,7 +1587,7 @@ unmatched_sample_traces <- function(
     if (cubic) {
       trace$z <- I(um_lvl$z_pos)
     }
-    traces[[length(traces) + 1]] <- trace
+    traces[[length(traces) + 1]] <- score_trace(trace, score(s), fill = FALSE)
   }
   traces
 }

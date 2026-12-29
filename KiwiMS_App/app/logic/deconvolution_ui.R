@@ -412,15 +412,15 @@ spectrum_settings <- function(ns) {
         choiceValues = list(FALSE, TRUE)
       ),
       input_switch(ns("spectrum_annotation"), "Annotate Mass", TRUE),
-      input_switch(ns("spectrum_symbols"), "Show Symbols", TRUE)
+      input_switch(ns("spectrum_symbols"), "Show peaks", TRUE)
     ),
     # This and the view start by the number of spectra, see refresh_results()
     shiny$div(
       class = "decon-settings-all",
-      input_switch(ns("spectrum_symbols_all"), "Show Symbols")
+      input_switch(ns("spectrum_symbols_all"), "Show peaks")
     ),
     # No effect on the raw m/z view
-    input_switch(ns("spectrum_uniscore"), "Color Peaks by UniScore"),
+    input_switch(ns("spectrum_uniscore"), "Color Peaks by UniScore", TRUE),
     input_switch(ns("spectrum_fit"), "Fit Mass Range", TRUE)
   )
 }
@@ -474,7 +474,12 @@ deconvolution_results_ui <- function(ns, state = NULL) {
             ns,
             "Sample Distribution",
             withWaiter(plotlyOutput(ns("heatmap"), height = "100%")),
-            export = report_toggle(ns, "plate"),
+            settings = shiny$radioButtons(
+              ns("plate_color"),
+              "Tile Color",
+              c("Number of Peaks" = "peaks", "UniScore" = "uniscore")
+            ),
+            export = plot_dl_popover(ns, "plate"),
             help = "well_plate_tooltip_bttn"
           ),
           # The selected sample's metrics, or their mean and SD for "Show All"

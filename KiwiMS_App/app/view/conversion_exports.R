@@ -129,6 +129,7 @@ setup_exports <- function(
         show_mass_diff = !isFALSE(input$sample_view_spectrum_diff),
         show_unmatched = isTRUE(input$sample_view_spectrum_unmatched),
         fit_range = !isFALSE(input$sample_view_spectrum_fit),
+        uniscore = isTRUE(input$sample_view_spectrum_uniscore),
         theme = theme
       )
     },
@@ -226,6 +227,7 @@ setup_exports <- function(
           show_mass_diff = FALSE,
           show_unmatched = isTRUE(input$overview_spectrum_unmatched),
           fit_range = !isFALSE(input$overview_spectrum_fit),
+          uniscore = isTRUE(input$overview_spectrum_uniscore),
           theme = theme
         )
       } else {
@@ -248,6 +250,7 @@ setup_exports <- function(
           legend_show = input$overview_spectrum_legend,
           unmatched_show = isTRUE(input$overview_spectrum_unmatched),
           fit_range = !isFALSE(input$overview_spectrum_fit),
+          uniscore = isTRUE(input$overview_spectrum_uniscore),
           theme = theme
         )
       }

@@ -723,7 +723,7 @@ decon_spectrum_page <- function() {
         "the deconvolution. Without effect on Raw m/z."
       ),
       help_def(
-        "Show Symbols",
+        "Show peaks",
         "Marks the detected peaks with a symbol. Off to begin with for ",
         "\"Show All\" with 10 or more spectra, which they would cover."
       ),
@@ -731,7 +731,9 @@ decon_spectrum_page <- function() {
         "Color Peaks by UniScore",
         "Fills the symbols by the UniScore of their sample, from 0 to 1. ",
         "UniDec rates the deconvolution of a sample as a whole, so all peaks ",
-        "of a spectrum have the same color. Without effect on Raw m/z."
+        "of a spectrum have the same color. Switching it on also shows the ",
+        "peaks. The hover labels always name the score. Without effect on ",
+        "Raw m/z."
       )
     ),
     shiny::p(
@@ -875,13 +877,14 @@ well_plate_page <- function() {
     help_defs(
       help_def(
         "Coloured",
-        "Deconvoluted. The tile shows the number of peaks UniDec detected in ",
-        "the sample; the colour encodes the same count."
+        "Deconvoluted. The colour stands for the number of peaks UniDec ",
+        "detected in the sample or, with Tile Color set to UniScore in the ",
+        "Settings, for the sample's UniScore from 0 to 1."
       ),
       help_def(
         "Number",
-        "The number of peaks detected in the sample, the same count the ",
-        "colour stands for."
+        "The value the colour stands for. On a 384-well plate a UniScore is ",
+        "shown on hover only."
       ),
       help_def(
         "Cross",
@@ -943,7 +946,9 @@ peak_tolerance_page <- function() {
     ),
     help_section(
       "Example",
-      shiny::p("Protein 20,000 Da, compound mass shift 300 Da, tolerance 3 Da:"),
+      shiny::p(
+        "Protein 20,000 Da, compound mass shift 300 Da, tolerance 3 Da:"
+      ),
       help_defs(
         help_def("20,001.2 Da", "Unbound protein (Δ 1.2 Da) ✓"),
         help_def("20,301.8 Da", "Complex, 1 × 300 Da (Δ 1.8 Da) ✓"),
@@ -1418,7 +1423,7 @@ quality_page <- function() {
     help_note(
       "A high Unmatched [%] points at undeclared species, such as a further ",
       "proteoform or adduct, at a Peak Tolerance that is too tight, or at ",
-      "noise picked as peaks. Show Unmatched in the Annotated Spectrum marks ",
+      "noise picked as peaks. Show Unmatched in the Spectrum marks ",
       "these peaks."
     )
   )
@@ -1511,7 +1516,7 @@ compound_distribution_page <- function() {
 
 annotated_spectrum_page <- function() {
   help_modal(
-    "Annotated Spectrum",
+    "Spectrum",
     shiny::p(
       "The deconvoluted spectrum with the assigned peaks marked: diamonds for ",
       "unbound protein species, circles for complexes, coloured like the ",
@@ -1522,6 +1527,12 @@ annotated_spectrum_page <- function() {
       " limits the mass axis to the detected peaks and all other signal of at ",
       "least 5 % of the maximum. Off, it shows the whole mass range of the ",
       "deconvolution."
+    ),
+    shiny::p(
+      shiny::strong("Color Peaks by UniScore"),
+      " fills the symbols by the UniScore of their sample, from 0 to 1, ",
+      "instead of the colours of the other plots. Switching it on also shows ",
+      "the peaks. The hover labels always name the score."
     ),
     help_section(
       "Sample View",
@@ -2518,6 +2529,11 @@ conc_spectra_page <- function() {
         "(Settings) Limits the mass axis to the detected peaks and all other ",
         "signal of at least 5 % of the maximum. Off, it shows the whole mass ",
         "range of the deconvolution."
+      ),
+      help_def(
+        "Color Peaks by UniScore",
+        "(Settings) Fills the symbols by the UniScore of their sample, from 0 ",
+        "to 1."
       )
     )
   )

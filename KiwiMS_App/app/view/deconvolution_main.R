@@ -43,8 +43,8 @@ box::use(
       relayout_spectrum_marks,
       spectrum_plot,
       summarise_decon_metrics,
+      uniscore_bar,
       analysis_name_problem,
-      color_by_uniscore,
       decon_clear_previous,
       decon_exit_failed,
       decon_failed_samples,
@@ -227,6 +227,8 @@ server <- function(
       # peak count of every sample done so far
       plate = NULL,
       peak_counts = data.frame(sample = character(0), n_peaks = integer(0)),
+      # Drawings of the plate; a page reloaded after a run starts from here too
+      heatmap_ready = 0L,
       # Samples drawn by "Show All" once the run is finished
       show_all_samples = character(0),
       # Progress bar title and status icon of a finished run, held back until
@@ -426,7 +428,7 @@ server <- function(
       show_all_store$data <- NULL
     }
 
-    # Cubic/Planar and Show Symbols of "Show All". Few spectra open planar with
+    # Cubic/Planar and Show peaks of "Show All". Few spectra open planar with
     # their peaks marked, many cubic without (refresh_results()); from then on
     # they follow the inputs. Kept here as well, since the inputs take a round
     # trip to the browser, which would draw all spectra twice.
@@ -437,12 +439,32 @@ server <- function(
       input$spectrum_symbols_all,
       show_all_symbols(input$spectrum_symbols_all)
     )
-    # Not read from the input, whose first value would draw the spectrum again
-    uniscore_colors <- shiny$reactiveVal(FALSE)
+    # The same for a single sample
+    sample_symbols <- shiny$reactiveVal(TRUE)
     shiny$observeEvent(
-      input$spectrum_uniscore,
-      uniscore_colors(input$spectrum_uniscore)
+      input$spectrum_symbols,
+      sample_symbols(input$spectrum_symbols)
     )
+    # What the figure on screen shows
+    drawn_symbols <- shiny$reactiveVal(NULL)
+    # Not read from the input, whose first value would draw the spectrum again
+    uniscore_colors <- shiny$reactiveVal(TRUE)
+    shiny$observeEvent(input$spectrum_uniscore, {
+      # Switched on, the colours need the peaks of the current view. Set here,
+      # they come with the redraw for the colours rather than after it.
+      if (isTRUE(input$spectrum_uniscore) && !uniscore_colors()) {
+        all <- is_show_all()
+        symbols <- if (all) show_all_symbols else sample_symbols
+        if (!symbols()) {
+          symbols(TRUE)
+          update_switch(
+            if (all) "spectrum_symbols_all" else "spectrum_symbols",
+            value = TRUE
+          )
+        }
+      }
+      uniscore_colors(input$spectrum_uniscore)
+    })
 
     report_dialog <- report_server(
       input,
@@ -486,9 +508,10 @@ server <- function(
           # As the spectrum card reads them
           view = list(
             labels = !isFALSE(input$spectrum_annotation),
-            symbols = !isFALSE(input$spectrum_symbols),
+            symbols = sample_symbols(),
             symbols_all = show_all_symbols(),
             uniscore = uniscore_colors(),
+            plate = input$plate_color %||% "peaks",
             fit = !isFALSE(input$spectrum_fit)
           )
         )
@@ -1964,6 +1987,10 @@ server <- function(
             shiny$isolate(reactVars$plate),
             if (!is.null(sel) && !is_show_all(sel)) ms_sample_base(sel)
           )
+          # The relayout replaces all shapes, those of the colour key too
+          if (identical(shiny$isolate(input$plate_color), "uniscore")) {
+            shapes <- c(uniscore_bar(offset = 8), shapes)
+          }
 
           delay(400, {
             plotlyProxy("heatmap", session) |>
@@ -2052,28 +2079,28 @@ server <- function(
         summarise_decon_metrics(run_db_path(), samples)
       })
 
-      # Show Symbols is isolated: flipping it toggles the marker traces on the
+      # Show peaks is isolated: flipping it toggles the marker traces on the
       # figure already on screen (observer below) instead of rebuilding it.
       # Read here, a rebuild for any other reason starts from the current view.
       # Each view has a switch of its own: a single sample shows its peaks
       # unless switched off, "Show All" by default only for few spectra.
       show_peak_symbols <- function(all = FALSE) {
         shiny$isolate(
-          if (all) {
-            show_all_symbols()
-          } else {
-            !isFALSE(input$spectrum_symbols)
-          }
+          if (all) show_all_symbols() else sample_symbols()
         )
       }
 
       # The peak markers are the figure's only marker traces (the lines are
-      # "lines"), single sample and "Show All" alike
+      # "lines"), single sample and "Show All" alike. After the outputs
+      # (priority), so a figure just redrawn with them is left alone.
       set_run_observer(
         "spectrum_symbols",
         shiny$observeEvent(
-          list(input$spectrum_symbols, show_all_symbols()),
+          list(sample_symbols(), show_all_symbols()),
           {
+            show <- show_peak_symbols(is_show_all())
+            shiny$req(!identical(show, drawn_symbols()))
+            drawn_symbols(show)
             runjs(sprintf(
               paste0(
                 "var gd = document.getElementById('%s');",
@@ -2082,14 +2109,15 @@ server <- function(
                 "  gd.data.forEach(function(t, i) {",
                 "    if (t.mode === 'markers') idx.push(i);",
                 "  });",
-                "  if (idx.length) Plotly.restyle(gd, {visible: %s}, idx);",
+                "  if (idx.length) kiwiShowPeakSymbols(gd, idx.map(function() { return %s; }), idx);",
                 "}"
               ),
               ns("spectrum"),
-              tolower(show_peak_symbols(is_show_all()))
+              tolower(show)
             ))
           },
-          ignoreInit = TRUE
+          ignoreInit = TRUE,
+          priority = -1
         )
       )
 
@@ -2155,20 +2183,28 @@ server <- function(
           symbols_show = show_peak_symbols(all = TRUE),
           fit_range = fit_mass_range(),
           theme = theme,
-          plot_data = data
+          plot_data = data,
+          uniscore = uniscore_colors()
         )
-        if (uniscore_colors()) {
-          plot$x <- color_by_uniscore(
-            plot$x,
-            vapply(data, function(d) d$uniscore %||% NA_real_, numeric(1))
-          )
-        }
 
         # Plotly's default margins are for axes outside the plot area, which a
         # 3D scene draws inside its own. The browser sets how close the camera
         # gets, from the size of the card (static/js/deconvolution.js).
         if (!is.null(plot$x$layout$scene)) {
-          plot$x$layout$margin <- list(t = 10, r = 10, b = 10, l = 10)
+          plot$x$layout$margin <- list(
+            t = 10,
+            r = 10,
+            # With the key of the UniScore colours, while it is shown
+            b = if (show_peak_symbols(all = TRUE)) {
+              plot$x$layout$meta$key_margin$shown %||% 10
+            } else {
+              10
+            },
+            l = 10
+          )
+          if (!is.null(plot$x$layout$meta$key_margin)) {
+            plot$x$layout$meta$key_margin$hidden <- 10
+          }
           plot$x$layout$meta$fit_scene <- TRUE
         }
         plot
@@ -2266,6 +2302,7 @@ server <- function(
             show_mass_diff = FALSE,
             show_peak_symbols = show_peak_symbols(),
             fit_range = fit_mass_range(),
+            uniscore = !is_raw_toggle && uniscore_colors(),
             theme = theme
           )
         } else if (dir.exists(result_dir)) {
@@ -2280,10 +2317,6 @@ server <- function(
           )
         }
 
-        # The raw m/z view has no peaks
-        if (!is_raw_toggle && !is.null(plot) && uniscore_colors()) {
-          plot$x <- color_by_uniscore(plot$x, plot_data$uniscore)
-        }
         plot
       }
 
@@ -2324,6 +2357,7 @@ server <- function(
         spectrum_busy(block = TRUE)
 
         spectrum <- build_spectrum()
+        drawn_symbols(show_peak_symbols(is_show_all()))
         spectrum_ready(TRUE)
         if (!is.null(spectrum)) {
           return(spectrum)
@@ -2388,11 +2422,14 @@ server <- function(
       }
 
       # A failed sample draws no spectrum that would lift the block
-      set_run_observer("failed_unblock", shiny$observe({
-        if (!is.null(current_failed_selection())) {
-          spectrum_busy(FALSE)
-        }
-      }))
+      set_run_observer(
+        "failed_unblock",
+        shiny$observe({
+          if (!is.null(current_failed_selection())) {
+            spectrum_busy(FALSE)
+          }
+        })
+      )
 
       #### Spectrum card: plot, or the failure message in its place ----
       # A failed sample's plotlyOutput is never mounted at all (rather than
@@ -2446,6 +2483,33 @@ server <- function(
       # Drawn once the first sample is done or failed, and redrawn as samples
       # finish (peak counts) or fail (crosses). An all-pending plate has
       # nothing to show or click on.
+      build_plate <- function(theme = "light") {
+        plate_heatmap(
+          reactVars$plate,
+          peak_counts = reactVars$peak_counts,
+          failed = reactVars$failed_samples,
+          theme = theme,
+          source = "decon_plate",
+          color_by = input$plate_color %||% "peaks"
+        )
+      }
+
+      setup_plot_dl(
+        input,
+        output,
+        session,
+        "plate",
+        plot_id = "heatmap",
+        build_fn = function(theme) {
+          shiny$req(plate_shown())
+          build_plate(theme)
+        },
+        filename_fn = function() {
+          paste0(get_session_prefix(), "_Sample_Distribution")
+        },
+        available_fn = plate_shown
+      )
+
       output$heatmap <- renderPlotly({
         plate <- reactVars$plate
         shiny$req(
@@ -2456,12 +2520,7 @@ server <- function(
         waiter_show(id = ns("heatmap"), html = spin_wave())
         on.exit(waiter_hide(id = ns("heatmap")))
 
-        heatmap <- plate_heatmap(
-          plate,
-          peak_counts = reactVars$peak_counts,
-          failed = reactVars$failed_samples,
-          source = "decon_plate"
-        ) |>
+        heatmap <- build_plate() |>
           event_register("plotly_click")
 
         # Signal the highlight observer to re-apply the selection frame, and

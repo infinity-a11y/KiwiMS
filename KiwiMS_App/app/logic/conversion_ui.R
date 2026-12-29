@@ -99,6 +99,9 @@ choice_buttons <- function(id, label, choices, selected = NULL) {
   )
 }
 
+# The peaks of a Spectrum card by UniScore rather than by compound or sample
+uniscore_switch <- function(id) input_switch(id, "Color Peaks by UniScore")
+
 # Individual samples or their means, for a binding curve
 points_choice <- function(id) {
   choice_buttons(
@@ -200,7 +203,8 @@ kinact_ki_concentrations_panel <- function(
         help = "mass_spectra_tooltip_bttn",
         settings = shiny::tagList(
           choice_buttons(ns("conc_tab_kind"), "View", c("Cubic", "Planar")),
-          input_switch(ns("conc_tab_fit"), "Fit Mass Range", TRUE)
+          input_switch(ns("conc_tab_fit"), "Fit Mass Range", TRUE),
+          uniscore_switch(ns("conc_tab_uniscore"))
         )
       ),
       plot_card(
@@ -781,7 +785,7 @@ overview_results_panel <- function(
       ),
       result_card(
         ns,
-        "Annotated Spectrum",
+        "Spectrum",
         shiny::uiOutput(ns("overview_spectrum_container"), fill = TRUE),
         help = "annotated_spectrum_tooltip_bttn",
         settings = shiny::tagList(
@@ -799,9 +803,10 @@ overview_results_panel <- function(
           ),
           input_switch(
             ns("overview_spectrum_symbols"),
-            "Show Symbols",
+            "Show peaks",
             symbols_show
           ),
+          uniscore_switch(ns("overview_spectrum_uniscore")),
           input_switch(ns("overview_spectrum_unmatched"), "Show Unmatched"),
           input_switch(ns("overview_spectrum_legend"), "Show Legend", TRUE)
         ),
@@ -929,7 +934,7 @@ binding_results_ui <- function(
         ),
         plot_card(
           ns,
-          "Annotated Spectrum",
+          "Spectrum",
           "samples_annotated_spectrum",
           export = "samples_spectrum",
           report = shiny::uiOutput(ns("sample_report_toggle"), inline = TRUE),
@@ -949,6 +954,7 @@ binding_results_ui <- function(
               ns("sample_view_spectrum_annotation"),
               "Annotate Mass"
             ),
+            uniscore_switch(ns("sample_view_spectrum_uniscore")),
             input_switch(ns("sample_view_spectrum_unmatched"), "Show Unmatched")
           )
         )

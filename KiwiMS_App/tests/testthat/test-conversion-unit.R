@@ -2084,6 +2084,37 @@ test_that("the time view takes times from the sample table and keeps replicates 
   between <- abs(mean(z[3:4]) - mean(z[1:2]))
   expect_gt(within, 0)
   expect_lt(within, between / 2)
+
+  # Each replicate by its own UniScore, although two share a time point
+  scored <- Map(function(d, u) c(d, uniscore = u), plot_data, c(.1, .2, .3, NA))
+  fig <- multiple_spectra(
+    NULL, samples, cubic = TRUE, time = TRUE,
+    hits_summary = hits, units = units, plot_data = scored, uniscore = TRUE
+  )
+  shown <- Filter(function(t) !is.null(t$marker$coloraxis), fig$x$data)
+  expect_setequal(vapply(shown, function(t) as.numeric(t$marker$color), 0), c(.1, .2, .3))
+  expect_equal(fig$x$layout$coloraxis$cmax, 1)
+  expect_true(all(vapply(fig$x$layout$shapes, `[[`, NA, "visible")))
+  # The hover names the score without the colours too
+  fig <- multiple_spectra(
+    NULL, samples, cubic = TRUE, time = TRUE,
+    hits_summary = hits, units = units, plot_data = scored
+  )
+  # On the peaks as on the lines, which are hovered with the peaks hidden
+  for (label in c("text", "hovertemplate")) {
+    hovers <- unlist(lapply(fig$x$data, `[[`, label))
+    expect_setequal(
+      regmatches(hovers, regexpr("UniScore: [0-9.]+", hovers)),
+      paste("UniScore:", c("0.10", "0.20", "0.30"))
+    )
+  }
+  expect_null(fig$x$layout$coloraxis)
+  # Without the symbols there is nothing the key explains
+  fig <- multiple_spectra(
+    NULL, samples, cubic = TRUE, time = TRUE, symbols_show = FALSE,
+    hits_summary = hits, units = units, plot_data = scored, uniscore = TRUE
+  )
+  expect_false(any(vapply(fig$x$layout$shapes, `[[`, NA, "visible")))
 })
 
 test_that("spectra without any assigned peak are drawn", {

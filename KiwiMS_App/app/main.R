@@ -1013,6 +1013,34 @@ ui <- function(id) {
         return Plotly.relayout(div, update);
       }
 
+      // Moves the key of the UniScore colours (uniscore_scale() in R) from the
+      // bottom of the canvas up to the drawn scene, centred under it
+      function kiwiPlaceScoreKey(div, box) {
+        var full = div._fullLayout, size = full._size, update = {};
+        if (!box) return Promise.resolve();
+        var up = Math.max(0, full.height - size.b - box.bottom);
+        // Its half width with some room, off the tick at its end (112 px at
+        // the size on screen): the scene may sit beside the canvas' centre
+        var reach = 1.15 * Math.max.apply(null, [0].concat(
+          (full.annotations || []).map(function(a) {
+            return a.name === 'kiwims-uniscore' ? a.xshift : 0;
+          })));
+        var x = Math.min(full.width - reach, Math.max(reach, (box.left + box.right) / 2));
+        x = (x - size.l) / size.w;
+        (full.annotations || []).forEach(function(a, i) {
+          if (a.name !== 'kiwims-uniscore') return;
+          update['annotations[' + i + '].x'] = x;
+          update['annotations[' + i + '].yshift'] = a.yshift + up;
+        });
+        (full.shapes || []).forEach(function(s, i) {
+          if (s.name !== 'kiwims-uniscore') return;
+          update['shapes[' + i + '].xanchor'] = x;
+          update['shapes[' + i + '].y0'] = s.y0 + up;
+          update['shapes[' + i + '].y1'] = s.y1 + up;
+        });
+        return Object.keys(update).length ? Plotly.relayout(div, update) : Promise.resolve();
+      }
+
       // The part of the canvas to keep: the drawn scene and the legend, with
       // `pad` pixels all round, in the div's own pixels.
       function kiwiCubicCrop(div, box, pad) {
@@ -1036,7 +1064,7 @@ ui <- function(id) {
           div.querySelectorAll('.infolayer g.annotation[data-index]'),
           function(node) {
             var ann = annotations[+node.getAttribute('data-index')];
-            if (ann && ann.name === 'kiwims-axis-key')
+            if (ann && (ann.name === 'kiwims-axis-key' || ann.name === 'kiwims-uniscore'))
               include(node);
           });
         var x = Math.max(0, Math.floor(l - pad));
@@ -1281,6 +1309,8 @@ ui <- function(id) {
                 typeof trace.legendgrouptitle.font.size === 'number')
               trace.legendgrouptitle.font.size = Math.round(trace.legendgrouptitle.font.size * contextScale);
             if (trace.colorbar) {
+              if (typeof trace.colorbar.thickness === 'number')
+                trace.colorbar.thickness = Math.round(trace.colorbar.thickness * contextScale);
               if (trace.colorbar.title && trace.colorbar.title.font &&
                   typeof trace.colorbar.title.font.size === 'number')
                 trace.colorbar.title.font.size = Math.round(trace.colorbar.title.font.size * contextScale);
@@ -1294,6 +1324,28 @@ ui <- function(id) {
                 fig.layout.margin[side] = Math.round(fig.layout.margin[side] * contextScale);
             });
           }
+          fig.data.forEach(function(trace) {
+            var m = fig.layout.margin || {};
+            var plotW = q.width - (m.l || 0) - (m.r || 0);
+            var plotH = q.height - (m.t || 0) - (m.b || 0);
+            // The well states of a plate stay clear of its thicker colorbar
+            var bar = trace.colorbar, states = fig.layout.legend2;
+            if (trace.showscale && bar && bar.orientation === 'h' && states && states.y < 0)
+              states.y = Math.min(states.y, bar.y -
+                (bar.thickness + 1.8 * ((bar.tickfont || {}).size || 12)) / plotH);
+            // Text written on the tiles stays inside them
+            if (trace.type === 'heatmap' && trace.texttemplate === '%{text}' &&
+                trace.textfont && Array.isArray(trace.text) && Array.isArray(trace.z)) {
+              var longest = Math.max.apply(null, trace.text.map(function(row) {
+                return Math.max.apply(null, [].concat(row).map(function(t) {
+                  return String(t == null ? '' : t).length;
+                }));
+              }));
+              var tile = Math.min(plotW / trace.z[0].length, plotH / trace.z.length);
+              trace.textfont.size = Math.min(
+                trace.textfont.size, Math.floor(1.3 * tile / Math.max(longest, 2)));
+            }
+          });
           // Shapes carry a `width`, not a `size`, so the font walk above never
           // reached them: the single spectrum draws its mass-difference
           // connectors and its peak leader lines as layout shapes, and they
@@ -1417,7 +1469,9 @@ ui <- function(id) {
           // grow them itself: moving a legend taller than the canvas made it
           // push the bottom margin out, which shrank the scene after it had
           // been fitted.
-          fig.layout.margin = { l: 0, r: 0, t: 0, b: 0, pad: 0, autoexpand: false };
+          // Only the key of the UniScore colours keeps its row at the bottom.
+          var keyRoom = fig.layout.coloraxis ? (fig.layout.margin || {}).b || 0 : 0;
+          fig.layout.margin = { l: 0, r: 0, t: 0, b: keyRoom, pad: 0, autoexpand: false };
           // The scene reaches the file as a raster of its WebGL canvas, which
           // is drawn at the screen's pixel ratio - upscaled, and soft, in an
           // export at twice that. Draw it at the export's own scale instead,
@@ -1483,6 +1537,8 @@ ui <- function(id) {
             return kiwiFitCubic(div).then(function(box) {
               sceneBox = box;
               return kiwiPlaceAxisKey(div, sceneBox, kiwiLegendSafetyPad(div));
+            }).then(function() {
+              return kiwiPlaceScoreKey(div, sceneBox);
             }).then(function() {
               kiwiScaleLegendSymbols(div, legendSymbolScale);
               kiwiFitLegendClip(div);

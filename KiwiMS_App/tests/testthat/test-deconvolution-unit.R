@@ -34,9 +34,11 @@ box::use(
     parse_wells,
     read_decon_metrics,
     read_decon_peak_counts,
+    sample_uniscore,
     spectrum_focus_range,
     spectrum_plot,
-    summarise_decon_metrics
+    summarise_decon_metrics,
+    unmatched_trace_tag
   ],
   app/logic/deconvolution_ui[deconv_param_defaults, deconv_param_settings],
   app/logic/user_settings[read_user_settings],
@@ -646,6 +648,8 @@ test_that("spectrum_plot can build its peak markers hidden", {
 
   expect_length(markers(TRUE), 1)
   # Still built, so the figure on screen can show them again
+  # With labels of their own, not the template of the line
+  expect_null(markers(TRUE)[[1]]$hovertemplate)
   hidden <- markers(FALSE)
   expect_length(hidden, 1)
   expect_false(isTRUE(hidden[[1]]$visible))
@@ -1052,20 +1056,73 @@ fake_process <- function(alive = FALSE, status = 0L) {
   list(is_alive = function() alive, get_exit_status = function() status)
 }
 
-test_that("markers are filled by the UniScore of their sample", {
-  marker <- function(sample) {
-    list(mode = "markers", x = 1:2, legendgroup = sample, text = c("a", "b"),
-      marker = list(color = "red"))
+test_that("peak markers are filled by the UniScore, unmatched ones not", {
+  marker <- function(meta) {
+    list(
+      mode = "markers",
+      x = 1:2,
+      text = c("a", "b"),
+      meta = meta,
+      marker = list(color = "red")
+    )
   }
-  x <- list(data = list(list(mode = "lines"), marker("A"), marker("B")))
-  res <- color_by_uniscore(x, c(B = NA, A = 0.4))
-  expect_equal(res$data[[1]], x$data[[1]])
+  x <- list(
+    data = list(
+      list(mode = "lines", hovertemplate = "Mass: %{x}<extra></extra>"),
+      marker(NULL),
+      marker(unmatched_trace_tag)
+    )
+  )
+  res <- color_by_uniscore(x, 0.4)
+  expect_equal(
+    res$data[[1]]$hovertemplate,
+    "Mass: %{x}<br>UniScore: 0.40<extra></extra>"
+  )
+  # Unmatched peaks name the score only
+  expect_equal(res$data[[3]]$marker, x$data[[3]]$marker)
+  expect_match(res$data[[3]]$text, "UniScore: 0.40", all = TRUE)
+  # So do all peaks without the colours, and there is no key
+  plain <- color_by_uniscore(x, 0.4, fill = FALSE)
+  expect_equal(plain$data[[2]]$marker, x$data[[2]]$marker)
+  expect_match(plain$data[[2]]$text, "UniScore: 0.40", all = TRUE)
+  expect_null(plain$layout)
   expect_equal(as.numeric(res$data[[2]]$marker$color), c(0.4, 0.4))
-  expect_equal(res$data[[3]], x$data[[3]])
   expect_equal(res$layout$coloraxis$cmax, 1)
-  # One score for a single spectrum; no score, no change
-  expect_equal(as.numeric(color_by_uniscore(x, 0.7)$data[[3]]$marker$color), c(0.7, 0.7))
+  # The key is shown with the markers only
+  key <- function(x) {
+    layout <- color_by_uniscore(x, 0.4)$layout
+    vapply(c(layout$shapes, layout$annotations), `[[`, NA, "visible")
+  }
+  expect_true(all(key(x)))
+  x$data[[2]]$visible <- FALSE
+  expect_false(any(key(x)))
+  # No score, no change
   expect_equal(color_by_uniscore(x, NULL), x)
+  expect_equal(color_by_uniscore(x, NA_real_), x)
+
+  fit <- data.frame(Key = c("error", "uniscore"), Value = c(3, 0.8))
+  expect_equal(sample_uniscore(list(error = fit)), 0.8)
+  expect_true(is.na(sample_uniscore(list(error = data.frame()))))
+  expect_true(is.na(sample_uniscore(list())))
+})
+
+test_that("the plate is coloured by peaks or by UniScore", {
+  plate <- plate_layout(c("s1", "s2"), NULL)
+  counts <- data.frame(
+    sample = c("s1", "s2"),
+    n_peaks = c(3L, 1L),
+    uniscore = c(0.42, NA)
+  )
+  z <- function(...) {
+    built <- plotly::plotly_build(plate_heatmap(plate, counts, ...))
+    values <- unlist(built$x$data[[2]]$z)
+    list(values = values[!is.na(values)], axis = built$x$layout$coloraxis)
+  }
+  expect_setequal(z()$values, c(3, 1))
+  expect_null(z()$axis)
+  score <- z(color_by = "uniscore")
+  expect_equal(score$values, 0.42)
+  expect_equal(c(score$axis$cmin, score$axis$cmax), c(0, 1))
 })
 
 test_that("Show All opens planar with symbols below 10 spectra", {
@@ -1093,6 +1150,34 @@ test_that("Show All opens planar with symbols below 10 spectra", {
       expect_equal(show_all_symbols(), n >= 10)
     })
   }
+})
+
+test_that("switching the UniScore colours on shows the peaks", {
+  with_decon_server(dir = withr::local_tempdir(), {
+    for (all in c(TRUE, FALSE)) {
+      result_files_sel(if (all) show_all_value else "S1")
+      symbols <- if (all) show_all_symbols else sample_symbols
+      other <- if (all) sample_symbols else show_all_symbols
+      session$setInputs(
+        spectrum_symbols = FALSE,
+        spectrum_symbols_all = FALSE,
+        spectrum_uniscore = FALSE
+      )
+      expect_false(symbols())
+      session$setInputs(spectrum_uniscore = TRUE)
+      expect_true(symbols())
+      # The other view keeps its choice, and the peaks can be hidden again
+      expect_false(other())
+      session$setInputs(spectrum_symbols = FALSE, spectrum_symbols_all = FALSE)
+      expect_false(symbols())
+    }
+  })
+  # The first value of the switch leaves the default of many spectra alone
+  with_decon_server(dir = withr::local_tempdir(), {
+    result_files_sel(show_all_value)
+    session$setInputs(spectrum_symbols_all = FALSE, spectrum_uniscore = TRUE)
+    expect_false(show_all_symbols())
+  })
 })
 
 test_that("Start needs a valid database name, and shows the one it will use", {
