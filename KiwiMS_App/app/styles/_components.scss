@@ -503,11 +503,42 @@ code {
   background: none !important; // set inline by plotly
 }
 
+// The buttons are centered in their panel: plotly pads its left side only and
+// moves the icons down
 .js-plotly-plot .plotly .modebar-group {
+  padding-inline: 4px !important;
   background: rgb(0 0 0 / 50%) !important; // set by a <style> of the plot
+
+  .modebar-btn {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .modebar-btn svg {
+    top: 0 !important;
+  }
 
   .modebar-btn .icon path {
     fill: rgb(255 255 255 / 75%) !important; // likewise
+  }
+
+  // Ends inside the plot: past its edge, the card gets scrollbars and the plot
+  // resizes under the cursor
+  .modebar-btn::after {
+    margin-right: 0 !important;
+  }
+}
+
+// No plotly logo, no zoom and selection modes, and no download button: the cards
+// have an export of their own
+.js-plotly-plot .plotly {
+  .modebar-group:has(> .plotlyjsicon),
+  .modebar-group:has(> [data-title^="Download plot"]:only-child),
+  .modebar-btn[data-title^="Download plot"],
+  .modebar-btn[data-title="Zoom"],
+  .modebar-btn[data-title="Box Select"],
+  .modebar-btn[data-title="Lasso Select"] {
+    display: none !important;
   }
 }
 

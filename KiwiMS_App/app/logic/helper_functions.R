@@ -1243,6 +1243,40 @@ fill_sample_cells <- function(tbl, config) {
   list(table = tbl, filled = filled)
 }
 
+# The toast of Magic Fill: what is left to do first, then what was done.
+# `todo` has the hints of each table that could not be saved, by its name, and
+# `done` the lines on what was filled; `check` marks a hint on a contradiction.
+# NULL when there is nothing to report.
+#' @export
+magic_fill_toast <- function(
+  todo = list(),
+  done = character(0),
+  saved = character(0),
+  check = FALSE
+) {
+  if (length(saved)) {
+    done <- c(done, paste("Saved:", paste(saved, collapse = ", ")))
+  }
+  if (!length(todo) && !length(done)) {
+    return(NULL)
+  }
+  hints <- unlist(lapply(names(todo), function(tab) {
+    paste0(if (length(todo) > 1) paste0(tab, ": "), todo[[tab]])
+  }))
+  list(
+    title = if (length(todo)) {
+      paste(sub(", ([^,]+)$", " and \\1", toString(names(todo))), "not saved yet")
+    } else {
+      "Magic Fill complete"
+    },
+    text = paste(
+      c(hints, if (length(hints) && length(done)) "", done),
+      collapse = "\n"
+    ),
+    type = if (check) "warning" else if (length(todo)) "info" else "success"
+  )
+}
+
 # Samples of the table `tbl` whose protein or compounds are others than in
 # `config`, the same table with the values of the config. The order of the
 # compounds does not matter, and what the config leaves out is no difference.

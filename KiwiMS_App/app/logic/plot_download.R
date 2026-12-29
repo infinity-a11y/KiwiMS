@@ -15,7 +15,7 @@ box::use(
     setColWidths,
     writeData
   ],
-  plotly[as_widget, layout, plotly_build, plotly_json],
+  plotly[as_widget, config, layout, plotly_build, plotly_json],
   shiny,
   shinyWidgets[show_toast],
 )
@@ -523,7 +523,11 @@ setup_plot_dl <- function(
       # the figure, once on the page behind it, so the two cannot disagree.
       background <- export_bg_color(dl_theme(), transparent = FALSE)
       p <- plotly_build(
-        layout(p, paper_bgcolor = background, plot_bgcolor = background)
+        layout(p, paper_bgcolor = background, plot_bgcolor = background) |>
+          config(
+            displaylogo = FALSE,
+            modeBarButtonsToRemove = c("zoom2d", "zoom3d", "select2d", "lasso2d")
+          )
       )
       p$x$data <- svg_traces(p$x$data)
       # save_widget_selfcontained() throws rather than write a half-inlined

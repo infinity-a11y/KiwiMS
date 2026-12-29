@@ -95,6 +95,7 @@ box::use(
     config_units,
     fill_declaration_table,
     config_mismatches,
+    magic_fill_toast,
     fill_sample_cells,
     match_declared_in_sample,
     normalize_config_units,
@@ -2996,4 +2997,39 @@ test_that("the config fills the empty cells of the samples table only", {
   expect_equal(res$table$Concentration, c(0, 5, 2))
   expect_equal(res$table$Time, c(3, 4, NA))
   expect_length(fill_sample_cells(res$table, config)$filled, 0)
+})
+
+test_that("the Magic Fill toast names what is left to do first", {
+  expect_null(magic_fill_toast())
+
+  toast <- magic_fill_toast(
+    list(Samples = "Select the concentration and time unit"),
+    "Samples filled from the config: concentration, time",
+    c("Proteins", "Compounds")
+  )
+  expect_equal(toast$title, "Samples not saved yet")
+  expect_equal(toast$type, "info")
+  expect_equal(toast$text, paste(
+    "Select the concentration and time unit",
+    "",
+    "Samples filled from the config: concentration, time",
+    "Saved: Proteins, Compounds",
+    sep = "\n"
+  ))
+
+  # Several tables: each hint says which one it is about
+  toast <- magic_fill_toast(list(
+    Proteins = "Enter names and masses",
+    Samples = "Save Proteins first"
+  ))
+  expect_equal(toast$title, "Proteins and Samples not saved yet")
+  expect_equal(
+    toast$text,
+    "Proteins: Enter names and masses\nSamples: Save Proteins first"
+  )
+
+  toast <- magic_fill_toast(saved = "Samples")
+  expect_equal(toast$title, "Magic Fill complete")
+  expect_equal(toast$type, "success")
+  expect_equal(magic_fill_toast(list(Samples = "x"), check = TRUE)$type, "warning")
 })

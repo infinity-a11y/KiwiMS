@@ -1782,7 +1782,6 @@ batch_plate_heatmap <- function(
       displayModeBar = "hover",
       scrollZoom = FALSE,
       modeBarButtons = list(list(
-        "zoom2d",
         "toImage",
         "autoScale2d",
         "resetScale2d",

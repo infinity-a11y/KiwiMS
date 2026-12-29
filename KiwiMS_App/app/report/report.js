@@ -25,7 +25,7 @@
       el._drawn = Plotly.newPlot(el, el._fig.data, el._fig.layout, {
         responsive: !size,
         displaylogo: false,
-        modeBarButtonsToRemove: ['select2d', 'lasso2d', 'hoverClosest3d', 'tableRotation']
+        modeBarButtonsToRemove: ['zoom2d', 'zoom3d', 'select2d', 'lasso2d', 'hoverClosest3d', 'tableRotation']
       });
       grow(el, size);
       settle(el);

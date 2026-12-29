@@ -1989,21 +1989,18 @@ table_observe <- function(
 
   # If table non-empty check for correctness
   if (nrow(table) < 1) {
-    table_info(
-      output,
-      tab,
-      if (tab == "samples") {
-        "Add deconvoluted samples"
-      } else {
-        "Enter names and masses"
-      }
-    )
+    hint <- if (tab == "samples") {
+      "Add deconvoluted samples"
+    } else {
+      "Enter names and masses"
+    }
+    table_info(output, tab, hint)
 
     # Disable confirm button
     shinyjs::disable(paste0("confirm_", tab))
 
-    # Set status variable to FALSE
-    table_status <- FALSE
+    # Set status variable to FALSE, with the reason
+    table_status <- structure(FALSE, reason = hint)
   } else {
     # Validate correct input
     if (tab == "samples") {
@@ -2060,8 +2057,8 @@ table_observe <- function(
       # Disable confirm button
       shinyjs::disable(paste0("confirm_", tab))
 
-      # Set status variable to FALSE
-      table_status <- FALSE
+      # Set status variable to FALSE, with the reason
+      table_status <- structure(FALSE, reason = as.character(table_check))
     }
   }
 

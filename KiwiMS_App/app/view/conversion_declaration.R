@@ -45,6 +45,7 @@ box::use(
       fill_declaration_table,
       config_mismatches,
       fill_sample_cells,
+      magic_fill_toast,
       match_declared_in_sample,
     ],
   app / logic / ui_components[help_button, status_line],
@@ -1010,10 +1011,20 @@ declaration_server <- function(
   # The samples table as it is saved, NULL when it may not be
   checked_sample_table <- function() {
     table <- sample_table_data()
-    valid <- isFALSE(declaration_vars$protein_table_active) &&
-      isFALSE(declaration_vars$compound_table_active) &&
-      !is.null(table) &&
+    open <- c(
+      if (!isFALSE(declaration_vars$protein_table_active)) "Proteins",
+      if (!isFALSE(declaration_vars$compound_table_active)) "Compounds"
+    )
+    valid <- if (length(open)) {
+      structure(
+        FALSE,
+        reason = paste("Save", paste(open, collapse = " and "), "first")
+      )
+    } else if (is.null(table)) {
+      FALSE
+    } else {
       observe_sample_table(clean_sample_table(table))
+    }
     declaration_vars$sample_table_status <- valid
     if (valid) table
   }
@@ -1203,12 +1214,16 @@ declaration_server <- function(
         declaration_vars$compound_table_disabled <- FALSE
         compound_table_trigger(compound_table_trigger() + 1)
       }
-      notes <- c(notes, paste0(
-        length(res$filled), " ", tolower(type), "(s): ",
+      n <- length(res$filled)
+      write_log(paste0(
+        "Magic Fill: ", tolower(type), "s from config: ",
         paste(res$filled, collapse = ", ")
       ))
+      notes <- c(notes, paste0(n, " ", tolower(type), if (n > 1) "s"))
     }
-    notes
+    if (length(notes)) {
+      paste("Added from the config:", paste(notes, collapse = ", "))
+    }
   }
 
   fill_samples_from_config <- function() {
@@ -1226,7 +1241,9 @@ declaration_server <- function(
     if (any(c("Concentration", "Time") %in% res$filled)) {
       switch_on_kinetics(cfg)
     }
-    paste0("samples from config: ", paste(res$filled, collapse = ", "))
+    # Compound 1 to 5 are one thing to the user
+    columns <- unique(sub("^compound \\d$", "compounds", tolower(res$filled)))
+    paste("Samples filled from the config:", paste(columns, collapse = ", "))
   }
 
   fill_samples_from_names <- function() {
@@ -1280,9 +1297,12 @@ declaration_server <- function(
     }
     sample_table_data(tbl)
     sample_table_trigger(sample_table_trigger() + 1)
-    paste0(
-      "from sample names: ", n_prot, " protein and ", n_cmp,
-      " compound cell(s)"
+    count <- function(n, what) {
+      if (n > 0L) paste0(n, " ", what, if (n > 1L) "s")
+    }
+    paste(
+      "Samples filled from their names:",
+      paste(c(count(n_prot, "protein"), count(n_cmp, "compound")), collapse = ", ")
     )
   }
 
@@ -1292,7 +1312,9 @@ declaration_server <- function(
       shiny::req(conversion_sidebar_vars$magic_fill_clicked() > 0)
       notes <- fill_declarations_from_config()
       saved <- character(0)
-      unsaved <- character(0)
+      # Hints of the tables that could not be saved
+      todo <- list()
+      mismatches <- NULL
 
       # Saving a declaration rebuilds the samples table, so it comes first
       for (type in c("Protein", "Compound")) {
@@ -1309,7 +1331,10 @@ declaration_server <- function(
           save_declaration_table(type, table, toast = FALSE)
           saved <- c(saved, paste0(type, "s"))
         } else {
-          unsaved <- c(unsaved, paste0(type, "s"))
+          todo[[paste0(type, "s")]] <- attr(
+            declaration_vars[[paste0(tolower(type), "_table_status")]],
+            "reason"
+          )
         }
       }
 
@@ -1321,42 +1346,41 @@ declaration_server <- function(
         # The only protein or compound declared is filled into every sample. A
         # config that names another one is not overruled by that unseen.
         cfg <- config_file()
-        mismatches <- if (!is.null(cfg)) {
+        if (!is.null(cfg)) {
           included <- samples[sample_inclusion(samples), , drop = FALSE]
-          config_mismatches(included, apply_config_autofill(included, cfg))
+          mismatches <- config_mismatches(included, apply_config_autofill(included, cfg))
         }
         checked <- checked_sample_table()
         if (!is.null(checked) && !length(mismatches)) {
           save_sample_table(checked, toast = FALSE)
           saved <- c(saved, "Samples")
         } else {
-          unsaved <- c(unsaved, "Samples")
-          if (length(units_missing)) {
-            notes <- c(notes, paste(
-              "Select the", paste(units_missing, collapse = " and "), "unit"
-            ))
-          }
-          if (length(mismatches)) {
-            notes <- c(notes, paste0(
-              length(mismatches),
-              " sample(s) with another protein or compound than in the ",
-              "config: check, then Save"
-            ))
-          }
+          # The check stops at the first problem, the units are its last one
+          n <- length(mismatches)
+          todo$Samples <- unique(c(
+            attr(declaration_vars$sample_table_status, "reason"),
+            if (length(units_missing)) {
+              paste(
+                "Select the", paste(units_missing, collapse = " and "), "unit"
+              )
+            },
+            if (n) {
+              paste0(
+                n, if (n == 1) " sample differs" else " samples differ",
+                " from the config in protein or compound: check, then save"
+              )
+            }
+          ))
         }
       }
 
-      if (length(saved)) {
-        notes <- c(notes, paste("Saved:", paste(saved, collapse = ", ")))
-      }
-      if (length(unsaved)) {
-        notes <- c(notes, paste(
-          "Not saved yet:", paste(unsaved, collapse = ", ")
-        ))
-      }
-      if (length(notes) == 0) {
+      toast <- magic_fill_toast(
+        todo, notes, saved,
+        check = length(mismatches) > 0
+      )
+      if (is.null(toast)) {
         shinyWidgets::show_toast(
-          title = "Nothing left to fill.",
+          title = "Nothing left to fill",
           text = NULL,
           type = "info",
           timer = 4000,
@@ -1364,12 +1388,15 @@ declaration_server <- function(
         )
       } else {
         show_open_tab()
-        write_log(paste("Magic fill:", paste(notes, collapse = "; ")))
+        write_log(paste0(
+          "Magic Fill: ", toast$title, "; ", gsub("\n+", "; ", toast$text)
+        ))
         shinyWidgets::show_toast(
-          title = "Magic fill",
-          text = paste(notes, collapse = "\n"),
-          type = if (length(unsaved)) "warning" else "success",
-          timer = 6000,
+          title = toast$title,
+          text = toast$text,
+          type = toast$type,
+          # Longer with something left to do
+          timer = if (length(todo)) 10000 else 6000,
           timerProgressBar = TRUE
         )
       }
