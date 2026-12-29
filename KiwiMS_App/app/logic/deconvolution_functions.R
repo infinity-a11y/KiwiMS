@@ -3959,12 +3959,9 @@ add_side_tables <- function(plot, blocks, theme = "light") {
     # tilted view projects the cube left of the camera's target; aiming a
     # little to its left centres the cube in the scene.
     lay$scene$camera$center$x <- -0.2
-    # The cube's projection is not confined to its scene, and plotly scales
-    # it by the scene's height: with the scene narrowed by the tables (tall
-    # and narrow in the card), its near corner ran under them. The scene ends
-    # short of the tables, and the camera moves back (the same view, smaller)
-    # so the cube fits inside it.
-    lay$scene$domain <- list(x = c(0, 0.9), y = c(0, 1))
+    # Only the direction of the view counts here: how close the camera gets
+    # depends on the size of the card, so the browser sets it (fitScene() in
+    # static/js/deconvolution.js).
     eye <- lay$scene$camera$eye
     if (!is.null(eye)) {
       lay$scene$camera$eye <- lapply(eye, function(v) v * 1.3)
@@ -3974,7 +3971,7 @@ add_side_tables <- function(plot, blocks, theme = "light") {
     # the projection scales with the scene's height, they only shrank it
     lay$margin$t <- 10
     lay$margin$b <- 10
-    lay$margin$l <- 40
+    lay$margin$l <- 10
   }
   built$x$layout <- lay
   built
