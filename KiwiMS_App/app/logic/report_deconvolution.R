@@ -33,12 +33,14 @@ box::use(
       report_elements,
       report_figure,
       report_notes,
+      report_params,
       report_parts,
       report_table,
       report_terms,
       report_tiles,
       report_values
     ],
+  app / logic / unidec_params[conf_values, unidec_values],
 )
 
 box::use(
@@ -241,6 +243,21 @@ decon_spectrum_json <- function(
   )
 }
 
+# The parameters of the run, whose record has the changed UniDec ones
+decon_params <- function(params) {
+  recorded <- params$unidec
+  # A run from before they were recorded: a base configuration may have set
+  # any of them
+  unknown <- is.null(recorded) && any(nzchar(params$conf_file %||% ""))
+  params$unidec <- NULL
+  report_params(
+    decon_param_rows(params),
+    if (!unknown) {
+      unidec_values(conf_values(strsplit(recorded %||% "", "\n", fixed = TRUE)[[1]]))
+    }
+  )
+}
+
 # decon_report(): The steps of the report, for report_server() ----
 # db:       database of the run.
 # samples:  the samples of this run (the database may hold more).
@@ -301,7 +318,7 @@ decon_report <- function(
   })
   if (has("params")) {
     add("parameters", "Deconvolution parameters", "Parameters", function() {
-      part("params", report_values(decon_param_rows(params)))
+      part("params", decon_params(params))
     })
   }
   if (has("results") || has("peaks")) {

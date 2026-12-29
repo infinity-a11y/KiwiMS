@@ -105,6 +105,9 @@ h3.group { padding-top: 14px; border-top: 1px solid var(--line); font-size: 19px
 .values dl > div:has(.two) { column-span: all; }
 .values dt { flex: none; color: var(--muted); }
 .values dd { font-weight: 600; text-align: right; }
+.advanced summary { width: fit-content; color: var(--brand); font-weight: 600; cursor: pointer; }
+.advanced summary span { color: var(--muted); font-weight: 400; }
+.advanced .values { margin-top: 14px; }
 .terms { display: grid; grid-template-columns: max-content minmax(0, 80ch); gap: 8px 28px; }
 .terms dt { font-weight: 600; }
 
@@ -183,6 +186,7 @@ footer { padding: 18px 32px 32px; color: var(--muted); text-align: center; font-
   footer { padding: 10px 0 0; }
   h2, h2 + p, h3, .fig figcaption, .table-block > p { break-after: avoid; }
   .screen { display: none; }
+  .advanced summary { list-style: none; break-after: avoid; }
   .fig, .kplot { width: 100%; }
   .grid2 h3 { font-size: 11px; }
   .grid2 figcaption p { font-size: 10.5px; }

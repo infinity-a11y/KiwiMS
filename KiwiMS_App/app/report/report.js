@@ -337,6 +337,11 @@
   var tables = document.querySelectorAll('table');
   function fitTables() {
     document.body.classList.add('paper');
+    // Paper has nothing to click: collapsed parts are printed open
+    document.querySelectorAll('details:not([open])').forEach(function (d) {
+      d.open = true;
+      d.dataset.closed = '';
+    });
     tables.forEach(function (t) {
       t.style.zoom = '';
       t.style.width = 'min-content';
@@ -347,6 +352,10 @@
   }
   function freeTables() {
     document.body.classList.remove('paper');
+    document.querySelectorAll('details[data-closed]').forEach(function (d) {
+      d.open = false;
+      delete d.dataset.closed;
+    });
     tables.forEach(function (t) { t.style.zoom = ''; });
   }
   async function prepare() {

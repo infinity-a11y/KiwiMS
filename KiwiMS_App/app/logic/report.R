@@ -29,6 +29,7 @@ box::use(
 box::use(
   app / logic / helper_functions[get_kiwims_version],
   app / logic / logging[write_log],
+  app / logic / unidec_params[changed_values, unidec_labels],
   app / logic / user_settings[read_user_settings, update_user_setting],
 )
 
@@ -270,6 +271,43 @@ report_values <- function(rows, title = NULL) {
       collapse = ""
     ),
     "</dl></div>"
+  )
+}
+
+# report_params(): The deconvolution parameters ----
+# Those the start form locks behind "Edit advanced settings" are collapsed;
+# report.js opens them for print.
+#
+# rows:   decon_param_rows() without the further UniDec parameters.
+# values: these, a named list of those known.
+#' @export
+report_params <- function(rows, values, title = NULL) {
+  if (is.null(rows) || !nrow(rows)) {
+    return("")
+  }
+  basic <- rows$Parameter %in% c(
+    "Charge State [z]",
+    "Deconvolution Range [m/z]",
+    "Mass Range [Da]",
+    "Retention Time [min]"
+  )
+  unidec <- function(values, title) {
+    shown <- unidec_labels(values, all = TRUE)
+    report_values(data.frame(Parameter = names(shown), Value = unname(shown)), title)
+  }
+  changed <- changed_values(values)
+  paste0(
+    report_values(rows[basic, ], title),
+    '<details class="advanced"><summary>Advanced parameters',
+    # Not to be missed while collapsed
+    if (length(changed)) {
+      sprintf(" <span>(%d changed from the UniDec default)</span>", length(changed))
+    },
+    "</summary>",
+    report_values(rows[!basic, ]),
+    unidec(changed, "Changed from the UniDec default"),
+    unidec(values[setdiff(names(values), names(changed))], "At the UniDec default"),
+    "</details>"
   )
 }
 
