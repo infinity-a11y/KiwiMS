@@ -21,6 +21,7 @@ box::use(
     decon_worker_count,
     deconvolute,
     bin_spectrum,
+    color_by_uniscore,
     decon_param_rows,
     downsample_spectrum,
     generate_decon_rslt,
@@ -1050,6 +1051,49 @@ with_decon_server <- function(
 fake_process <- function(alive = FALSE, status = 0L) {
   list(is_alive = function() alive, get_exit_status = function() status)
 }
+
+test_that("markers are filled by the UniScore of their sample", {
+  marker <- function(sample) {
+    list(mode = "markers", x = 1:2, legendgroup = sample, text = c("a", "b"),
+      marker = list(color = "red"))
+  }
+  x <- list(data = list(list(mode = "lines"), marker("A"), marker("B")))
+  res <- color_by_uniscore(x, c(B = NA, A = 0.4))
+  expect_equal(res$data[[1]], x$data[[1]])
+  expect_equal(as.numeric(res$data[[2]]$marker$color), c(0.4, 0.4))
+  expect_equal(res$data[[3]], x$data[[3]])
+  expect_equal(res$layout$coloraxis$cmax, 1)
+  # One score for a single spectrum; no score, no change
+  expect_equal(as.numeric(color_by_uniscore(x, 0.7)$data[[3]]$marker$color), c(0.7, 0.7))
+  expect_equal(color_by_uniscore(x, NULL), x)
+})
+
+test_that("Show All opens planar with symbols below 10 spectra", {
+  for (n in c(9, 10)) {
+    root <- withr::local_tempdir()
+    samples <- sprintf("S%02d", seq_len(n + 1))
+    # The failed sample does not count
+    make_status_db(
+      file.path(root, "run.db"),
+      status_row(samples, c(rep("done", n), "failed"))
+    )
+    with_decon_server(dir = root, {
+      analysis_dest(root)
+      run_name("run")
+      reactVars$sample_names <- samples
+      refresh_results(final = TRUE)
+      expect_equal(show_all_kind(), if (n < 10) "Planar" else "Cubic")
+      expect_equal(show_all_symbols(), n < 10)
+
+      # A choice made since is kept
+      other <- if (n < 10) "Cubic" else "Planar"
+      session$setInputs(spectrum_kind = other, spectrum_symbols_all = n >= 10)
+      refresh_results(final = TRUE)
+      expect_equal(show_all_kind(), other)
+      expect_equal(show_all_symbols(), n >= 10)
+    })
+  }
+})
 
 test_that("Start needs a valid database name, and shows the one it will use", {
   root <- withr::local_tempdir()

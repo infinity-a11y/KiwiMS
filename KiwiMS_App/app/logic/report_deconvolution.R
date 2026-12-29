@@ -18,6 +18,7 @@ box::use(
       peak_label_marks,
       plate_heatmap,
       process_plot_data,
+      color_by_uniscore,
       process_plot_data_db,
       spectrum_focus_range,
       spectrum_plot
@@ -188,14 +189,19 @@ thin_spectrum <- function(plot_data, max_points) {
 # The same figure as spectrum_plot() per sample. It is built once, and only
 # the data, the labels and the intensity axis are exchanged for the others,
 # which takes about a sixth of the time. `labels` and `symbols` show the masses
-# and the markers of the peaks, `fit` the mass range with signal only.
+# and the markers of the peaks, `fit` the mass range with signal only,
+# `uniscore` fills the markers by the sample's UniScore.
 #' @export
 decon_spectrum_json <- function(
   spectra,
   labels = TRUE,
   symbols = TRUE,
-  fit = TRUE
+  fit = TRUE,
+  uniscore = FALSE
 ) {
+  as_json <- function(x, d) {
+    figure_json(if (uniscore) color_by_uniscore(x, d$uniscore) else x)
+  }
   build <- function(d) {
     spectrum_plot(
       plot_data = d,
@@ -210,11 +216,11 @@ decon_spectrum_json <- function(
     spectra,
     function(d) {
       if (!nrow(d$highlight_peaks)) {
-        return(figure_json(build(d)))
+        return(as_json(build(d), d))
       }
       if (is.null(template)) {
         template <<- build(d)
-        return(figure_json(template))
+        return(as_json(template, d))
       }
       x <- template
       line <- bin_spectrum(d$mass, peaks = d$highlight_peaks$mass)
@@ -237,7 +243,7 @@ decon_spectrum_json <- function(
         top <- max(100, vapply(marks$annotations, function(a) a$y, 0))
       }
       x$layout$yaxis$range <- c(0, max(top + 5, 105))
-      figure_json(x)
+      as_json(x, d)
     },
     character(1)
   )
@@ -269,7 +275,7 @@ decon_params <- function(params) {
 #           a named list of process_plot_data_db() results.
 # view:     the settings of the app's spectrum: masses (labels) and markers
 #           (symbols) of the single spectra, markers of the overlays
-#           (symbols_all). An element looks as its card does.
+#           (symbols_all), markers filled by UniScore (uniscore). An element looks as its card does.
 #' @export
 decon_report <- function(
   db,
@@ -382,7 +388,8 @@ decon_report <- function(
             mget(needed, spectra, ifnotfound = list(NULL)),
             kind,
             symbols = view$symbols_all,
-            fit = !isFALSE(view$fit)
+            fit = !isFALSE(view$fit),
+            uniscore = isTRUE(view$uniscore)
           ))
         })
       })
@@ -670,7 +677,8 @@ decon_overlay <- function(
   kind,
   colors = NULL,
   symbols = FALSE,
-  fit = TRUE
+  fit = TRUE,
+  uniscore = FALSE
 ) {
   data <- data[!vapply(data, is.null, logical(1))]
   if (length(data) < 2) {
@@ -692,6 +700,12 @@ decon_overlay <- function(
     theme = "light",
     plot_data = data
   )
+  if (uniscore) {
+    plot$x <- color_by_uniscore(
+      plot$x,
+      vapply(data, function(d) d$uniscore %||% NA_real_, numeric(1))
+    )
+  }
   if (kind == "cubic") {
     plot <- scene_beside_legend(plot)
   }
@@ -721,7 +735,8 @@ decon_individual <- function(samples, spectra, raw, dest, ids, view) {
     lapply(data[!missing], thin_spectrum, 1200),
     labels = view$labels,
     symbols = view$symbols,
-    fit = !isFALSE(view$fit)
+    fit = !isFALSE(view$fit),
+    uniscore = isTRUE(view$uniscore)
   )
   figure <- function(title, json, id = NULL) {
     paste0(
