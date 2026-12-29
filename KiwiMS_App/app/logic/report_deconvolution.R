@@ -200,9 +200,11 @@ decon_spectrum_json <- function(
   uniscore = FALSE
 ) {
   as_json <- function(x, d) {
-    figure_json(if (uniscore) color_by_uniscore(x, d$uniscore) else x)
+    figure_json(color_by_uniscore(x, d$uniscore, fill = uniscore))
   }
   build <- function(d) {
+    # Left to as_json(), as the figure serves the other samples too
+    d$uniscore <- NULL
     spectrum_plot(
       plot_data = d,
       show_peak_labels = labels,

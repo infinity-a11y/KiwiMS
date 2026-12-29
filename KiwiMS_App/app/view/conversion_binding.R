@@ -51,7 +51,6 @@ box::use(
     logic /
     deconvolution_functions[
       relayout_spectrum_marks,
-      sample_uniscore,
       spectrum_plot,
       unmatched_trace_tag,
     ],
@@ -432,9 +431,7 @@ render_binding_interface <- function(
       show_mass_diff = !isFALSE(input$sample_view_spectrum_diff),
       show_unmatched = isTRUE(input$sample_view_spectrum_unmatched),
       fit_range = !isFALSE(input$sample_view_spectrum_fit),
-      uniscore = if (isTRUE(input$sample_view_spectrum_uniscore)) {
-        sample_uniscore(result_list$deconvolution[[selected_sample]])
-      }
+      uniscore = isTRUE(input$sample_view_spectrum_uniscore)
     )
   }
 
@@ -965,9 +962,7 @@ render_binding_interface <- function(
         fit_range = !isFALSE(shiny::isolate(
           input$overview_spectrum_fit
         )),
-        uniscore = if (isTRUE(input$overview_spectrum_uniscore)) {
-          sample_uniscore(result_list$deconvolution[[samples]])
-        }
+        uniscore = isTRUE(input$overview_spectrum_uniscore)
       )
     } else {
       plot <- multiple_spectra(
@@ -1121,6 +1116,23 @@ render_binding_interface <- function(
       }
     },
     ignoreInit = TRUE
+  ))
+
+  # The UniScore colours need the peaks. Ahead of the figure (priority), which
+  # is rebuilt for the colours, so it shows them without a second update.
+  track_iface_observer(shiny::observeEvent(
+    input$overview_spectrum_uniscore,
+    {
+      shiny::req(input$overview_spectrum_uniscore, !ov_symbols_val())
+      ov_symbols_val(TRUE)
+      bslib::update_switch(
+        "overview_spectrum_symbols",
+        value = TRUE,
+        session = session
+      )
+    },
+    ignoreInit = TRUE,
+    priority = 10
   ))
 
   # Show/hide the peak symbols and their legend rows on the figure

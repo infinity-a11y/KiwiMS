@@ -439,12 +439,32 @@ server <- function(
       input$spectrum_symbols_all,
       show_all_symbols(input$spectrum_symbols_all)
     )
+    # The same for a single sample
+    sample_symbols <- shiny$reactiveVal(TRUE)
+    shiny$observeEvent(
+      input$spectrum_symbols,
+      sample_symbols(input$spectrum_symbols)
+    )
+    # What the figure on screen shows
+    drawn_symbols <- shiny$reactiveVal(NULL)
     # Not read from the input, whose first value would draw the spectrum again
     uniscore_colors <- shiny$reactiveVal(TRUE)
-    shiny$observeEvent(
-      input$spectrum_uniscore,
+    shiny$observeEvent(input$spectrum_uniscore, {
+      # Switched on, the colours need the peaks of the current view. Set here,
+      # they come with the redraw for the colours rather than after it.
+      if (isTRUE(input$spectrum_uniscore) && !uniscore_colors()) {
+        all <- is_show_all()
+        symbols <- if (all) show_all_symbols else sample_symbols
+        if (!symbols()) {
+          symbols(TRUE)
+          update_switch(
+            if (all) "spectrum_symbols_all" else "spectrum_symbols",
+            value = TRUE
+          )
+        }
+      }
       uniscore_colors(input$spectrum_uniscore)
-    )
+    })
 
     report_dialog <- report_server(
       input,
@@ -488,7 +508,7 @@ server <- function(
           # As the spectrum card reads them
           view = list(
             labels = !isFALSE(input$spectrum_annotation),
-            symbols = !isFALSE(input$spectrum_symbols),
+            symbols = sample_symbols(),
             symbols_all = show_all_symbols(),
             uniscore = uniscore_colors(),
             plate = input$plate_color %||% "peaks",
@@ -2066,21 +2086,21 @@ server <- function(
       # unless switched off, "Show All" by default only for few spectra.
       show_peak_symbols <- function(all = FALSE) {
         shiny$isolate(
-          if (all) {
-            show_all_symbols()
-          } else {
-            !isFALSE(input$spectrum_symbols)
-          }
+          if (all) show_all_symbols() else sample_symbols()
         )
       }
 
       # The peak markers are the figure's only marker traces (the lines are
-      # "lines"), single sample and "Show All" alike
+      # "lines"), single sample and "Show All" alike. After the outputs
+      # (priority), so a figure just redrawn with them is left alone.
       set_run_observer(
         "spectrum_symbols",
         shiny$observeEvent(
-          list(input$spectrum_symbols, show_all_symbols()),
+          list(sample_symbols(), show_all_symbols()),
           {
+            show <- show_peak_symbols(is_show_all())
+            shiny$req(!identical(show, drawn_symbols()))
+            drawn_symbols(show)
             runjs(sprintf(
               paste0(
                 "var gd = document.getElementById('%s');",
@@ -2093,10 +2113,11 @@ server <- function(
                 "}"
               ),
               ns("spectrum"),
-              tolower(show_peak_symbols(is_show_all()))
+              tolower(show)
             ))
           },
-          ignoreInit = TRUE
+          ignoreInit = TRUE,
+          priority = -1
         )
       )
 
@@ -2281,9 +2302,7 @@ server <- function(
             show_mass_diff = FALSE,
             show_peak_symbols = show_peak_symbols(),
             fit_range = fit_mass_range(),
-            uniscore = if (!is_raw_toggle && uniscore_colors()) {
-              plot_data$uniscore
-            },
+            uniscore = !is_raw_toggle && uniscore_colors(),
             theme = theme
           )
         } else if (dir.exists(result_dir)) {
@@ -2338,6 +2357,7 @@ server <- function(
         spectrum_busy(block = TRUE)
 
         spectrum <- build_spectrum()
+        drawn_symbols(show_peak_symbols(is_show_all()))
         spectrum_ready(TRUE)
         if (!is.null(spectrum)) {
           return(spectrum)

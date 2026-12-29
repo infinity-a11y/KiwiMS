@@ -105,7 +105,6 @@ box::use(
     logic /
     deconvolution_functions[
       decon_param_rows,
-      sample_uniscore,
       scale_spectrum,
       spectrum_plot
     ],
@@ -1612,9 +1611,7 @@ conv_overview_spectra <- function(ctx, protein, compounds, single = FALSE) {
         show_mass_diff = FALSE,
         show_unmatched = view$unmatched,
         fit_range = view$fit,
-        uniscore = if (view$uniscore) {
-          sample_uniscore(ctx$result_list$deconvolution[[samples]])
-        }
+        uniscore = view$uniscore
       ),
       "Spectrum",
       esc(samples),
@@ -1683,9 +1680,7 @@ conv_sample_spectra <- function(ctx, samples) {
         show_mass_diff = view$shifts,
         show_unmatched = view$unmatched,
         fit_range = view$fit,
-        uniscore = if (view$uniscore) {
-          sample_uniscore(ctx$result_list$deconvolution[[s]])
-        },
+        uniscore = view$uniscore,
         # Room for the label of each
         diff_spacing = 13
       )

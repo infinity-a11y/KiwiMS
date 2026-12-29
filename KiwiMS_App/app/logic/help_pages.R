@@ -731,7 +731,9 @@ decon_spectrum_page <- function() {
         "Color Peaks by UniScore",
         "Fills the symbols by the UniScore of their sample, from 0 to 1. ",
         "UniDec rates the deconvolution of a sample as a whole, so all peaks ",
-        "of a spectrum have the same color. Without effect on Raw m/z."
+        "of a spectrum have the same color. Switching it on also shows the ",
+        "peaks. The hover labels always name the score. Without effect on ",
+        "Raw m/z."
       )
     ),
     shiny::p(
@@ -1529,7 +1531,8 @@ annotated_spectrum_page <- function() {
     shiny::p(
       shiny::strong("Color Peaks by UniScore"),
       " fills the symbols by the UniScore of their sample, from 0 to 1, ",
-      "instead of the colours of the other plots."
+      "instead of the colours of the other plots. Switching it on also shows ",
+      "the peaks. The hover labels always name the score."
     ),
     help_section(
       "Sample View",

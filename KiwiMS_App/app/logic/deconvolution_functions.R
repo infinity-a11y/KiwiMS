@@ -2489,17 +2489,30 @@ peak_label_marks <- function(peaks, spectrum_mass, font_color = "black") {
   )
 }
 
-# score_marker(): A marker trace filled by the UniScore of its sample ----
+# score_trace(): The UniScore of its sample on a trace of a spectrum ----
+# Named in the hover label, and with `fill` as the colour of the markers.
 # Returned as it is without a score.
 #' @export
-score_marker <- function(trace, score) {
+score_trace <- function(trace, score, fill = TRUE) {
   score <- suppressWarnings(as.numeric(score))
   if (!isTRUE(is.finite(score))) {
     return(trace)
   }
-  trace$marker$color <- I(rep(score, length(trace$x)))
-  trace$marker$coloraxis <- "coloraxis"
-  trace$text <- I(paste0(trace$text, sprintf("<br>UniScore: %.2f", score)))
+  if (fill) {
+    trace$marker$color <- I(rep(score, length(trace$x)))
+    trace$marker$coloraxis <- "coloraxis"
+  }
+  label <- sprintf("<br>UniScore: %.2f", score)
+  if (identical(trace$mode, "lines")) {
+    trace$hovertemplate <- sub(
+      "<extra>",
+      paste0(label, "<extra>"),
+      trace$hovertemplate,
+      fixed = TRUE
+    )
+  } else {
+    trace$text <- I(paste0(trace$text, label))
+  }
   trace
 }
 
@@ -2593,11 +2606,12 @@ uniscore_bar <- function(offset, show = TRUE) {
   })
 }
 
-# color_by_uniscore(): The peaks of one spectrum filled by its UniScore ----
-# `x` is the `x` of a built spectrum_plot() figure. Unmatched peaks keep their
-# own colour.
+# color_by_uniscore(): The UniScore on the peaks of one spectrum ----
+# `x` is the `x` of a built spectrum_plot() figure. The hover labels name the
+# score, and with `fill` the peaks are coloured by it; unmatched peaks keep
+# their own colour.
 #' @export
-color_by_uniscore <- function(x, score) {
+color_by_uniscore <- function(x, score, fill = TRUE) {
   if (!isTRUE(is.finite(score))) {
     return(x)
   }
@@ -2608,8 +2622,8 @@ color_by_uniscore <- function(x, score) {
     },
     logical(1)
   )
-  if (any(peaks)) {
-    x$data[peaks] <- lapply(x$data[peaks], score_marker, score)
+  x$data <- Map(score_trace, x$data, score, fill = fill & peaks)
+  if (fill && any(peaks)) {
     shown <- vapply(x$data[peaks], function(t) !isFALSE(t$visible), logical(1))
     x$layout <- uniscore_scale(x$layout, offset = 50, show = any(shown))
   }
@@ -2644,9 +2658,11 @@ spectrum_plot <- function(
   diff_spacing = 5,
   # Show the range with signal only (spectrum_focus_range()), not for `raw`
   fit_range = TRUE,
-  # Fills the peak markers by this score (color_by_uniscore())
-  uniscore = NULL
+  # Fills the peak markers by the UniScore of the sample, which their hover
+  # labels name in any case (color_by_uniscore())
+  uniscore = FALSE
 ) {
+  score <- if (is.null(sample)) plot_data$uniscore else sample_uniscore(sample)
   if (is.null(plot_data)) {
     plot_data <- process_plot_data(
       sample,
@@ -3206,9 +3222,15 @@ spectrum_plot <- function(
   }
 
   plot <- slim_spectrum(plot)
+  # The markers inherit the hover template of the line, which would be shown
+  # instead of their own labels
+  plot$x$data <- lapply(plot$x$data, function(t) {
+    if (identical(t$mode, "markers")) t$hovertemplate <- NULL
+    t
+  })
   plot$x$layout$meta <- x_meta
   if (!raw) {
-    plot$x <- color_by_uniscore(plot$x, uniscore)
+    plot$x <- color_by_uniscore(plot$x, score, fill = isTRUE(uniscore))
   }
   plot
 }

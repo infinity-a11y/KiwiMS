@@ -14,7 +14,7 @@ box::use(
       spectrum_x_meta,
       process_plot_data,
       sample_uniscore,
-      score_marker,
+      score_trace,
       uniscore_scale,
       unmatched_marker,
       unmatched_trace_tag,
@@ -479,6 +479,13 @@ multiple_spectra <- function(
 
   # Treat unset toggles as enabled
   symbols_show <- !isFALSE(symbols_show)
+  spectrum_score <- function(s) {
+    if (is.null(plot_data)) {
+      sample_uniscore(results_list$deconvolution[[s]])
+    } else {
+      plot_data[[s]]$uniscore
+    }
+  }
   legend_show <- !isFALSE(legend_show)
 
   # Points per spectrum, after the 1 Da display bins: at most 1500, fewer the
@@ -937,7 +944,11 @@ multiple_spectra <- function(
       if (type == "scatter3d") {
         trace$z <- I(rows$z_pos)
       }
-      lines[[length(lines) + 1]] <- trace
+      lines[[length(lines) + 1]] <- score_trace(
+        trace,
+        spectrum_score(s),
+        fill = FALSE
+      )
     }
 
     markers <- list()
@@ -994,17 +1005,11 @@ multiple_spectra <- function(
         if (marker$type == "scatter3d") {
           trace$z <- I(peaks_lvl$z_pos)
         }
-        if (isTRUE(uniscore)) {
-          trace <- score_marker(
-            trace,
-            if (is.null(plot_data)) {
-              sample_uniscore(results_list$deconvolution[[s]])
-            } else {
-              plot_data[[s]]$uniscore
-            }
-          )
-        }
-        markers[[length(markers) + 1]] <- trace
+        markers[[length(markers) + 1]] <- score_trace(
+          trace,
+          spectrum_score(s),
+          fill = isTRUE(uniscore)
+        )
       }
     }
 
@@ -1037,7 +1042,8 @@ multiple_spectra <- function(
         um = um,
         inv_color = inv_color,
         time = time,
-        units = units
+        units = units,
+        score = spectrum_score
       )
     )
     plot <- add_unmatched_traces(
@@ -1267,7 +1273,8 @@ multiple_spectra <- function(
         um = um,
         inv_color = inv_color,
         time = time,
-        units = units
+        units = units,
+        score = spectrum_score
       )
     )
     plot_2d <- add_unmatched_traces(
@@ -1514,7 +1521,9 @@ unmatched_sample_traces <- function(
   um,
   inv_color,
   time = FALSE,
-  units = NULL
+  units = NULL,
+  # The UniScore of a spectrum
+  score = function(s) NA
 ) {
   if (is.null(unmatched_data) || nrow(unmatched_data) == 0) {
     return(list())
@@ -1578,7 +1587,7 @@ unmatched_sample_traces <- function(
     if (cubic) {
       trace$z <- I(um_lvl$z_pos)
     }
-    traces[[length(traces) + 1]] <- trace
+    traces[[length(traces) + 1]] <- score_trace(trace, score(s), fill = FALSE)
   }
   traces
 }
