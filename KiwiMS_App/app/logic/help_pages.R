@@ -725,7 +725,13 @@ decon_spectrum_page <- function() {
       help_def(
         "Show Symbols",
         "Marks the detected peaks with a symbol. Off to begin with for ",
-        "\"Show All\", where they would cover the spectra."
+        "\"Show All\" with 10 or more spectra, which they would cover."
+      ),
+      help_def(
+        "Color Peaks by UniScore",
+        "Fills the symbols by the UniScore of their sample, from 0 to 1. ",
+        "UniDec rates the deconvolution of a sample as a whole, so all peaks ",
+        "of a spectrum have the same color. Without effect on Raw m/z."
       )
     ),
     shiny::p(
@@ -742,7 +748,8 @@ decon_spectrum_page <- function() {
       "Show All (selected at the end of the run) draws the deconvoluted ",
       "spectra of all of them together, failed samples left out. The ",
       "Settings then switch between Cubic (one spectrum behind the other) ",
-      "and Planar (all on the same axes)."
+      "and Planar (all on the same axes); fewer than 10 spectra open in ",
+      "Planar, 10 or more in Cubic."
     ),
     shiny::p(
       "A sample that failed shows the reason instead of a spectrum; Copy ",
@@ -1122,7 +1129,8 @@ samples_declaration_page <- function() {
       ),
       shiny::p(
         shiny::strong("Magic Fill"),
-        " (sidebar) fills what is still empty and changes nothing else: the ",
+        " (sidebar, once an experiment configuration is loaded) fills what ",
+        "is still empty and changes nothing else: the ",
         "Samples table from the rows of the configuration, the Proteins and ",
         "Compounds tables from its optional mass columns, and then the ",
         "protein and compounds of a sample from names found in the sample ",

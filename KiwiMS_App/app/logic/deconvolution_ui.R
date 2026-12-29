@@ -414,12 +414,13 @@ spectrum_settings <- function(ns) {
       input_switch(ns("spectrum_annotation"), "Annotate Mass", TRUE),
       input_switch(ns("spectrum_symbols"), "Show Symbols", TRUE)
     ),
-    # Off to begin with: the peaks of a whole run cover its spectra
+    # This and the view start by the number of spectra, see refresh_results()
     shiny$div(
       class = "decon-settings-all",
       input_switch(ns("spectrum_symbols_all"), "Show Symbols")
     ),
     # No effect on the raw m/z view
+    input_switch(ns("spectrum_uniscore"), "Color Peaks by UniScore"),
     input_switch(ns("spectrum_fit"), "Fit Mass Range", TRUE)
   )
 }

@@ -110,6 +110,11 @@ html body.swal2-toast-shown .swal2-container {
   max-width: min(32rem, calc(100vw - 2rem));
 }
 
+// Toasts with several messages put each on a line of its own
+.swal2-toast .swal2-html-container {
+  white-space: pre-line;
+}
+
 // Notifications, likewise. The id twice, as in the rule of bslib.
 body #shiny-notification-panel#shiny-notification-panel {
   z-index: 100000;

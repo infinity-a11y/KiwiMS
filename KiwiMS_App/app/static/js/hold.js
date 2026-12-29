@@ -5,6 +5,8 @@
 // or a lost connection. The overlay's own display, which other code switches
 // directly, does not end it.
 //   <button data-hold="name">   raised by the click
+//   <button data-hold="name" data-hold-wait>
+//                               the same as {name, wait: true} below
 //   <select data-hold-change="name">   raised by a choice of the user
 //   message kiwi-hold {name}    raised by the server
 //   message kiwi-hold {name, wait: true}
@@ -62,7 +64,7 @@
     if (!button || button.disabled) return;
     // Enter and Space do not press it again
     button.blur();
-    hold(button.dataset.hold);
+    hold(button.dataset.hold, 'holdWait' in button.dataset);
   });
 
   // An update by the server comes as a jQuery event, which this does not hear

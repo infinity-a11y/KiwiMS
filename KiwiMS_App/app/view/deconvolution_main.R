@@ -1,7 +1,7 @@
 # app/view/deconvolution_main.R
 
 box::use(
-  bslib[as_fill_carrier, tooltip],
+  bslib[as_fill_carrier, tooltip, update_switch],
   DBI[dbConnect, dbDisconnect, dbExistsTable, dbGetQuery],
   DT[renderDT],
   RSQLite[SQLite, SQLITE_RO],
@@ -20,7 +20,8 @@ box::use(
     pickerInput,
     pickerOptions,
     updatePickerInput,
-    updateProgressBar
+    updateProgressBar,
+    updateRadioGroupButtons
   ],
   clipr[write_clip],
   utils[tail],
@@ -43,6 +44,7 @@ box::use(
       spectrum_plot,
       summarise_decon_metrics,
       analysis_name_problem,
+      color_by_uniscore,
       decon_clear_previous,
       decon_exit_failed,
       decon_failed_samples,
@@ -424,6 +426,24 @@ server <- function(
       show_all_store$data <- NULL
     }
 
+    # Cubic/Planar and Show Symbols of "Show All". Few spectra open planar with
+    # their peaks marked, many cubic without (refresh_results()); from then on
+    # they follow the inputs. Kept here as well, since the inputs take a round
+    # trip to the browser, which would draw all spectra twice.
+    show_all_kind <- shiny$reactiveVal("Cubic")
+    show_all_symbols <- shiny$reactiveVal(FALSE)
+    shiny$observeEvent(input$spectrum_kind, show_all_kind(input$spectrum_kind))
+    shiny$observeEvent(
+      input$spectrum_symbols_all,
+      show_all_symbols(input$spectrum_symbols_all)
+    )
+    # Not read from the input, whose first value would draw the spectrum again
+    uniscore_colors <- shiny$reactiveVal(FALSE)
+    shiny$observeEvent(
+      input$spectrum_uniscore,
+      uniscore_colors(input$spectrum_uniscore)
+    )
+
     report_dialog <- report_server(
       input,
       output,
@@ -467,7 +487,8 @@ server <- function(
           view = list(
             labels = !isFALSE(input$spectrum_annotation),
             symbols = !isFALSE(input$spectrum_symbols),
-            symbols_all = isTRUE(input$spectrum_symbols_all),
+            symbols_all = show_all_symbols(),
+            uniscore = uniscore_colors(),
             fit = !isFALSE(input$spectrum_fit)
           )
         )
@@ -1310,6 +1331,18 @@ server <- function(
         )
         show_all <- final && length(done) > 1
         if (show_all) {
+          # Once per run, not over a choice made since
+          if (!identical(reactVars$show_all_samples, done)) {
+            few <- length(done) < 10
+            show_all_kind(if (few) "Planar" else "Cubic")
+            show_all_symbols(few)
+            updateRadioGroupButtons(
+              session,
+              "spectrum_kind",
+              selected = show_all_kind()
+            )
+            update_switch("spectrum_symbols_all", value = few)
+          }
           reactVars$show_all_samples <- done
           choices <- c(stats::setNames(show_all_value, "Show All"), choices)
         }
@@ -2006,7 +2039,7 @@ server <- function(
         if (is_show_all(sel)) {
           report_toggle(
             ns,
-            if (identical(input$spectrum_kind, "Planar")) "planar" else "cubic"
+            if (show_all_kind() == "Planar") "planar" else "cubic"
           )
         } else if (!is.null(sel)) {
           report_dialog$pick_toggle("samples", ms_sample_base(sel), TRUE)
@@ -2023,11 +2056,11 @@ server <- function(
       # figure already on screen (observer below) instead of rebuilding it.
       # Read here, a rebuild for any other reason starts from the current view.
       # Each view has a switch of its own: a single sample shows its peaks
-      # unless switched off, "Show All" only once switched on.
+      # unless switched off, "Show All" by default only for few spectra.
       show_peak_symbols <- function(all = FALSE) {
         shiny$isolate(
           if (all) {
-            isTRUE(input$spectrum_symbols_all)
+            show_all_symbols()
           } else {
             !isFALSE(input$spectrum_symbols)
           }
@@ -2039,7 +2072,7 @@ server <- function(
       set_run_observer(
         "spectrum_symbols",
         shiny$observeEvent(
-          list(input$spectrum_symbols, input$spectrum_symbols_all),
+          list(input$spectrum_symbols, show_all_symbols()),
           {
             runjs(sprintf(
               paste0(
@@ -2106,7 +2139,7 @@ server <- function(
         plot <- multiple_spectra(
           results_list = NULL,
           samples = samples,
-          cubic = !identical(input$spectrum_kind, "Planar"),
+          cubic = show_all_kind() == "Cubic",
           # Same rule as the conversion results: the categorical colours
           # while they suffice, the sample ramp beyond
           color_cmp = stats::setNames(
@@ -2124,6 +2157,12 @@ server <- function(
           theme = theme,
           plot_data = data
         )
+        if (uniscore_colors()) {
+          plot$x <- color_by_uniscore(
+            plot$x,
+            vapply(data, function(d) d$uniscore %||% NA_real_, numeric(1))
+          )
+        }
 
         # Plotly's default margins are for axes outside the plot area, which a
         # 3D scene draws inside its own. The browser sets how close the camera
@@ -2241,6 +2280,10 @@ server <- function(
           )
         }
 
+        # The raw m/z view has no peaks
+        if (!is_raw_toggle && !is.null(plot) && uniscore_colors()) {
+          plot$x <- color_by_uniscore(plot$x, plot_data$uniscore)
+        }
         plot
       }
 
