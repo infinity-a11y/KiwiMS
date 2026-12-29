@@ -201,6 +201,52 @@ test_that("the deconvolution report links samples, averages metrics and marks no
   expect_equal(visible_markers("individual"), 2)
 })
 
+test_that("a report collapses the advanced deconvolution parameters", {
+  params <- data.frame(
+    startz = 1, endz = 50, minmz = 700, maxmz = 1100, masslb = 20000,
+    massub = 21000, time_start = NA, time_end = NA, peakwindow = 40,
+    peakthresh = 0.1, peaknorm = 2, massbins = 1
+  )
+  # The HTML before the collapsed part, and that part
+  shown <- function(params) {
+    db <- withr::local_tempfile(fileext = ".db")
+    samples <- run_db(db)
+    rep <- decon_report(
+      db, samples, plate_layout(samples, NULL), params = params,
+      selected = "params", individual = character(0)
+    )
+    html <- paste(unlist(lapply(rep$steps, function(s) s$run())), collapse = "")
+    strsplit(html, "<details", fixed = TRUE)[[1]]
+  }
+
+  html <- shown(params)
+  expect_length(html, 2)
+  expect_match(html[1], "Retention Time [min]", fixed = TRUE)
+  expect_no_match(html[1], "Sample Rate|Peak Threshold")
+  expect_match(html[2], "Sample Rate [Da]", fixed = TRUE)
+  expect_match(html[2], "Charge smoothing", fixed = TRUE)
+  expect_no_match(html[2], "hanged from")
+
+  params$unidec <- "psfun 1\nmzsig 1.2"
+  html <- shown(params)
+  expect_match(html[2], "(2 changed from the UniDec default)", fixed = TRUE)
+  expect_match(html[2], "Lorentzian.*At the UniDec default.*Charge smoothing")
+
+  # Values a base configuration may have set, but the run did not record
+  params$unidec <- NULL
+  params$conf_file <- "C:/x/native_conf.dat"
+  html <- shown(params)
+  expect_match(html[2], "native_conf.dat", fixed = TRUE)
+  expect_no_match(html[2], "Charge smoothing")
+
+  # The conversion states what the configuration of its spectra has
+  conv <- report_conversion$conv_decon_params(list(deconvolution = list(list(
+    config = data.frame(startz = "1", endz = "50", zzsig = "2", other = "a b")
+  ))))
+  expect_equal(conv$values, list(zzsig = 2))
+  expect_false("Retention Time [min]" %in% conv$rows$Parameter)
+})
+
 # The JSON of the figures in some HTML, parsed
 figures <- function(html) {
   html <- paste(unlist(html), collapse = "")

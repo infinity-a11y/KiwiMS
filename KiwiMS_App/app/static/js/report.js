@@ -63,13 +63,7 @@
       // Written, failed or cancelled: the block of the last step ends
       if (msg.state !== 'running') $(document).trigger('kiwi:release', 'report');
       var dialog = document.getElementById(msg.dialog);
-      if (!dialog) return;
-      dialog.dataset.state = msg.state;
-      // The finished report is saved where the browser puts downloads
-      if (msg.state === 'done') {
-        var link = document.getElementById(msg.download);
-        if (link) link.click();
-      }
+      if (dialog) dialog.dataset.state = msg.state;
     });
   });
 })();

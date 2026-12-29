@@ -253,11 +253,13 @@ run_conf <- function(lines, values, run_dir) {
   file
 }
 
-# The changed parameters as shown to the user, a named character vector; with
-# `all` those left at their default too, which are filled in
+# The changed parameters, or `all`, as shown to the user: a named character
+# vector
 #' @export
 unidec_labels <- function(values, all = FALSE) {
-  values <- if (all) unidec_values(values) else changed_values(values)
+  if (!all) {
+    values <- changed_values(values)
+  }
   shown <- vapply(
     names(values),
     function(key) {

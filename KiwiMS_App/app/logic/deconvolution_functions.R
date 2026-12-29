@@ -31,7 +31,7 @@ box::use(
   app / logic / conversion_constants[run_limits],
   app / logic / ms_formats[ms_sample_base],
   app / logic / palette[empty_well_color, ramp_colorscale, status_colors],
-  app / logic / unidec_params[conf_values, unidec_labels],
+  app / logic / unidec_params[conf_values, unidec_labels, unidec_values],
 )
 
 # db_with_retry(): BEGIN IMMEDIATE + body + COMMIT with R-level retry ----
@@ -3788,12 +3788,14 @@ decon_param_rows <- function(params, advanced = "changed") {
   ) {
     character(0)
   } else {
-    unidec_labels(
-      conf_values(
-        strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
-      ),
-      all = advanced == "all"
+    set <- conf_values(
+      strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
     )
+    if (advanced == "all") {
+      unidec_labels(unidec_values(set), all = TRUE)
+    } else {
+      unidec_labels(set)
+    }
   }
   if (length(extra)) {
     rows <- rbind(

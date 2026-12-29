@@ -468,8 +468,7 @@ server <- function(
             labels = !isFALSE(input$spectrum_annotation),
             symbols = !isFALSE(input$spectrum_symbols),
             symbols_all = isTRUE(input$spectrum_symbols_all),
-            fit = !isFALSE(input$spectrum_fit),
-            advanced = !isFALSE(input$params_advanced)
+            fit = !isFALSE(input$spectrum_fit)
           )
         )
       },

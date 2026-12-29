@@ -109,7 +109,7 @@ box::use(
       spectrum_plot
     ],
   app / logic / conversion_constants[hit_preference_rules],
-  app / logic / unidec_params[unidec_defaults],
+  app / logic / unidec_params[conf_values],
   app /
     logic /
     report[
@@ -117,6 +117,7 @@ box::use(
       report_elements,
       report_figure,
       report_notes,
+      report_params,
       report_parts,
       report_table,
       report_terms,
@@ -1657,7 +1658,11 @@ conv_settings <- function(ctx) {
   )
   paste0(
     report_values(rows, "Analysis settings"),
-    report_values(ctx$decon_params, "Deconvolution parameters")
+    report_params(
+      ctx$decon_params$rows,
+      ctx$decon_params$values,
+      "Deconvolution parameters"
+    )
   )
 }
 
@@ -1770,8 +1775,9 @@ conv_decon_params <- function(result_list) {
   if (is.null(config) || !is.data.frame(config) || !nrow(config)) {
     return(NULL)
   }
-  keys <- intersect(names(unidec_defaults), names(config))
-  config$unidec <- paste(keys, unlist(config[1, keys]), collapse = "\n")
   rows <- decon_param_rows(config)
-  rows[rows$Parameter != "Retention Time [min]", , drop = FALSE]
+  list(
+    rows = rows[rows$Parameter != "Retention Time [min]", , drop = FALSE],
+    values = conf_values(paste(names(config), unlist(config[1, ])))
+  )
 }

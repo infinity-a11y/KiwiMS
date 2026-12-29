@@ -821,7 +821,7 @@ decon_params_page <- function() {
         "Show Advanced Settings",
         "(Settings) Also lists the settings the form shows under Edit ",
         "advanced settings, whether changed or left at their UniDec default. ",
-        "The report includes them as the card does."
+        "The report always has them, in a part that opens on a click."
       ),
       help_def(
         "Base Configuration",
