@@ -428,7 +428,7 @@ server <- function(
       show_all_store$data <- NULL
     }
 
-    # Cubic/Planar and Show Symbols of "Show All". Few spectra open planar with
+    # Cubic/Planar and Show peaks of "Show All". Few spectra open planar with
     # their peaks marked, many cubic without (refresh_results()); from then on
     # they follow the inputs. Kept here as well, since the inputs take a round
     # trip to the browser, which would draw all spectra twice.
@@ -2059,7 +2059,7 @@ server <- function(
         summarise_decon_metrics(run_db_path(), samples)
       })
 
-      # Show Symbols is isolated: flipping it toggles the marker traces on the
+      # Show peaks is isolated: flipping it toggles the marker traces on the
       # figure already on screen (observer below) instead of rebuilding it.
       # Read here, a rebuild for any other reason starts from the current view.
       # Each view has a switch of its own: a single sample shows its peaks
@@ -2402,11 +2402,14 @@ server <- function(
       }
 
       # A failed sample draws no spectrum that would lift the block
-      set_run_observer("failed_unblock", shiny$observe({
-        if (!is.null(current_failed_selection())) {
-          spectrum_busy(FALSE)
-        }
-      }))
+      set_run_observer(
+        "failed_unblock",
+        shiny$observe({
+          if (!is.null(current_failed_selection())) {
+            spectrum_busy(FALSE)
+          }
+        })
+      )
 
       #### Spectrum card: plot, or the failure message in its place ----
       # A failed sample's plotlyOutput is never mounted at all (rather than

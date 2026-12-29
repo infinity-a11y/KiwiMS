@@ -723,7 +723,7 @@ decon_spectrum_page <- function() {
         "the deconvolution. Without effect on Raw m/z."
       ),
       help_def(
-        "Show Symbols",
+        "Show peaks",
         "Marks the detected peaks with a symbol. Off to begin with for ",
         "\"Show All\" with 10 or more spectra, which they would cover."
       ),

@@ -803,7 +803,7 @@ overview_results_panel <- function(
           ),
           input_switch(
             ns("overview_spectrum_symbols"),
-            "Show Symbols",
+            "Show peaks",
             symbols_show
           ),
           uniscore_switch(ns("overview_spectrum_uniscore")),

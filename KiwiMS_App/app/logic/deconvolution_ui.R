@@ -412,12 +412,12 @@ spectrum_settings <- function(ns) {
         choiceValues = list(FALSE, TRUE)
       ),
       input_switch(ns("spectrum_annotation"), "Annotate Mass", TRUE),
-      input_switch(ns("spectrum_symbols"), "Show Symbols", TRUE)
+      input_switch(ns("spectrum_symbols"), "Show peaks", TRUE)
     ),
     # This and the view start by the number of spectra, see refresh_results()
     shiny$div(
       class = "decon-settings-all",
-      input_switch(ns("spectrum_symbols_all"), "Show Symbols")
+      input_switch(ns("spectrum_symbols_all"), "Show peaks")
     ),
     # No effect on the raw m/z view
     input_switch(ns("spectrum_uniscore"), "Color Peaks by UniScore", TRUE),
