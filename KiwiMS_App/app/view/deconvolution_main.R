@@ -897,8 +897,9 @@ server <- function(
       tooltip(
         shiny$actionButton(
           ns("open_dest"),
-          "Output",
-          icon = shiny$icon("folder-open")
+          NULL,
+          icon = shiny$icon("folder-open"),
+          `aria-label` = "Open the output folder"
         ),
         paste("Open the output folder:", dest),
         placement = "bottom",
