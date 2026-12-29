@@ -888,36 +888,22 @@ server <- function(
       )
     })
 
-    ### Running output path display ----
+    ### Button to the output folder of the run ----
     output$running_dest_ui <- shiny$renderUI({
       dest <- analysis_dest()
       if (is.null(dest)) {
         return(NULL)
       }
-
-      base_name <- basename(dest)
-      max_len <- 40L
-      display_path <- if (nchar(dest) <= max_len) {
-        dest
-      } else {
-        suffix <- paste0("/", base_name)
-        prefix_len <- max_len - nchar(suffix) - 1L
-        if (prefix_len <= 0) {
-          paste0("\u2026", suffix)
-        } else {
-          paste0(substr(dest, 1L, prefix_len), "\u2026", suffix)
-        }
-      }
-
       tooltip(
-        shiny$actionLink(
+        shiny$actionButton(
           ns("open_dest"),
-          paste("Saved in:", display_path),
+          NULL,
           icon = shiny$icon("folder-open"),
-          class = "small font-monospace"
+          `aria-label` = "Open the output folder"
         ),
-        "Click to open in File Explorer",
-        placement = "bottom"
+        paste("Open the output folder:", dest),
+        placement = "bottom",
+        options = list(customClass = "tooltip-wide")
       )
     })
 
@@ -1258,7 +1244,7 @@ server <- function(
     result_picker <- function(choices, selected = NULL) {
       pickerInput(
         ns("result_picker"),
-        "Select Sample",
+        "Sample",
         choices = choices,
         selected = selected,
         options = pickerOptions(

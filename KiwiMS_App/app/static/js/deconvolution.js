@@ -108,6 +108,133 @@ $(document).on('shiny:message', function (e) {
   });
 })();
 
+// Cubic spectra beside the side tables (add_side_tables() in
+// deconvolution_functions.R)
+// Plotly scales a 3D scene by its height alone, so with a fixed camera the
+// cube left a wide gap to the tables in one card and was cut off in another.
+// The camera is set to the closest distance at which the cube and its labels
+// fit into the plot area: before the figure is drawn, and again when the card
+// changes size, unless the view was turned or zoomed by then.
+(function () {
+  // Room for the tick labels and axis titles around the cube, in pixels
+  var PAD = { left: 60, right: 12, top: 12, bottom: 20 };
+  var fitted = {};
+
+  function vec(p) { return [p.x, p.y, p.z]; }
+  function xyz(a) { return { x: a[0], y: a[1], z: a[2] }; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function add(a, b, k) { return a.map(function (v, i) { return v + k * b[i]; }); }
+  function unit(a) { return a.map(function (v) { return v / Math.sqrt(dot(a, a)); }); }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+
+  function isBesideTables(layout) {
+    return !!(layout && layout.scene && layout.scene.camera && layout.scene.aspectratio) &&
+      (layout.annotations || []).some(function (a) { return a.name === 'kiwims-side-table'; });
+  }
+
+  // The camera looking the way `camera` does, for a scene of w x h pixels with
+  // sample names `labels` pixels wide on its right
+  function fitScene(camera, aspect, w, h, labels) {
+    var look = unit(add(vec(camera.center), vec(camera.eye), -1));
+    var right = unit(cross(look, vec(camera.up)));
+    var up = cross(right, look);
+    var focal = h / 2 / Math.tan(Math.PI / 8); // plotly's 45 degree field of view
+    var corners = [];
+    [-0.5, 0.5].forEach(function (x) {
+      [-0.5, 0.5].forEach(function (y) {
+        [-0.5, 0.5].forEach(function (z) {
+          corners.push([x * aspect.x, y * aspect.y, z * aspect.z]);
+        });
+      });
+    });
+    var padRight = PAD.right + labels;
+    var roomX = w - PAD.left - padRight, roomY = h - PAD.top - PAD.bottom;
+    if (roomX < 50 || roomY < 50) return null;
+
+    // The cube centred in the room at distance `d`: the camera's target, and
+    // whether the cube fits
+    function place(d) {
+      var c = [0, 0, 0], box;
+      for (var i = 0; i < 12; i++) {
+        box = [Infinity, -Infinity, Infinity, -Infinity];
+        for (var k = 0; k < corners.length; k++) {
+          var v = add(corners[k], c, -1);
+          var depth = d + dot(v, look);
+          if (depth < 0.1) return null;
+          var x = dot(v, right) / depth * focal, y = dot(v, up) / depth * focal;
+          box = [Math.min(box[0], x), Math.max(box[1], x), Math.min(box[2], y), Math.max(box[3], y)];
+        }
+        var dx = (box[0] + box[1]) / 2 - (PAD.left - padRight) / 2;
+        var dy = (box[2] + box[3]) / 2 - (PAD.bottom - PAD.top) / 2;
+        c = add(add(c, right, dx * d / focal), up, dy * d / focal);
+      }
+      return { center: c, fits: box[1] - box[0] <= roomX && box[3] - box[2] <= roomY };
+    }
+
+    var near = 0.5, far = 20;
+    for (var i = 0; i < 25; i++) {
+      var mid = (near + far) / 2, at = place(mid);
+      if (at && at.fits) far = mid; else near = mid;
+    }
+    var best = place(far);
+    return {
+      up: camera.up,
+      center: xyz(best.center),
+      eye: xyz(add(best.center, look, -far))
+    };
+  }
+
+  function fit(el, layout) {
+    var m = layout.margin || {}, z = layout.scene.zaxis || {};
+    var names = z.showticklabels ? [].concat(z.ticktext || []) : [];
+    var longest = Math.max.apply(null, [0].concat(names.map(function (n) { return String(n).length; })));
+    return fitScene(
+      layout.scene.camera, layout.scene.aspectratio,
+      el.clientWidth - (m.l || 0) - (m.r || 0), el.clientHeight - (m.t || 0) - (m.b || 0),
+      longest * 4 // slanted, and partly over the cube
+    );
+  }
+
+  function remember(el, camera) {
+    // A copy: plotly writes later changes of the view into the object it got
+    fitted[el.id] = {
+      camera: JSON.parse(JSON.stringify(camera)), w: el.clientWidth, h: el.clientHeight
+    };
+  }
+
+  $(document).on('shiny:value', function (e) {
+    delete fitted[e.name];
+    var layout = e.value && e.value.x && e.value.x.layout;
+    var el = document.getElementById(e.name);
+    if (!el || !el.clientWidth || !isBesideTables(layout)) return;
+    var camera = fit(el, layout);
+    if (!camera) return;
+    layout.scene.camera = camera;
+    remember(el, camera);
+  });
+
+  $(document).on('plotly_afterplot', function (e) {
+    var el = e.target, last = fitted[el.id];
+    if (!last || !el.clientWidth || !isBesideTables(el.layout)) return;
+    if (last.w === el.clientWidth && last.h === el.clientHeight) return;
+    var scene = el._fullLayout.scene._scene, now = scene && scene.getCamera();
+    if (!now) return;
+    // (plotly normalises `up`, and turning the view moves the eye anyway)
+    var kept = ['eye', 'center'].every(function (k) {
+      return ['x', 'y', 'z'].every(function (i) {
+        return Math.abs(now[k][i] - last.camera[k][i]) < 1e-3;
+      });
+    });
+    if (!kept) return void delete fitted[el.id];
+    var camera = fit(el, el.layout);
+    if (!camera) return;
+    remember(el, camera);
+    Plotly.relayout(el, { 'scene.camera': camera });
+  });
+})();
+
 // Target file list (Start Deconvolution dialog)
 // Spreadsheet-style selection on the .kiwi-file-list checkbox groups:
 //   click               toggle one file (it becomes the anchor)
