@@ -412,6 +412,38 @@
   container-type: size;
 }
 
+// A radio button over the whole body of its card (metric_choice())
+.card-choice {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  appearance: none; // the native circle alone would take the clicks
+  cursor: pointer;
+}
+
+.card-body:has(> .card-choice) {
+  position: relative;
+  transition: background-color 0.15s, box-shadow 0.15s;
+
+  &:hover {
+    background-color: rgb(119 119 249 / 12%);
+  }
+
+  &:has(> :checked) {
+    background-color: rgb(119 119 249 / 28%);
+    box-shadow: inset 0 0 0 3px var(--kiwi-violet);
+  }
+
+  &:has(> :focus-visible) {
+    outline: 2px solid var(--kiwi-indigo);
+    outline-offset: -6px;
+  }
+}
+
 .stat {
   display: block; // an output has no box of its own
   margin: auto;

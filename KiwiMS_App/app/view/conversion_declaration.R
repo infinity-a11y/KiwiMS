@@ -28,6 +28,7 @@ box::use(
       lock_file_input,
       lock_tab_inputs,
       read_hot,
+      has_text_mass,
       table_info,
       table_observe,
       clean_prot_comp_table,
@@ -116,13 +117,14 @@ declaration_server <- function(
   # Throttled reactive for sample declaration table input
   tolerance <- shiny::reactive({
     peak_tol <- conversion_sidebar_vars$peak_tolerance()
-    if (is.null(peak_tol)) 3 else peak_tol
+    # NA while the field is blank
+    if (isTRUE(peak_tol >= 0)) peak_tol else 3
   }) |>
     shiny::debounce(750)
 
   max_stoichiometry <- shiny::reactive({
     max_mult <- conversion_sidebar_vars$max_multiples()
-    if (is.null(max_mult)) 4 else max_mult
+    if (isTRUE(max_mult >= 1)) max_mult else 4
   }) |>
     shiny::debounce(750)
 
@@ -130,7 +132,8 @@ declaration_server <- function(
   # and compound combinations under the current peak tolerance and maximum
   # stoichiometry. Both are read isolated: the observers calling this react
   # to table edits, and the settings are re-checked by an observer of their
-  # own below.
+  # own below. The kinact/KI checkbox and the units are not: the status
+  # observer checks the table again when they change.
   observe_sample_table <- function(table) {
     table_observe(
       tab = "samples",
@@ -142,7 +145,9 @@ declaration_server <- function(
       protein_table = declaration_vars$protein_table,
       compound_table = declaration_vars$compound_table,
       tolerance = shiny::isolate(tolerance()),
-      max_multiples = shiny::isolate(max_stoichiometry())
+      max_multiples = shiny::isolate(max_stoichiometry()),
+      kinact_ki = isTRUE(conversion_sidebar_vars$run_kinact_ki()),
+      units_missing = missing_units(table)
     )
   }
 
@@ -644,9 +649,7 @@ declaration_server <- function(
           "Protein table loaded from file:",
           input$proteins_fileinput$name
         ))
-        # Assign new table data to reactive variable and mark table status as TRUE to trigger table observer
         protein_table_data(protein_table_input)
-        declaration_vars$protein_table_status <- TRUE
 
         # Set disable status to FALSE to allow confirm button activation
         # and table observer activation
@@ -840,7 +843,12 @@ declaration_server <- function(
   shiny::observeEvent(
     list(tolerance(), max_stoichiometry()),
     {
-      shiny::req(isTRUE(declaration_vars$sample_table_active))
+      # Not to be saved before proteins and compounds are
+      shiny::req(
+        isTRUE(declaration_vars$sample_table_active),
+        isFALSE(declaration_vars$protein_table_active),
+        isFALSE(declaration_vars$compound_table_active)
+      )
       table <- tryCatch(
         clean_sample_table(sample_table_data()),
         error = function(e) NULL
@@ -968,8 +976,47 @@ declaration_server <- function(
   }
 
   ## Saving the tables ----
-  # Shared by the Save buttons and Magic Fill. The tables handed in have
-  # passed their check (table_observe()).
+  # Shared by the Save buttons (Ctrl+S clicks them) and Magic Fill. A button
+  # can be on for a moment although the table or a setting has changed since
+  # its last check, so every save checks the table it stores, as it is now.
+
+  # The protein or compound table as it is saved, NULL when it may not be
+  checked_declaration_table <- function(type) {
+    table <- if (type == "Protein") {
+      protein_table_data()
+    } else {
+      compound_table_data()
+    }
+    table <- clean_prot_comp_table(
+      tab = type,
+      table = dplyr::mutate(table, across(where(is.character), trimws)),
+      full = FALSE
+    )
+    valid <- table_observe(
+      tab = tolower(paste0(type, "s")),
+      table = table,
+      output = output,
+      ns = ns,
+      text_mass = has_text_mass(input[[tolower(paste0(type, "s_table"))]])
+    )
+    if (type == "Protein") {
+      declaration_vars$protein_table_status <- valid
+    } else {
+      declaration_vars$compound_table_status <- valid
+    }
+    if (valid) table
+  }
+
+  # The samples table as it is saved, NULL when it may not be
+  checked_sample_table <- function() {
+    table <- sample_table_data()
+    valid <- isFALSE(declaration_vars$protein_table_active) &&
+      isFALSE(declaration_vars$compound_table_active) &&
+      !is.null(table) &&
+      observe_sample_table(clean_sample_table(table))
+    declaration_vars$sample_table_status <- valid
+    if (valid) table
+  }
 
   # Save the checked protein or compound table
   save_declaration_table <- function(type, table, toast = TRUE) {
@@ -1060,26 +1107,9 @@ declaration_server <- function(
     )
   }
 
-  # Save the checked samples table. FALSE when it holds no included sample.
+  # Save the checked samples table
   save_sample_table <- function(table, toast = TRUE) {
-    # Concentration/Time come back as character from hot_to_r (text-type
-    # cells); convert to numeric before further processing
-    conc_time_cols <- grep(
-      "^Concentration|^Time",
-      names(table),
-      value = TRUE
-    )
-    for (col in conc_time_cols) {
-      if (is.character(table[[col]])) {
-        table[[col]] <- suppressWarnings(as.numeric(table[[col]]))
-      }
-    }
-
-    # The checked table can lag the last click on an Include box by the
-    # debounce; never hand on a table without samples
-    if (!any(sample_inclusion(table))) {
-      return(FALSE)
-    }
+    conc_time_cols <- grep("^Concentration|^Time", names(table))
 
     # The table shown keeps every sample, the left-out ones unticked, so
     # they can be included again; the conversion gets the included ones
@@ -1134,7 +1164,6 @@ declaration_server <- function(
 
     # Inactivate table observer
     declaration_vars$sample_table_active <- FALSE
-    TRUE
   }
 
   ## Magic fill ----
@@ -1275,28 +1304,8 @@ declaration_server <- function(
         if (isFALSE(active)) {
           next
         }
-        table <- if (type == "Protein") {
-          protein_table_data()
-        } else {
-          compound_table_data()
-        }
-        table <- clean_prot_comp_table(
-          tab = type,
-          table = dplyr::mutate(table, across(where(is.character), trimws)),
-          full = FALSE
-        )
-        valid <- table_observe(
-          tab = tolower(paste0(type, "s")),
-          table = table,
-          output = output,
-          ns = ns
-        )
-        if (type == "Protein") {
-          declaration_vars$protein_table_status <- valid
-        } else {
-          declaration_vars$compound_table_status <- valid
-        }
-        if (valid) {
+        table <- checked_declaration_table(type)
+        if (!is.null(table)) {
           save_declaration_table(type, table, toast = FALSE)
           saved <- c(saved, paste0(type, "s"))
         } else {
@@ -1316,19 +1325,13 @@ declaration_server <- function(
           included <- samples[sample_inclusion(samples), , drop = FALSE]
           config_mismatches(included, apply_config_autofill(included, cfg))
         }
-        valid <- !length(unsaved) &&
-          observe_sample_table(clean_sample_table(samples))
-        declaration_vars$sample_table_status <- valid
-        if (
-          valid &&
-            !length(units_missing) &&
-            !length(mismatches) &&
-            save_sample_table(samples, toast = FALSE)
-        ) {
+        checked <- checked_sample_table()
+        if (!is.null(checked) && !length(mismatches)) {
+          save_sample_table(checked, toast = FALSE)
           saved <- c(saved, "Samples")
         } else {
           unsaved <- c(unsaved, "Samples")
-          if (valid && length(units_missing)) {
+          if (length(units_missing)) {
             notes <- c(notes, paste(
               "Select the", paste(units_missing, collapse = " and "), "unit"
             ))
@@ -1451,7 +1454,8 @@ declaration_server <- function(
         tab = "proteins",
         table = protein_table,
         output = output,
-        ns = ns
+        ns = ns,
+        text_mass = has_text_mass(input$proteins_table)
         #, tolerance = tolerance()
       )
 
@@ -1481,7 +1485,8 @@ declaration_server <- function(
         tab = "compounds",
         table = compound_table,
         output = output,
-        ns = ns
+        ns = ns,
+        text_mass = has_text_mass(input$compounds_table)
         #,tolerance = tolerance()
       )
 
@@ -1565,10 +1570,8 @@ declaration_server <- function(
           return()
         }
       }
-      shiny::req(
-        input$samples_table,
-        sample_table_data()
-      )
+      # Whether the table is on screen or not (Magic Fill saves it unseen)
+      shiny::req(sample_table_data())
 
       has_conc_time <- any(grepl(
         "^Concentration",
@@ -1616,9 +1619,16 @@ declaration_server <- function(
           ))
         }
       } else {
-        sample_table_data(sample_table_data()[,
-          -grep("Concentration|Time", names(sample_table_data()))
-        ])
+        without_kinetics <- function(tbl) {
+          tbl[, !grepl("^Concentration|^Time", names(tbl)), drop = FALSE]
+        }
+        sample_table_data(without_kinetics(sample_table_data()))
+        # A saved table stays saved, without the two columns
+        if (isTRUE(declaration_vars$samples_confirmed)) {
+          declaration_vars$sample_table <- without_kinetics(
+            declaration_vars$sample_table
+          )
+        }
       }
 
       sample_table_trigger(sample_table_trigger() + 1)
@@ -1643,7 +1653,7 @@ declaration_server <- function(
       )
 
       # If edit applied always activate edit mode for sample table if present
-      if (!is.null(input$samples_table)) {
+      if (!is.null(sample_table_data())) {
         if (input$tabs == "Samples") {
           write_log("Sample table reopened for editing")
         }
@@ -1734,41 +1744,28 @@ declaration_server <- function(
         '= "block";'
       ))
 
-      if (input$tabs == "Proteins" && declaration_vars$protein_table_status) {
-        save_declaration_table("Protein", clean_prot_comp_table(
-          tab = "Protein",
-          table = protein_table_input(),
-          full = FALSE
-        ))
-        show_open_tab()
-      } else if (
-        input$tabs == "Compounds" && declaration_vars$compound_table_status
+      # The table of the open tab, unless it is saved already
+      type <- if (
+        input$tabs == "Proteins" && declaration_vars$protein_table_active
       ) {
-        save_declaration_table("Compound", clean_prot_comp_table(
-          tab = "Compound",
-          table = compound_table_input(),
-          full = FALSE
-        ))
-        show_open_tab()
+        "Protein"
       } else if (
-        input$tabs == "Samples" && declaration_vars$sample_table_status
+        input$tabs == "Compounds" && declaration_vars$compound_table_active
       ) {
-        shiny::req(sample_table_input())
-        units_missing <- missing_units(sample_table_input())
-        if (length(units_missing)) {
-          shinyWidgets::show_toast(
-            "Unit missing",
-            text = paste0(
-              "Select the ",
-              paste(units_missing, collapse = " and "),
-              " unit before confirming the sample table."
-            ),
-            type = "warning",
-            timer = 6000,
-            timerProgressBar = TRUE
-          )
-        } else {
-          save_sample_table(sample_table_input())
+        "Compound"
+      }
+      if (!is.null(type)) {
+        table <- checked_declaration_table(type)
+        if (!is.null(table)) {
+          save_declaration_table(type, table)
+          show_open_tab()
+        }
+      } else if (
+        input$tabs == "Samples" && declaration_vars$sample_table_active
+      ) {
+        table <- checked_sample_table()
+        if (!is.null(table)) {
+          save_sample_table(table)
         }
       }
 
@@ -1788,6 +1785,8 @@ declaration_server <- function(
             declaration_vars$compound_table_status
           ) &
           isTRUE(declaration_vars$sample_table_status) &
+          isFALSE(declaration_vars$protein_table_active) &
+          isFALSE(declaration_vars$compound_table_active) &
           isFALSE(declaration_vars$sample_table_active)
       ) {
         declaration_vars$conversion_ready <- TRUE
@@ -1804,7 +1803,7 @@ declaration_server <- function(
     deconvolution_main_vars$continue_conversion(),
     {
       # If present sample table ask confirmation
-      if (!is.null(input$samples_table)) {
+      if (!is.null(sample_table_data())) {
         # Switch to samples table tab
         set_selected_tab("Samples", session)
 
@@ -1888,6 +1887,14 @@ declaration_server <- function(
   shiny::observeEvent(
     input$conversion_cont_conf,
     {
+      db_path <- deconvolution_main_vars$continue_conversion()
+      db_err <- validate_decon_db(db_path)
+      if (!is.null(db_err)) {
+        shiny::removeModal()
+        shinyWidgets::show_toast(db_err, type = "info", timer = 6000)
+        return()
+      }
+
       # UI Blocking
       shinyjs::runjs(paste0(
         'document.getElementById("blocking-overlay").style.display ',
@@ -1926,7 +1933,6 @@ declaration_server <- function(
       declaration_vars$samples_confirmed <- FALSE
 
       # Read metadata only from result DB (fast — sample names only)
-      db_path <- deconvolution_main_vars$continue_conversion()
       meta <- read_decon_metadata(db_path)
       declaration_vars$result <- c(meta, list(.db_path = db_path))
       write_log(paste(
@@ -1962,7 +1968,6 @@ declaration_server <- function(
             "confirm_samples",
             icon = shiny::icon("bookmark")
           )
-          shinyjs::enable("confirm_samples")
           shinyjs::disable("edit_samples")
 
           # Enable file upload
