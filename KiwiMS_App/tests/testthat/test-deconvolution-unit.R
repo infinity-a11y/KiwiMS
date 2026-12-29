@@ -1075,6 +1075,14 @@ test_that("peak markers are filled by the UniScore, unmatched ones not", {
   expect_equal(res$data[c(1, 3)], x$data[c(1, 3)])
   expect_equal(as.numeric(res$data[[2]]$marker$color), c(0.4, 0.4))
   expect_equal(res$layout$coloraxis$cmax, 1)
+  # The key is shown with the markers only
+  key <- function(x) {
+    layout <- color_by_uniscore(x, 0.4)$layout
+    vapply(c(layout$shapes, layout$annotations), `[[`, NA, "visible")
+  }
+  expect_true(all(key(x)))
+  x$data[[2]]$visible <- FALSE
+  expect_false(any(key(x)))
   # No score, no change
   expect_equal(color_by_uniscore(x, NULL), x)
   expect_equal(color_by_uniscore(x, NA_real_), x)

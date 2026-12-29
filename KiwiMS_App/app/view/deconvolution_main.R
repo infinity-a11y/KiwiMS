@@ -2089,7 +2089,7 @@ server <- function(
                 "  gd.data.forEach(function(t, i) {",
                 "    if (t.mode === 'markers') idx.push(i);",
                 "  });",
-                "  if (idx.length) Plotly.restyle(gd, {visible: %s}, idx);",
+                "  if (idx.length) kiwiShowPeakSymbols(gd, idx.map(function() { return %s; }), idx);",
                 "}"
               ),
               ns("spectrum"),
@@ -2173,14 +2173,17 @@ server <- function(
           plot$x$layout$margin <- list(
             t = 10,
             r = 10,
-            # With the key of the UniScore colours
-            b = if (is.null(plot$x$layout$coloraxis)) {
-              10
+            # With the key of the UniScore colours, while it is shown
+            b = if (show_peak_symbols(all = TRUE)) {
+              plot$x$layout$meta$key_margin$shown %||% 10
             } else {
-              plot$x$layout$margin$b
+              10
             },
             l = 10
           )
+          if (!is.null(plot$x$layout$meta$key_margin)) {
+            plot$x$layout$meta$key_margin$hidden <- 10
+          }
           plot$x$layout$meta$fit_scene <- TRUE
         }
         plot

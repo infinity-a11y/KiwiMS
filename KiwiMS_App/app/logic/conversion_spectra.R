@@ -158,7 +158,7 @@ restyle_peak_symbols <- function(
       "    }",
       "    return true;",
       "  });",
-      "  Plotly.restyle(gd, {visible: vis}, idx);",
+      "  kiwiShowPeakSymbols(gd, vis, idx);",
       "})();"
     ),
     session$ns(output_id),
@@ -1483,7 +1483,8 @@ multiple_spectra <- function(
   if (any(scored)) {
     fig$x$layout <- uniscore_scale(
       fig$x$layout,
-      offset = if (cubic) 8 else 50
+      offset = if (cubic) 8 else 50,
+      show = symbols_show
     )
     # The legend names the shapes of the compounds only, not their colours
     names <- setdiff(peaks_trace_indices(fig) + 1L, which(scored))

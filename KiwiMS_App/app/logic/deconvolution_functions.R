@@ -2510,15 +2510,22 @@ score_marker <- function(trace, score) {
 # reserves a margin that depends on the legend, and its title a row of its own;
 # drawn as shapes and annotations in pixels, the parts keep together, and an
 # export scales them with the labels (downloadPlot in main.R).
+# With the markers hidden (`show` FALSE) the key is hidden and its margin given
+# back; kiwiShowPeakSymbols() (static/js/webgl.js) switches both on screen.
 #' @export
-uniscore_scale <- function(layout, offset, font_color = NULL) {
+uniscore_scale <- function(layout, offset, font_color = NULL, show = TRUE) {
   layout$coloraxis <- list(
     cmin = 0,
     cmax = 1,
     colorscale = "Viridis",
     showscale = FALSE
   )
-  layout$margin$b <- offset + 30
+  margin <- list(
+    shown = offset + 30,
+    hidden = min(layout$margin$b, offset + 30)
+  )
+  layout$meta$key_margin <- margin
+  layout$margin$b <- if (show) margin$shown else margin$hidden
   # The title of the mass axis right under its ticks: without a standoff plotly
   # moves it down into the key where there is a legend
   title <- layout$xaxis$title
@@ -2528,10 +2535,11 @@ uniscore_scale <- function(layout, offset, font_color = NULL) {
   if (length(layout$xaxis$title$text)) {
     layout$xaxis$title$standoff <- 6
   }
-  layout$shapes <- c(layout$shapes, uniscore_bar(offset))
+  layout$shapes <- c(layout$shapes, uniscore_bar(offset, show))
   label <- function(text, x, y, xanchor, yanchor, size) {
     list(
       name = "kiwims-uniscore",
+      visible = show,
       text = text,
       showarrow = FALSE,
       xref = "paper",
@@ -2561,12 +2569,13 @@ uniscore_scale <- function(layout, offset, font_color = NULL) {
 # The bar of the key, 160 x 12 px, as layout shapes. Each step reaches to the
 # right end under the next ones, which leaves no gaps between them.
 #' @export
-uniscore_bar <- function(offset) {
+uniscore_bar <- function(offset, show = TRUE) {
   steps <- 80
   colors <- substr(viridisLite::viridis(steps), 1, 7)
   lapply(seq_len(steps), function(i) {
     list(
       name = "kiwims-uniscore",
+      visible = show,
       type = "rect",
       xref = "paper",
       yref = "paper",
@@ -2601,7 +2610,8 @@ color_by_uniscore <- function(x, score) {
   )
   if (any(peaks)) {
     x$data[peaks] <- lapply(x$data[peaks], score_marker, score)
-    x$layout <- uniscore_scale(x$layout, offset = 50)
+    shown <- vapply(x$data[peaks], function(t) !isFALSE(t$visible), logical(1))
+    x$layout <- uniscore_scale(x$layout, offset = 50, show = any(shown))
   }
   x
 }

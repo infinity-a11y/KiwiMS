@@ -2094,6 +2094,13 @@ test_that("the time view takes times from the sample table and keeps replicates 
   shown <- Filter(function(t) !is.null(t$marker$coloraxis), fig$x$data)
   expect_setequal(vapply(shown, function(t) as.numeric(t$marker$color), 0), c(.1, .2, .3))
   expect_equal(fig$x$layout$coloraxis$cmax, 1)
+  expect_true(all(vapply(fig$x$layout$shapes, `[[`, NA, "visible")))
+  # Without the symbols there is nothing the key explains
+  fig <- multiple_spectra(
+    NULL, samples, cubic = TRUE, time = TRUE, symbols_show = FALSE,
+    hits_summary = hits, units = units, plot_data = scored, uniscore = TRUE
+  )
+  expect_false(any(vapply(fig$x$layout$shapes, `[[`, NA, "visible")))
 })
 
 test_that("spectra without any assigned peak are drawn", {

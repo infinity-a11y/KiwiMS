@@ -100,4 +100,25 @@
       if (axis && !gd._fullLayout._has('gl3d')) axis._rangeInitial = axis.range.slice();
     });
   };
+
+  // Shows or hides the peak symbols: `vis`, the visibility of the traces `idx`.
+  // The key of the UniScore colours (uniscore_scale() in
+  // deconvolution_functions.R) goes along, as it explains the symbols only.
+  window.kiwiShowPeakSymbols = function (gd, vis, idx) {
+    var update = {}, layout = gd.layout || {};
+    var margin = (layout.meta || {}).key_margin;
+    if (margin) {
+      var shown = gd.data.some(function (t, i) {
+        var at = idx.indexOf(i), v = at < 0 ? t.visible : vis[at];
+        return !!(t.marker && t.marker.coloraxis) && v !== false && v !== 'legendonly';
+      });
+      ['shapes', 'annotations'].forEach(function (part) {
+        (layout[part] || []).forEach(function (el, i) {
+          if (el.name === 'kiwims-uniscore') update[part + '[' + i + '].visible'] = shown;
+        });
+      });
+      update['margin.b'] = shown ? margin.shown : margin.hidden;
+    }
+    return Plotly.update(gd, { visible: vis }, update, idx);
+  };
 })();
