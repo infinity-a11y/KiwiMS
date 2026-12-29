@@ -1129,7 +1129,8 @@ samples_declaration_page <- function() {
       ),
       shiny::p(
         shiny::strong("Magic Fill"),
-        " (sidebar) fills what is still empty and changes nothing else: the ",
+        " (sidebar, once an experiment configuration is loaded) fills what ",
+        "is still empty and changes nothing else: the ",
         "Samples table from the rows of the configuration, the Proteins and ",
         "Compounds tables from its optional mass columns, and then the ",
         "protein and compounds of a sample from names found in the sample ",

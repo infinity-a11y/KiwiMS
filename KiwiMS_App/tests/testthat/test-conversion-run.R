@@ -108,3 +108,33 @@ test_that("req() within the run stops it without reporting an error", {
   expect_equal(seen$status, "pending")
   expect_false(any(grepl("Conversion failed", out)))
 })
+
+test_that("Magic Fill can only be clicked with a config loaded", {
+  config <- shiny::reactiveVal(NULL)
+  shiny::testServer(
+    conversion_sidebar$server,
+    args = list(
+      conversion_main_vars = list(
+        input_list = shiny::reactive(run_input()),
+        conversion_ready = shiny::reactive(TRUE),
+        activate_kinact_ki = shiny::reactive(0),
+        samples_confirmed = shiny::reactive(TRUE)
+      ),
+      deconvolution_main_vars = list(continue_conversion = shiny::reactive(0)),
+      config_file = config,
+      config_filename = shiny::reactive("config")
+    ),
+    {
+      disabled <- function() {
+        html <- output$conversion_config_status_ui$html
+        btn <- regmatches(html, regexpr("<button[^>]*magic_fill_btn[^>]*>", html))
+        expect_length(btn, 1)
+        grepl("shinyjs-disabled", btn)
+      }
+      expect_true(disabled())
+      config(data.frame(Sample = "S1"))
+      session$flushReact()
+      expect_false(disabled())
+    }
+  )
+})
