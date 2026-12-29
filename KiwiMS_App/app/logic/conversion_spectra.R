@@ -13,6 +13,9 @@ box::use(
       spectrum_focus_range,
       spectrum_x_meta,
       process_plot_data,
+      sample_uniscore,
+      score_marker,
+      uniscore_scale,
       unmatched_marker,
       unmatched_trace_tag,
     ],
@@ -268,7 +271,7 @@ binding_ordered_hits <- function(
   tbl[order(match(sid, sample_order)), , drop = FALSE]
 }
 
-# Sample order for the annotated spectrum traces
+# Sample order for the Spectrum traces
 #
 # `hits_summary` is arranged by concentration and time whenever both units are
 # available, so the plain row order groups the spectra by concentration. With
@@ -467,7 +470,9 @@ multiple_spectra <- function(
   plot_data = NULL,
   key = NULL,
   # Show the mass range with signal only, see spectrum_focus_range()
-  fit_range = TRUE
+  fit_range = TRUE,
+  # Fill the peak markers by the UniScore of their sample
+  uniscore = FALSE
 ) {
   # Omit NA in samples
   samples <- samples[!is.na(samples)]
@@ -989,6 +994,16 @@ multiple_spectra <- function(
         if (marker$type == "scatter3d") {
           trace$z <- I(peaks_lvl$z_pos)
         }
+        if (isTRUE(uniscore)) {
+          trace <- score_marker(
+            trace,
+            if (is.null(plot_data)) {
+              sample_uniscore(results_list$deconvolution[[s]])
+            } else {
+              plot_data[[s]]$uniscore
+            }
+          )
+        }
         markers[[length(markers) + 1]] <- trace
       }
     }
@@ -1079,7 +1094,6 @@ multiple_spectra <- function(
         )
         plot <- do.call(plotly::add_trace, args)
       }
-
     }
     if (!time) {
       # The spectra are the time points of one concentration in time
@@ -1311,7 +1325,6 @@ multiple_spectra <- function(
         )
         plot_2d <- do.call(plotly::add_trace, args)
       }
-
     }
     if (nrow(peaks_data) > 0 || !time) {
       # As in the cubic branch: set after the final build
@@ -1417,7 +1430,11 @@ multiple_spectra <- function(
         xaxis = list(
           title = "Mass [Da]",
           unit = "Da",
-          lim = if (fit_range) focus else range(spectrum_data$mass, na.rm = TRUE),
+          lim = if (fit_range) {
+            focus
+          } else {
+            range(spectrum_data$mass, na.rm = TRUE)
+          },
           thousands = TRUE,
           at = c(0.5, 0, 1),
           shift = c(-74, -42)
@@ -1455,6 +1472,23 @@ multiple_spectra <- function(
       if (!labels_show) {
         fig$x$layout$scene$zaxis[c("tickvals", "ticktext")] <- NULL
       }
+    }
+  }
+
+  scored <- vapply(
+    fig$x$data,
+    function(t) !is.null(t$marker$coloraxis),
+    logical(1)
+  )
+  if (any(scored)) {
+    fig$x$layout <- uniscore_scale(
+      fig$x$layout,
+      offset = if (cubic) 8 else 50
+    )
+    # The legend names the shapes of the compounds only, not their colours
+    names <- setdiff(peaks_trace_indices(fig) + 1L, which(scored))
+    for (i in names) {
+      fig$x$data[[i]]$marker$color <- font_color
     }
   }
   fig

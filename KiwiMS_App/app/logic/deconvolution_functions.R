@@ -1594,10 +1594,11 @@ plate_sample_at <- function(plate, col, row) {
   tiles$sample[tiles$col == round(col) & tiles$row == round(row)]
 }
 
-# plate_heatmap(): Well plate of a run, coloured by detected peaks ----
+# plate_heatmap(): Well plate of a run, coloured by peaks or UniScore ----
 # plate:       plate_layout() of the run.
 # peak_counts: data.frame(sample, n_peaks) of the samples deconvoluted so far,
-#              with 0 for a sample UniDec found no peak in.
+#              with 0 for a sample UniDec found no peak in, and their
+#              uniscore for `color_by` "uniscore".
 # failed:      samples that failed to deconvolute. Their tile stays uncoloured
 #              and carries a cross, so a failure stands out from a sample that
 #              simply has not been processed yet.
@@ -1610,8 +1611,10 @@ plate_heatmap <- function(
   peak_counts = NULL,
   failed = character(0),
   theme = "light",
-  source = "A"
+  source = "A",
+  color_by = "peaks"
 ) {
+  by_score <- identical(color_by, "uniscore")
   font_color <- if (theme == "light") "black" else "white"
   # Wells as in the Batch Control plates (batch_plate_heatmap())
   empty_color <- empty_well_color(theme)
@@ -1651,8 +1654,15 @@ plate_heatmap <- function(
     n_peaks <- peak_counts$n_peaks[match(s, peak_counts$sample)]
 
     if (!is.na(n_peaks)) {
-      z_mat[r, c] <- n_peaks
-      text_mat[r, c] <- paste0(label, "<br>Peaks: ", n_peaks)
+      score <- peak_counts$uniscore[match(s, peak_counts$sample)] %||% NA_real_
+      z_mat[r, c] <- if (by_score) score else n_peaks
+      text_mat[r, c] <- paste0(
+        label,
+        "<br>Peaks: ",
+        n_peaks,
+        "<br>UniScore: ",
+        if (is.na(score)) "not available" else sprintf("%.2f", score)
+      )
     } else if (s %in% failed) {
       text_mat[r, c] <- paste0(label, "<br>Failed")
       failed_tiles <- rbind(failed_tiles, tiles[i, ])
@@ -1679,6 +1689,26 @@ plate_heatmap <- function(
   # and the failure crosses with the plate
   tile_px <- min(420 / nc, 360 / nr)
 
+  # A score takes the width of four digits, and only some tiles have it
+  value_label <- if (by_score) {
+    list(
+      # As text: plotly labelled the wells without a score "0.00"
+      template = if (tile_px >= 24) "%{text}" else "",
+      text = ifelse(is.na(z_mat), "", sprintf("%.2f", z_mat)),
+      # No colour: plotly picks the one that shows on the tile
+      font = list(size = round(max(8, min(13, tile_px * 0.35))))
+    )
+  } else {
+    list(
+      template = if (tile_px >= 12) "%{z}" else "",
+      text = text_mat,
+      font = list(
+        size = round(max(8, min(14, tile_px * 0.45))),
+        color = "white"
+      )
+    )
+  }
+
   p <- plotly::plot_ly(source = source) |>
     # Every tile in the empty colour underneath; the counts are drawn over it,
     # so a tile without a count (pending, failed, empty) keeps this colour.
@@ -1698,20 +1728,19 @@ plate_heatmap <- function(
       z = z_mat,
       x = cols,
       y = rows,
-      colorscale = colorscale,
-      zmin = zmin,
-      zmax = zmax,
-      showscale = FALSE,
+      colorscale = if (!by_score) colorscale,
+      zmin = if (!by_score) zmin,
+      zmax = if (!by_score) zmax,
+      showscale = by_score,
+      coloraxis = if (by_score) "coloraxis",
       xgap = tile_gap,
       ygap = tile_gap,
-      text = text_mat,
+      text = value_label$text,
+      hovertext = text_mat,
       hoverongaps = TRUE,
-      hovertemplate = "%{text}<extra></extra>",
-      texttemplate = if (tile_px >= 12) "%{z}" else "",
-      textfont = list(
-        size = round(max(8, min(14, tile_px * 0.45))),
-        color = "white"
-      )
+      hovertemplate = "%{hovertext}<extra></extra>",
+      texttemplate = value_label$template,
+      textfont = value_label$font
     )
 
   if (nrow(failed_tiles) > 0) {
@@ -1733,7 +1762,7 @@ plate_heatmap <- function(
       )
   }
 
-  p |>
+  p <- p |>
     plotly::layout(
       dragmode = FALSE,
       showlegend = FALSE,
@@ -1790,6 +1819,11 @@ plate_heatmap <- function(
         filename = paste0(Sys.Date(), "_Plate_Heatmap")
       )
     )
+  if (by_score) {
+    p <- plotly::plotly_build(p)
+    p$x$layout <- uniscore_scale(p$x$layout, offset = 8, font_color)
+  }
+  p
 }
 
 # plate_highlight(): Layout shapes framing the selected sample's tile ----
@@ -2455,50 +2489,128 @@ peak_label_marks <- function(peaks, spectrum_mass, font_color = "black") {
   )
 }
 
-# color_by_uniscore(): Peak markers filled by the UniScore of their sample ----
-# `x` is the `x` of a built spectrum_plot() or multiple_spectra() figure.
-# `scores` is one score, or for several spectra a vector named by sample. The
-# scale is always 0 to 1, so colours compare between figures. Markers without
-# a score keep their colour.
+# score_marker(): A marker trace filled by the UniScore of its sample ----
+# Returned as it is without a score.
 #' @export
-color_by_uniscore <- function(x, scores) {
-  colored <- FALSE
-  for (i in seq_along(x$data)) {
-    trace <- x$data[[i]]
-    if (!identical(trace$mode, "markers")) {
-      next
-    }
-    score <- if (is.null(names(scores))) scores else scores[trace$legendgroup]
-    score <- suppressWarnings(as.numeric(score))
-    if (!isTRUE(is.finite(score))) {
-      next
-    }
-    trace$marker$color <- I(rep(score, length(trace$x)))
-    trace$marker$coloraxis <- "coloraxis"
-    trace$text <- I(paste0(trace$text, sprintf("<br>UniScore: %.2f", score)))
-    x$data[[i]] <- trace
-    colored <- TRUE
+score_marker <- function(trace, score) {
+  score <- suppressWarnings(as.numeric(score))
+  if (!isTRUE(is.finite(score))) {
+    return(trace)
   }
-  if (colored) {
-    x$layout$coloraxis <- list(
-      cmin = 0,
-      cmax = 1,
-      colorscale = "Viridis",
-      # Above the plot: the legend is beside it, the mode bar at the right
-      colorbar = list(
-        title = list(text = "UniScore", side = "top"),
-        orientation = "h",
-        x = 0,
-        xanchor = "left",
-        y = 1,
-        yanchor = "bottom",
-        len = 0.3,
-        thickness = 10,
-        tickvals = c(0, 0.5, 1)
-      )
+  trace$marker$color <- I(rep(score, length(trace$x)))
+  trace$marker$coloraxis <- "coloraxis"
+  trace$text <- I(paste0(trace$text, sprintf("<br>UniScore: %.2f", score)))
+  trace
+}
+
+# uniscore_scale(): The UniScore colours and their key in a figure's layout ----
+# Always 0 to 1, so colours compare between figures. The key is one row under
+# the plot, as under the Batch Control plates: the name, the bar and its ticks,
+# `offset` pixels below the plot area (its axis labels). plotly's own colorbar
+# reserves a margin that depends on the legend, and its title a row of its own;
+# drawn as shapes and annotations in pixels, the parts keep together, and an
+# export scales them with the labels (downloadPlot in main.R).
+#' @export
+uniscore_scale <- function(layout, offset, font_color = NULL) {
+  layout$coloraxis <- list(
+    cmin = 0,
+    cmax = 1,
+    colorscale = "Viridis",
+    showscale = FALSE
+  )
+  layout$margin$b <- offset + 30
+  # The title of the mass axis right under its ticks: without a standoff plotly
+  # moves it down into the key where there is a legend
+  title <- layout$xaxis$title
+  if (is.character(title) && any(nzchar(title))) {
+    layout$xaxis$title <- list(text = title)
+  }
+  if (length(layout$xaxis$title$text)) {
+    layout$xaxis$title$standoff <- 6
+  }
+  layout$shapes <- c(layout$shapes, uniscore_bar(offset))
+  label <- function(text, x, y, xanchor, yanchor, size) {
+    list(
+      name = "kiwims-uniscore",
+      text = text,
+      showarrow = FALSE,
+      xref = "paper",
+      yref = "paper",
+      x = 0.5,
+      y = 0,
+      xanchor = xanchor,
+      yanchor = yanchor,
+      xshift = x,
+      yshift = -offset - y,
+      borderpad = 0,
+      font = c(list(size = size), color = font_color)
     )
   }
+  layout$annotations <- c(
+    layout$annotations,
+    list(
+      label("UniScore", -56, 6, "right", "middle", 12),
+      label("0", -48, 11, "center", "top", 11),
+      label("0.5", 32, 11, "center", "top", 11),
+      label("1", 112, 11, "center", "top", 11)
+    )
+  )
+  layout
+}
+
+# The bar of the key, 160 x 12 px, as layout shapes. Each step reaches to the
+# right end under the next ones, which leaves no gaps between them.
+#' @export
+uniscore_bar <- function(offset) {
+  steps <- 80
+  colors <- substr(viridisLite::viridis(steps), 1, 7)
+  lapply(seq_len(steps), function(i) {
+    list(
+      name = "kiwims-uniscore",
+      type = "rect",
+      xref = "paper",
+      yref = "paper",
+      xsizemode = "pixel",
+      ysizemode = "pixel",
+      xanchor = 0.5,
+      yanchor = 0,
+      x0 = -48 + (i - 1) * 160 / steps,
+      x1 = 112,
+      y0 = -offset,
+      y1 = -offset - 12,
+      fillcolor = colors[i],
+      line = list(width = 0)
+    )
+  })
+}
+
+# color_by_uniscore(): The peaks of one spectrum filled by its UniScore ----
+# `x` is the `x` of a built spectrum_plot() figure. Unmatched peaks keep their
+# own colour.
+#' @export
+color_by_uniscore <- function(x, score) {
+  if (!isTRUE(is.finite(score))) {
+    return(x)
+  }
+  peaks <- vapply(
+    x$data,
+    function(t) {
+      identical(t$mode, "markers") && !unmatched_trace_tag %in% t$meta
+    },
+    logical(1)
+  )
+  if (any(peaks)) {
+    x$data[peaks] <- lapply(x$data[peaks], score_marker, score)
+    x$layout <- uniscore_scale(x$layout, offset = 50)
+  }
   x
+}
+
+# sample_uniscore(): UniScore of a sample of the conversion results ----
+#' @export
+sample_uniscore <- function(sample) {
+  fit <- sample$error
+  as.numeric(fit$Value[match("uniscore", fit$Key)] %||% NA)[1]
 }
 
 # spectrum_plot(): Make spectrum plot interactively (plotly) or non-interactively (ggplot2) ----
@@ -2521,7 +2633,9 @@ spectrum_plot <- function(
   # Between the brackets of the mass differences, in % intensity
   diff_spacing = 5,
   # Show the range with signal only (spectrum_focus_range()), not for `raw`
-  fit_range = TRUE
+  fit_range = TRUE,
+  # Fills the peak markers by this score (color_by_uniscore())
+  uniscore = NULL
 ) {
   if (is.null(plot_data)) {
     plot_data <- process_plot_data(
@@ -3083,6 +3197,9 @@ spectrum_plot <- function(
 
   plot <- slim_spectrum(plot)
   plot$x$layout$meta <- x_meta
+  if (!raw) {
+    plot$x <- color_by_uniscore(plot$x, uniscore)
+  }
   plot
 }
 
@@ -3553,10 +3670,12 @@ process_plot_data_db <- function(
 
 # read_decon_peak_counts(): Number of detected peaks per sample ----
 # One row per sample in `samples`, in that order; a sample without any row in
-# the peaks table (UniDec found nothing above the threshold) counts 0.
+# the peaks table (UniDec found nothing above the threshold) counts 0. With the
+# UniScore of the sample, NA where the database has none.
 #' @export
 read_decon_peak_counts <- function(db_path, samples) {
   samples <- as.character(samples)
+  scores <- data.frame(sample = character(0), Value = numeric(0))
   counts <- tryCatch(
     {
       con <- DBI::dbConnect(
@@ -3569,6 +3688,16 @@ read_decon_peak_counts <- function(db_path, samples) {
         data.frame(sample = character(0), n = integer(0))
       } else {
         ph <- paste(rep("?", length(samples)), collapse = ",")
+        if (DBI::dbExistsTable(con, "error")) {
+          scores <- DBI::dbGetQuery(
+            con,
+            sprintf(
+              "SELECT sample, Value FROM error WHERE Key = 'uniscore' AND sample IN (%s)",
+              ph
+            ),
+            params = as.list(samples)
+          )
+        }
         DBI::dbGetQuery(
           con,
           sprintf(
@@ -3586,6 +3715,7 @@ read_decon_peak_counts <- function(db_path, samples) {
   data.frame(
     sample = samples,
     n_peaks = as.integer(ifelse(is.na(n_peaks), 0L, n_peaks)),
+    uniscore = as.numeric(scores$Value[match(samples, scores$sample)]),
     stringsAsFactors = FALSE
   )
 }

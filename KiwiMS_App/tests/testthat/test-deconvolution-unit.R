@@ -34,9 +34,11 @@ box::use(
     parse_wells,
     read_decon_metrics,
     read_decon_peak_counts,
+    sample_uniscore,
     spectrum_focus_range,
     spectrum_plot,
-    summarise_decon_metrics
+    summarise_decon_metrics,
+    unmatched_trace_tag
   ],
   app/logic/deconvolution_ui[deconv_param_defaults, deconv_param_settings],
   app/logic/user_settings[read_user_settings],
@@ -1052,20 +1054,54 @@ fake_process <- function(alive = FALSE, status = 0L) {
   list(is_alive = function() alive, get_exit_status = function() status)
 }
 
-test_that("markers are filled by the UniScore of their sample", {
-  marker <- function(sample) {
-    list(mode = "markers", x = 1:2, legendgroup = sample, text = c("a", "b"),
-      marker = list(color = "red"))
+test_that("peak markers are filled by the UniScore, unmatched ones not", {
+  marker <- function(meta) {
+    list(
+      mode = "markers",
+      x = 1:2,
+      text = c("a", "b"),
+      meta = meta,
+      marker = list(color = "red")
+    )
   }
-  x <- list(data = list(list(mode = "lines"), marker("A"), marker("B")))
-  res <- color_by_uniscore(x, c(B = NA, A = 0.4))
-  expect_equal(res$data[[1]], x$data[[1]])
+  x <- list(
+    data = list(
+      list(mode = "lines"),
+      marker(NULL),
+      marker(unmatched_trace_tag)
+    )
+  )
+  res <- color_by_uniscore(x, 0.4)
+  expect_equal(res$data[c(1, 3)], x$data[c(1, 3)])
   expect_equal(as.numeric(res$data[[2]]$marker$color), c(0.4, 0.4))
-  expect_equal(res$data[[3]], x$data[[3]])
   expect_equal(res$layout$coloraxis$cmax, 1)
-  # One score for a single spectrum; no score, no change
-  expect_equal(as.numeric(color_by_uniscore(x, 0.7)$data[[3]]$marker$color), c(0.7, 0.7))
+  # No score, no change
   expect_equal(color_by_uniscore(x, NULL), x)
+  expect_equal(color_by_uniscore(x, NA_real_), x)
+
+  fit <- data.frame(Key = c("error", "uniscore"), Value = c(3, 0.8))
+  expect_equal(sample_uniscore(list(error = fit)), 0.8)
+  expect_true(is.na(sample_uniscore(list(error = data.frame()))))
+  expect_true(is.na(sample_uniscore(list())))
+})
+
+test_that("the plate is coloured by peaks or by UniScore", {
+  plate <- plate_layout(c("s1", "s2"), NULL)
+  counts <- data.frame(
+    sample = c("s1", "s2"),
+    n_peaks = c(3L, 1L),
+    uniscore = c(0.42, NA)
+  )
+  z <- function(...) {
+    built <- plotly::plotly_build(plate_heatmap(plate, counts, ...))
+    values <- unlist(built$x$data[[2]]$z)
+    list(values = values[!is.na(values)], axis = built$x$layout$coloraxis)
+  }
+  expect_setequal(z()$values, c(3, 1))
+  expect_null(z()$axis)
+  score <- z(color_by = "uniscore")
+  expect_equal(score$values, 0.42)
+  expect_equal(c(score$axis$cmin, score$axis$cmax), c(0, 1))
 })
 
 test_that("Show All opens planar with symbols below 10 spectra", {

@@ -51,6 +51,7 @@ box::use(
     logic /
     deconvolution_functions[
       relayout_spectrum_marks,
+      sample_uniscore,
       spectrum_plot,
       unmatched_trace_tag,
     ],
@@ -185,10 +186,12 @@ render_binding_interface <- function(
       # resolvable because its complex fits another species, is
       # marked and explained on hover.
       species_binding <- proteoform_binding(sample_rows)
-      sb <- species_binding[match(
-        theor_protein_mw,
-        species_binding$species
-      ), ]
+      sb <- species_binding[
+        match(
+          theor_protein_mw,
+          species_binding$species
+        ),
+      ]
       binding_text <- collapse_species(ifelse(
         sb$limit %in% "shared",
         sprintf(
@@ -303,7 +306,8 @@ render_binding_interface <- function(
     # that carry no complex, so the chart is empty only when the
     # sample has no binding event at all
     tbl <- hits_summary[
-      hits_summary$`Sample ID` %in% input$conversion_sample_picker &
+      hits_summary$`Sample ID` %in%
+        input$conversion_sample_picker &
         is_complex_row(hits_summary),
     ]
 
@@ -393,7 +397,7 @@ render_binding_interface <- function(
     )
   )
 
-  ###### Annotated spectrum ----
+  ###### Spectrum ----
   sample_spectrum <- function() {
     color_variable <- input$color_variable
     selected_sample <- input$conversion_sample_picker
@@ -427,7 +431,10 @@ render_binding_interface <- function(
       ),
       show_mass_diff = !isFALSE(input$sample_view_spectrum_diff),
       show_unmatched = isTRUE(input$sample_view_spectrum_unmatched),
-      fit_range = !isFALSE(input$sample_view_spectrum_fit)
+      fit_range = !isFALSE(input$sample_view_spectrum_fit),
+      uniscore = if (isTRUE(input$sample_view_spectrum_uniscore)) {
+        sample_uniscore(result_list$deconvolution[[selected_sample]])
+      }
     )
   }
 
@@ -443,7 +450,8 @@ render_binding_interface <- function(
     shiny::bindEvent(
       render_trigger(),
       input$conversion_sample_picker,
-      input$truncate_names
+      input$truncate_names,
+      input$sample_view_spectrum_uniscore
     )
 
   # The settings change the labels, brackets and unmatched peaks of
@@ -688,9 +696,7 @@ render_binding_interface <- function(
       ),
       # The order of the table and the sample colours, unless
       # ranked by binding
-      sample_order = if (
-        !isTRUE(input$overview_distribution_sort_binding)
-      ) {
+      sample_order = if (!isTRUE(input$overview_distribution_sort_binding)) {
         ckey$samples
       },
       # On until switched off (NULL before the popover is opened)
@@ -745,11 +751,13 @@ render_binding_interface <- function(
       tbl <- ov_subset()
       # Every picked compound is plotted, with a hit or without
       cmps <- unique(stats::na.omit(tbl$`Cmp Name`))
-      ov_dist_labels(if (length(cmps) > 1) {
-        distribution_labels_default(cmps, compounds = TRUE)
-      } else {
-        distribution_labels_default(tbl$`Sample ID`)
-      })
+      ov_dist_labels(
+        if (length(cmps) > 1) {
+          distribution_labels_default(cmps, compounds = TRUE)
+        } else {
+          distribution_labels_default(tbl$`Sample ID`)
+        }
+      )
       bslib::update_switch(
         "overview_distribution_labels",
         value = ov_dist_labels(),
@@ -776,7 +784,7 @@ render_binding_interface <- function(
     ignoreInit = TRUE
   ))
 
-  ###### Annotated spectrum ----
+  ###### Spectrum ----
 
   # Spectra stack in the order of the table and the sample colours
   # unless ranked by binding (switch offered with concentrations)
@@ -956,7 +964,10 @@ render_binding_interface <- function(
         )),
         fit_range = !isFALSE(shiny::isolate(
           input$overview_spectrum_fit
-        ))
+        )),
+        uniscore = if (isTRUE(input$overview_spectrum_uniscore)) {
+          sample_uniscore(result_list$deconvolution[[samples]])
+        }
       )
     } else {
       plot <- multiple_spectra(
@@ -982,7 +993,8 @@ render_binding_interface <- function(
         )),
         fit_range = !isFALSE(shiny::isolate(
           input$overview_spectrum_fit
-        ))
+        )),
+        uniscore = isTRUE(input$overview_spectrum_uniscore)
       )
     }
 
@@ -1000,6 +1012,7 @@ render_binding_interface <- function(
       input$truncate_names,
       input$color_variable,
       input$overview_spectrum_kind,
+      isTRUE(input$overview_spectrum_uniscore),
       ov_sort_binding(),
       manual_render_spectrum(),
       shiny::isolate(ov_labels_val()),
@@ -1014,6 +1027,7 @@ render_binding_interface <- function(
       render_trigger(),
       input$truncate_names,
       input$overview_spectrum_kind,
+      isTRUE(input$overview_spectrum_uniscore),
       ov_sort_binding(),
       manual_render_spectrum()
     )
@@ -1037,12 +1051,14 @@ render_binding_interface <- function(
     # errored one is lifted by shiny:error; neither may leave the
     # page blocked.
     drawn <- FALSE
-    on.exit(if (!drawn) {
-      session$sendCustomMessage(
-        "kiwi-plot-busy",
-        c(busy, list(off = TRUE))
-      )
-    })
+    on.exit(
+      if (!drawn) {
+        session$sendCustomMessage(
+          "kiwi-plot-busy",
+          c(busy, list(off = TRUE))
+        )
+      }
+    )
     figure <- overview_spectrum_plot()
     drawn <- TRUE
     figure
@@ -1086,10 +1102,12 @@ render_binding_interface <- function(
   track_iface_observer(shiny::observeEvent(
     input$overview_spectrum_labels,
     {
-      shiny::req(!identical(
-        input$overview_spectrum_labels,
-        ov_labels_val()
-      ))
+      shiny::req(
+        !identical(
+          input$overview_spectrum_labels,
+          ov_labels_val()
+        )
+      )
       ov_labels_val(input$overview_spectrum_labels)
       if (ov_spectrum_on_screen()) {
         relayout_spectrum_labels(
@@ -1111,10 +1129,12 @@ render_binding_interface <- function(
   track_iface_observer(shiny::observeEvent(
     input$overview_spectrum_symbols,
     {
-      shiny::req(!identical(
-        input$overview_spectrum_symbols,
-        ov_symbols_val()
-      ))
+      shiny::req(
+        !identical(
+          input$overview_spectrum_symbols,
+          ov_symbols_val()
+        )
+      )
       ov_symbols_val(input$overview_spectrum_symbols)
       if (ov_spectrum_on_screen()) {
         restyle_peak_symbols(

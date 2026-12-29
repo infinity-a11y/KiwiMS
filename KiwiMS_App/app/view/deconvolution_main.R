@@ -43,8 +43,8 @@ box::use(
       relayout_spectrum_marks,
       spectrum_plot,
       summarise_decon_metrics,
+      uniscore_bar,
       analysis_name_problem,
-      color_by_uniscore,
       decon_clear_previous,
       decon_exit_failed,
       decon_failed_samples,
@@ -227,6 +227,8 @@ server <- function(
       # peak count of every sample done so far
       plate = NULL,
       peak_counts = data.frame(sample = character(0), n_peaks = integer(0)),
+      # Drawings of the plate; a page reloaded after a run starts from here too
+      heatmap_ready = 0L,
       # Samples drawn by "Show All" once the run is finished
       show_all_samples = character(0),
       # Progress bar title and status icon of a finished run, held back until
@@ -438,7 +440,7 @@ server <- function(
       show_all_symbols(input$spectrum_symbols_all)
     )
     # Not read from the input, whose first value would draw the spectrum again
-    uniscore_colors <- shiny$reactiveVal(FALSE)
+    uniscore_colors <- shiny$reactiveVal(TRUE)
     shiny$observeEvent(
       input$spectrum_uniscore,
       uniscore_colors(input$spectrum_uniscore)
@@ -489,6 +491,7 @@ server <- function(
             symbols = !isFALSE(input$spectrum_symbols),
             symbols_all = show_all_symbols(),
             uniscore = uniscore_colors(),
+            plate = input$plate_color %||% "peaks",
             fit = !isFALSE(input$spectrum_fit)
           )
         )
@@ -1964,6 +1967,10 @@ server <- function(
             shiny$isolate(reactVars$plate),
             if (!is.null(sel) && !is_show_all(sel)) ms_sample_base(sel)
           )
+          # The relayout replaces all shapes, those of the colour key too
+          if (identical(shiny$isolate(input$plate_color), "uniscore")) {
+            shapes <- c(uniscore_bar(offset = 8), shapes)
+          }
 
           delay(400, {
             plotlyProxy("heatmap", session) |>
@@ -2155,20 +2162,25 @@ server <- function(
           symbols_show = show_peak_symbols(all = TRUE),
           fit_range = fit_mass_range(),
           theme = theme,
-          plot_data = data
+          plot_data = data,
+          uniscore = uniscore_colors()
         )
-        if (uniscore_colors()) {
-          plot$x <- color_by_uniscore(
-            plot$x,
-            vapply(data, function(d) d$uniscore %||% NA_real_, numeric(1))
-          )
-        }
 
         # Plotly's default margins are for axes outside the plot area, which a
         # 3D scene draws inside its own. The browser sets how close the camera
         # gets, from the size of the card (static/js/deconvolution.js).
         if (!is.null(plot$x$layout$scene)) {
-          plot$x$layout$margin <- list(t = 10, r = 10, b = 10, l = 10)
+          plot$x$layout$margin <- list(
+            t = 10,
+            r = 10,
+            # With the key of the UniScore colours
+            b = if (is.null(plot$x$layout$coloraxis)) {
+              10
+            } else {
+              plot$x$layout$margin$b
+            },
+            l = 10
+          )
           plot$x$layout$meta$fit_scene <- TRUE
         }
         plot
@@ -2266,6 +2278,9 @@ server <- function(
             show_mass_diff = FALSE,
             show_peak_symbols = show_peak_symbols(),
             fit_range = fit_mass_range(),
+            uniscore = if (!is_raw_toggle && uniscore_colors()) {
+              plot_data$uniscore
+            },
             theme = theme
           )
         } else if (dir.exists(result_dir)) {
@@ -2280,10 +2295,6 @@ server <- function(
           )
         }
 
-        # The raw m/z view has no peaks
-        if (!is_raw_toggle && !is.null(plot) && uniscore_colors()) {
-          plot$x <- color_by_uniscore(plot$x, plot_data$uniscore)
-        }
         plot
       }
 
@@ -2446,6 +2457,33 @@ server <- function(
       # Drawn once the first sample is done or failed, and redrawn as samples
       # finish (peak counts) or fail (crosses). An all-pending plate has
       # nothing to show or click on.
+      build_plate <- function(theme = "light") {
+        plate_heatmap(
+          reactVars$plate,
+          peak_counts = reactVars$peak_counts,
+          failed = reactVars$failed_samples,
+          theme = theme,
+          source = "decon_plate",
+          color_by = input$plate_color %||% "peaks"
+        )
+      }
+
+      setup_plot_dl(
+        input,
+        output,
+        session,
+        "plate",
+        plot_id = "heatmap",
+        build_fn = function(theme) {
+          shiny$req(plate_shown())
+          build_plate(theme)
+        },
+        filename_fn = function() {
+          paste0(get_session_prefix(), "_Sample_Distribution")
+        },
+        available_fn = plate_shown
+      )
+
       output$heatmap <- renderPlotly({
         plate <- reactVars$plate
         shiny$req(
@@ -2456,12 +2494,7 @@ server <- function(
         waiter_show(id = ns("heatmap"), html = spin_wave())
         on.exit(waiter_hide(id = ns("heatmap")))
 
-        heatmap <- plate_heatmap(
-          plate,
-          peak_counts = reactVars$peak_counts,
-          failed = reactVars$failed_samples,
-          source = "decon_plate"
-        ) |>
+        heatmap <- build_plate() |>
           event_register("plotly_click")
 
         # Signal the highlight observer to re-apply the selection frame, and

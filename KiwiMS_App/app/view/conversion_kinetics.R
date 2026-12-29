@@ -1518,12 +1518,14 @@ render_kinetics_interface <- function(
       units = view_units(),
       time_factor = unit_view()$time_factor,
       key = ckey,
-      fit_range = !isFALSE(input$conc_tab_fit)
+      fit_range = !isFALSE(input$conc_tab_fit),
+      uniscore = isTRUE(input$conc_tab_uniscore)
     )
   }) |>
     shiny::bindEvent(
       conc_tab_conc(),
       input$conc_tab_kind,
+      input$conc_tab_uniscore,
       unit_view()
     )
 
@@ -1550,6 +1552,7 @@ render_kinetics_interface <- function(
         time_factor = unit_view()$time_factor,
         key = ckey,
         fit_range = !isFALSE(input$conc_tab_fit),
+        uniscore = isTRUE(input$conc_tab_uniscore),
         theme = theme
       )
     },
