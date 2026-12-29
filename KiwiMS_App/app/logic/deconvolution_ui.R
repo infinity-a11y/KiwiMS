@@ -494,7 +494,7 @@ deconvolution_results_ui <- function(ns, state = NULL) {
             settings = input_switch(
               ns("params_advanced"),
               "Show Advanced Settings",
-              TRUE
+              FALSE
             ),
             export = table_dl_popover(ns, "params"),
             help = "decon_params_tooltip_bttn"
