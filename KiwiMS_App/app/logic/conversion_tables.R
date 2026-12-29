@@ -208,12 +208,34 @@ set_selected_tab <- function(tab_name, session, id = "tabs") {
 # pixels, so at a fractional height a second scroll bar appeared, and focusing
 # a cell redrew the table between press and release of the mouse button, which
 # lost the click on a checkbox.
+# A table that comes into view or is rendered anew also gets its first cell to
+# type into selected (the protein in the Samples table), so that typing or
+# pasting works without a click. Not while a cell is selected already, the user
+# is in another field (the tolerance redraws the tables) or a dialog is open.
 fill_height_js <- "function(el, x) {
     var hot = this.hot;
+    var selectFirst = function() {
+      if (!el.clientHeight || hot.getSelected() || !hot.countRows() ||
+          document.querySelector('.modal.show') ||
+          document.activeElement.matches(
+            'input:not([type=file]), select, textarea:not(.copyPaste):not(.handsontableInput)'
+          )) return;
+      for (var col = 0; col < hot.countCols(); col++) {
+        var meta = hot.getCellMeta(0, col);
+        if (meta.readOnly || meta.type === 'checkbox') continue;
+        hot.selectCell(0, col);
+        return;
+      }
+    };
+    selectFirst();
     if (hot._fillHeightAttached) return;
     hot._fillHeightAttached = true;
+    var shown = false;
     new ResizeObserver(function() {
-      if (el.clientHeight) hot.render();
+      var appeared = el.clientHeight && !shown;
+      shown = el.clientHeight > 0;
+      if (shown) hot.render();
+      if (appeared) selectFirst();
     }).observe(el);
     // Handsontable opens a cell's list upwards only at the end of the table,
     // not at the end of the part in view
