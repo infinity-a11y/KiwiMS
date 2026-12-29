@@ -580,11 +580,7 @@ report_server <- function(
   set_state <- function(state) {
     session$sendCustomMessage(
       "kiwi-report-state",
-      list(
-        dialog = ns("report_dialog"),
-        state = state,
-        download = ns("report_download")
-      )
+      list(dialog = ns("report_dialog"), state = state)
     )
   }
 
@@ -673,7 +669,7 @@ report_server <- function(
               shiny$div(
                 shiny$tags$b("Report created."),
                 shiny$tags$p(
-                  "The file is in the download folder and opens in any browser. ",
+                  "Save it to keep it, or open it in the browser. ",
                   "PDF export: ",
                   shiny$tags$b("Print / Save as PDF"),
                   "in the opened report."
@@ -700,7 +696,7 @@ report_server <- function(
             footer_button("done", shiny$modalButton("Close")),
             footer_button(
               "done",
-              shiny$downloadButton(ns("report_download"), "Save Again", icon = NULL)
+              shiny$downloadButton(ns("report_download"), "Save", icon = NULL)
             ),
             footer_button(
               "done",
