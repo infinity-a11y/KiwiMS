@@ -3,6 +3,7 @@
 box::use(
   bslib[as_fill_carrier, tooltip],
   DBI[dbConnect, dbDisconnect, dbExistsTable, dbGetQuery],
+  DT[renderDT],
   RSQLite[SQLite, SQLITE_RO],
   plotly[
     event_data,
@@ -30,8 +31,8 @@ box::use(
   app /
     logic /
     deconvolution_functions[
-      add_side_tables,
       decon_param_rows,
+      format_metric,
       plate_heatmap,
       plate_highlight,
       plate_layout,
@@ -110,7 +111,8 @@ box::use(
       deconvolution_results_ui,
       deconvolution_init_ui,
       deconv_param_defaults,
-      deconv_param_settings
+      deconv_param_settings,
+      value_table
     ],
   app /
     logic /
@@ -1854,7 +1856,7 @@ server <- function(
     # of the selection and the run's controls, drawn as `state` gives them
     # (deconvolution_results_ui()) - the state a run left them in, for a page
     # reloaded after a dropped connection. `run_params` are the run's
-    # deconvolution settings, shown beside the spectrum.
+    # deconvolution settings, shown in the Parameters card.
     show_run_results <- function(run_params, state = NULL) {
       run_db_path <- run_db_file
 
@@ -1874,17 +1876,17 @@ server <- function(
           shiny$req(is.numeric(click$x), is.numeric(click$y))
 
           clicked_sample <- plate_sample_at(reactVars$plate, click$x, click$y)
-          # Pending samples have nothing to show yet
+          # Pending samples have nothing to show yet, and the one selected is
+          # on screen: it would not be drawn again and lift the block
           shiny$req(
             length(clicked_sample) == 1,
-            clicked_sample %in% picker_state$choices
+            clicked_sample %in% picker_state$choices,
+            !identical(clicked_sample, result_files_sel())
           )
 
-          block_page(TRUE)
+          spectrum_busy(block = TRUE)
           result_files_sel(clicked_sample)
           updatePickerInput(session, "result_picker", selected = clicked_sample)
-          # Unblock after renders complete (delay covers the spectrum)
-          delay(2000, block_page(FALSE))
         }
       ))
 
@@ -1995,7 +1997,7 @@ server <- function(
       }
 
       # The peak markers are the figure's only marker traces (the lines are
-      # "lines", the metrics annotations), single sample and "Show All" alike
+      # "lines"), single sample and "Show All" alike
       set_run_observer("spectrum_symbols", shiny$observeEvent(
         list(input$spectrum_symbols, input$spectrum_symbols_all),
         {
@@ -2066,56 +2068,63 @@ server <- function(
           ),
           color_variable = "Samples",
           # (points per spectrum: multiple_spectra()'s budget for the figure)
-          # A legend this long would run into the metrics; hover and the
-          # sample axis still name the spectra
-          legend_show = length(samples) <= 12,
+          # With sample names this long a legend would take much of the plot.
+          # The hover names every spectrum, and the cubic view's sample axis
+          # does when the names are short.
+          legend_show = FALSE,
           symbols_show = show_peak_symbols(all = TRUE),
           fit_range = fit_mass_range(),
           theme = theme,
           plot_data = data
         )
 
-        blocks <- side_blocks(
-          function() show_all_metrics(),
-          sprintf("Metrics (mean ± SD, n = %d)", length(samples))
-        )
-        if (length(blocks) == 0) {
-          return(plot)
+        # Plotly's default margins are for axes outside the plot area, which a
+        # 3D scene draws inside its own. The browser sets how close the camera
+        # gets, from the size of the card (static/js/deconvolution.js).
+        if (!is.null(plot$x$layout$scene)) {
+          plot$x$layout$margin <- list(t = 10, r = 10, b = 10, l = 10)
+          plot$x$layout$meta$fit_scene <- TRUE
         }
-        # No sample legend beside the tables: with sample names this long and
-        # the card this narrow, it ran into them on the right and took most of
-        # the height above the plot. The hover names every spectrum (and the
-        # cubic view's sample axis does when the names are short). Set on the
-        # built figure directly; layout() would make add_side_tables() build
-        # all of it again.
-        plot$x$layout$showlegend <- FALSE
-        add_side_tables(plot, blocks, theme = theme)
+        plot
       }
 
-      # side_blocks(): The tables beside the spectrum, as switched on ----
-      # The metrics (`metrics_fn` is only called while they are shown, as it
-      # reads the database) and the run's deconvolution settings.
-      side_blocks <- function(metrics_fn, metrics_caption = "Metrics") {
-        Filter(
-          Negate(is.null),
-          list(
-            if (!isFALSE(input$spectrum_metrics)) {
-              list(rows = metrics_fn(), caption = metrics_caption)
-            },
-            if (!isFALSE(input$spectrum_params)) {
-              list(
-                rows = decon_param_rows(run_params, brief = TRUE),
-                caption = "Parameters"
-              )
+      #### Metrics and Parameters tables ----
+      output$metrics_table <- renderDT(
+        {
+          sel <- shiny$req(result_files_sel())
+          rows <- if (is_show_all(sel)) {
+            show_all_metrics()
+          } else {
+            read_decon_metrics(
+              run_db_path(),
+              ms_sample_base(sel),
+              file.path(analysis_dest(), ms_result_dirname(sel))
+            )
+          }
+          if (is.numeric(rows$Value)) {
+            rows$Value <- format_metric(rows$Value)
+          }
+          names(rows) <- c(
+            "Metric",
+            if (is_show_all(sel)) {
+              sprintf("Mean ± SD (n = %d)", length(reactVars$show_all_samples))
+            } else {
+              "Value"
             }
           )
-        )
-      }
+          value_table(rows, empty = "No metrics for this sample")
+        },
+        server = FALSE
+      )
+
+      output$params_table <- renderDT(
+        value_table(decon_param_rows(run_params)),
+        server = FALSE
+      )
 
       #### Spectrum of the selection ----
-      # The selected sample's spectrum, with its fit statistics beside it
-      # while Show Metrics is on, or all spectra for "Show All". NULL when
-      # there is no data for the sample.
+      # The selected sample's spectrum, or all spectra for "Show All". NULL
+      # when there is no data for the sample.
       build_spectrum <- function(theme = "light") {
         sel <- result_files_sel()
         if (is_show_all(sel)) {
@@ -2155,15 +2164,6 @@ server <- function(
           )
         }
 
-        if (!is.null(plot)) {
-          plot <- add_side_tables(
-            plot,
-            side_blocks(function() {
-              read_decon_metrics(db_sp, sel_base, result_dir)
-            }),
-            theme = theme
-          )
-        }
         plot
       }
 
@@ -2199,8 +2199,9 @@ server <- function(
                 decon_failed_samples(db_sp))
         )
 
-        # Lifted by the browser once drawn; all spectra block the page meanwhile
-        spectrum_busy(block = is_show_all())
+        # Lifted by the browser once drawn. The page is blocked meanwhile, so
+        # that selecting samples quickly does not queue up spectra.
+        spectrum_busy(block = TRUE)
 
         spectrum <- build_spectrum()
         spectrum_ready(TRUE)
@@ -2265,6 +2266,13 @@ server <- function(
         }
         list(sample = sel, info = decon_failure_detail(db_fm, sel))
       }
+
+      # A failed sample draws no spectrum that would lift the block
+      set_run_observer("failed_unblock", shiny$observe({
+        if (!is.null(current_failed_selection())) {
+          spectrum_busy(FALSE)
+        }
+      }))
 
       #### Spectrum card: plot, or the failure message in its place ----
       # A failed sample's plotlyOutput is never mounted at all (rather than

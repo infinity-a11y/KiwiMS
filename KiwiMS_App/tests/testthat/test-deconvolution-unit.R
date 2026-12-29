@@ -20,7 +20,6 @@ box::use(
     decon_samples_with_state,
     decon_worker_count,
     deconvolute,
-    add_side_tables,
     bin_spectrum,
     decon_param_rows,
     downsample_spectrum,
@@ -527,7 +526,7 @@ test_that("read_decon_peak_counts counts peaks and reports 0 for none", {
   expect_equal(nrow(read_decon_peak_counts(db, character(0))), 0L)
 })
 
-test_that("read_decon_metrics labels the error table and add_metrics_table shows it", {
+test_that("read_decon_metrics labels the error table", {
   db <- withr::local_tempfile(fileext = ".db")
   con <- DBI::dbConnect(RSQLite::SQLite(), db)
   DBI::dbWriteTable(
@@ -553,51 +552,6 @@ test_that("read_decon_metrics labels the error table and add_metrics_table shows
   )
   expect_equal(metrics$Value[1], 123.456789)
   expect_equal(nrow(read_decon_metrics(db, "missing")), 0L)
-
-  base <- plotly::plot_ly(
-    data.frame(mass = 1:3, intensity = c(1, 5, 2)),
-    x = ~mass,
-    y = ~intensity,
-    type = "scatter",
-    mode = "lines"
-  ) |>
-    plotly::layout(annotations = list(list(text = "peak label", x = 2, y = 5)))
-  built <- plotly::plotly_build(
-    add_side_tables(base, list(list(rows = metrics)))
-  )
-  texts <- vapply(built$x$layout$annotations, function(a) a$text, "")
-  # The spectrum's own annotations stay, the table's cells are added
-  expect_true("peak label" %in% texts)
-  expect_true(all(metrics$Parameter %in% texts))
-  expect_true("123.46" %in% texts) # always two decimals
-  # No header row: nothing but the statistics and their values
-  expect_length(texts, 1 + 2 * nrow(metrics))
-  # Inner borders only: lines between the rows and one between the columns
-  expect_length(built$x$layout$shapes, nrow(metrics))
-  # The table sits in the right margin, widened to hold it, so the spectrum
-  # never runs under it
-  cells <- built$x$layout$annotations[-1]
-  expect_true(all(vapply(cells, function(a) a$x == 1 && a$xshift > 0, NA)))
-  widest <- max(vapply(cells, function(a) a$xshift, 0))
-  expect_gte(built$x$layout$margin$r, widest)
-
-  # A second block stacks below the first, each with its caption
-  params <- decon_param_rows(data.frame(startz = 1, endz = 100, peaknorm = 2))
-  two <- plotly::plotly_build(add_side_tables(
-    base,
-    list(
-      list(rows = metrics, caption = "Metrics"),
-      list(rows = params, caption = "Parameters")
-    )
-  ))
-  ann <- two$x$layout$annotations
-  depth <- function(text) -ann[[match(text, vapply(ann, `[[`, "", "text"))]]$yshift
-  expect_lt(depth(metrics$Parameter[nrow(metrics)]), depth("<i>Parameters</i>"))
-  expect_lt(depth("<i>Parameters</i>"), depth("Charge State [z]"))
-
-  # No rows, no table
-  expect_identical(add_side_tables(base, list(list(rows = metrics[0, ]))), base)
-  expect_identical(add_side_tables(base, list()), base)
 })
 
 test_that("decon_param_rows labels the run's settings like the start form", {
@@ -644,10 +598,9 @@ test_that("decon_param_rows labels the run's settings like the start form", {
     "native_conf.dat"
   )
 
-  # Further UniDec parameters: listed, or counted where room is short
+  # Further UniDec parameters are listed
   params$unidec <- "psfun 1\nmzsig 1.2"
   expect_equal(tail(decon_param_rows(params)$Value, 2), c("Lorentzian", "1.2"))
-  expect_equal(tail(decon_param_rows(params, brief = TRUE)$Value, 1), "2 changed")
 })
 
 test_that("spectrum_plot draws at display resolution: 1 Da, or 0.1 m/z raw", {

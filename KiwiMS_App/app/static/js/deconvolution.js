@@ -71,7 +71,7 @@ $(document).on('shiny:message', function (e) {
     }
   }
 
-  Shiny.addCustomMessageHandler('kiwi-plot-busy', function (msg) {
+  function raise(msg) {
     if (!msg.output) {
       return Object.keys(pending).forEach(function (k) { lift(pending[k], false); });
     }
@@ -87,7 +87,9 @@ $(document).on('shiny:message', function (e) {
     var host = p.host && document.getElementById(p.host);
     if (host) host.classList.add('is-busy');
     blocker();
-  });
+  }
+
+  Shiny.addCustomMessageHandler('kiwi-plot-busy', raise);
 
   // Draws before the new value arrived belong to the figure being replaced
   $(document).on('shiny:value', function (e) {
@@ -106,18 +108,57 @@ $(document).on('shiny:message', function (e) {
       requestAnimationFrame(function () { lift(p, true); });
     });
   });
+
+  // Arrow keys on the results of a run: Right/Down selects the next sample of
+  // the picker, Left/Up the previous one, from "Show All" the first. The page
+  // is blocked from the key press until the spectrum is drawn, and keys
+  // pressed meanwhile (or held down) are dropped rather than queued.
+  var NS = 'app-deconvolution_main-';
+  var STEP = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
+  // Whatever uses the arrow keys itself, or lies over the results (.inner: the
+  // list within a picker's menu, which is marked as shown even when closed)
+  function keysTaken(target) {
+    if (document.querySelector('.modal.show, .popover.show, .dropdown-menu.show:not(.inner)')) return true;
+    return !!(target.closest && target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="tab"], [role="slider"]'));
+  }
+
+  // On the window while capturing, before Bootstrap's handler on the document:
+  // on the picker's button, focused after a pick, Up/Down would open its list
+  window.addEventListener('keydown', function (e) {
+    var step = STEP[e.key];
+    if (!step || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    var picker = document.getElementById(NS + 'result_picker');
+    if (!picker || picker.disabled || !picker.closest('.run-controls').offsetParent) return;
+    if (keysTaken(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    var overlay = document.getElementById('blocking-overlay');
+    if (pending[NS + 'spectrum'] || (overlay && getComputedStyle(overlay).display !== 'none')) return;
+    var samples = Array.prototype.map.call(picker.options, function (o) { return o.value; })
+      .filter(function (v) { return v !== '__show_all__'; });
+    var at = samples.indexOf(picker.value);
+    var next = samples[at < 0 ? (step > 0 ? 0 : -1) : at + step];
+    if (!next) return;
+    raise({ output: NS + 'spectrum', host: NS + 'spectrum_plot', block: true });
+    $(picker).selectpicker('val', next).trigger('change');
+  }, true);
 })();
 
-// Cubic spectra beside the side tables (add_side_tables() in
-// deconvolution_functions.R)
+// Cubic spectra of a run (layout.meta.fit_scene, set in deconvolution_main.R)
 // Plotly scales a 3D scene by its height alone, so with a fixed camera the
-// cube left a wide gap to the tables in one card and was cut off in another.
-// The camera is set to the closest distance at which the cube and its labels
-// fit into the plot area: before the figure is drawn, and again when the card
-// changes size, unless the view was turned or zoomed by then.
+// cube left much of one card empty and was cut off in another. The camera is
+// set to the closest distance at which the cube and its labels fit into the
+// plot area, and the mass axis drawn out where the card is wide: before the
+// figure is drawn, and again when the card changes size, unless the view was
+// turned or zoomed by then.
 (function () {
   // Room for the tick labels and axis titles around the cube, in pixels
   var PAD = { left: 60, right: 12, top: 12, bottom: 20 };
+  // The longest mass axis, as a multiple of its length in the figure
+  var MAX_STRETCH = 2.5;
   var fitted = {};
 
   function vec(p) { return [p.x, p.y, p.z]; }
@@ -129,13 +170,13 @@ $(document).on('shiny:message', function (e) {
     return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   }
 
-  function isBesideTables(layout) {
-    return !!(layout && layout.scene && layout.scene.camera && layout.scene.aspectratio) &&
-      (layout.annotations || []).some(function (a) { return a.name === 'kiwims-side-table'; });
+  function isFitted(layout) {
+    return !!(layout && layout.meta && layout.meta.fit_scene && layout.scene &&
+      layout.scene.camera && layout.scene.aspectratio);
   }
 
   // The camera looking the way `camera` does, for a scene of w x h pixels with
-  // sample names `labels` pixels wide on its right
+  // sample names `labels` pixels wide on its right, and the area the cube takes
   function fitScene(camera, aspect, w, h, labels) {
     var look = unit(add(vec(camera.center), vec(camera.eye), -1));
     var right = unit(cross(look, vec(camera.up)));
@@ -149,8 +190,8 @@ $(document).on('shiny:message', function (e) {
         });
       });
     });
-    var padRight = PAD.right + labels;
-    var roomX = w - PAD.left - padRight, roomY = h - PAD.top - PAD.bottom;
+    var padRight = PAD.right + labels, padBottom = PAD.bottom + labels / 3;
+    var roomX = w - PAD.left - padRight, roomY = h - PAD.top - padBottom;
     if (roomX < 50 || roomY < 50) return null;
 
     // The cube centred in the room at distance `d`: the camera's target, and
@@ -167,10 +208,11 @@ $(document).on('shiny:message', function (e) {
           box = [Math.min(box[0], x), Math.max(box[1], x), Math.min(box[2], y), Math.max(box[3], y)];
         }
         var dx = (box[0] + box[1]) / 2 - (PAD.left - padRight) / 2;
-        var dy = (box[2] + box[3]) / 2 - (PAD.bottom - PAD.top) / 2;
+        var dy = (box[2] + box[3]) / 2 - (padBottom - PAD.top) / 2;
         c = add(add(c, right, dx * d / focal), up, dy * d / focal);
       }
-      return { center: c, fits: box[1] - box[0] <= roomX && box[3] - box[2] <= roomY };
+      var bw = box[1] - box[0], bh = box[3] - box[2];
+      return { center: c, area: bw * bh, fits: bw <= roomX && bh <= roomY };
     }
 
     var near = 0.5, far = 20;
@@ -179,45 +221,59 @@ $(document).on('shiny:message', function (e) {
       if (at && at.fits) far = mid; else near = mid;
     }
     var best = place(far);
-    return {
-      up: camera.up,
-      center: xyz(best.center),
-      eye: xyz(add(best.center, look, -far))
+    return best && {
+      area: best.area,
+      camera: {
+        up: camera.up,
+        center: xyz(best.center),
+        eye: xyz(add(best.center, look, -far))
+      }
     };
   }
 
-  function fit(el, layout) {
+  // { camera, aspect }, from the proportions `aspect` the figure came with
+  function fit(el, layout, aspect) {
     var m = layout.margin || {}, z = layout.scene.zaxis || {};
     var names = z.showticklabels ? [].concat(z.ticktext || []) : [];
     var longest = Math.max.apply(null, [0].concat(names.map(function (n) { return String(n).length; })));
-    return fitScene(
-      layout.scene.camera, layout.scene.aspectratio,
-      el.clientWidth - (m.l || 0) - (m.r || 0), el.clientHeight - (m.t || 0) - (m.b || 0),
-      longest * 4 // slanted, and partly over the cube
-    );
+    var best = null;
+    for (var s = 1; s <= MAX_STRETCH + 0.01; s += 0.1) {
+      var stretched = { x: aspect.x * s, y: aspect.y, z: aspect.z };
+      var view = fitScene(
+        layout.scene.camera, stretched,
+        el.clientWidth - (m.l || 0) - (m.r || 0), el.clientHeight - (m.t || 0) - (m.b || 0),
+        longest * 4 // slanted, and partly over the cube
+      );
+      if (view && (!best || view.area > best.area)) {
+        best = { area: view.area, camera: view.camera, aspect: stretched };
+      }
+    }
+    return best;
   }
 
-  function remember(el, camera) {
-    // A copy: plotly writes later changes of the view into the object it got
-    fitted[el.id] = {
-      camera: JSON.parse(JSON.stringify(camera)), w: el.clientWidth, h: el.clientHeight
-    };
+  function remember(el, view, aspect) {
+    // Copies: plotly writes later changes of the view into the object it got
+    fitted[el.id] = JSON.parse(JSON.stringify({
+      camera: view.camera, aspect: aspect, w: el.clientWidth, h: el.clientHeight
+    }));
   }
 
   $(document).on('shiny:value', function (e) {
     delete fitted[e.name];
     var layout = e.value && e.value.x && e.value.x.layout;
     var el = document.getElementById(e.name);
-    if (!el || !el.clientWidth || !isBesideTables(layout)) return;
-    var camera = fit(el, layout);
-    if (!camera) return;
-    layout.scene.camera = camera;
-    remember(el, camera);
+    if (!el || !el.clientWidth || !isFitted(layout)) return;
+    var aspect = layout.scene.aspectratio;
+    var view = fit(el, layout, aspect);
+    if (!view) return;
+    layout.scene.camera = view.camera;
+    layout.scene.aspectratio = view.aspect;
+    remember(el, view, aspect);
   });
 
   $(document).on('plotly_afterplot', function (e) {
     var el = e.target, last = fitted[el.id];
-    if (!last || !el.clientWidth || !isBesideTables(el.layout)) return;
+    if (!last || !el.clientWidth || !isFitted(el.layout)) return;
     if (last.w === el.clientWidth && last.h === el.clientHeight) return;
     var scene = el._fullLayout.scene._scene, now = scene && scene.getCamera();
     if (!now) return;
@@ -228,10 +284,10 @@ $(document).on('shiny:message', function (e) {
       });
     });
     if (!kept) return void delete fitted[el.id];
-    var camera = fit(el, el.layout);
-    if (!camera) return;
-    remember(el, camera);
-    Plotly.relayout(el, { 'scene.camera': camera });
+    var view = fit(el, el.layout, last.aspect);
+    if (!view) return;
+    remember(el, view, last.aspect);
+    Plotly.relayout(el, { 'scene.camera': view.camera, 'scene.aspectratio': view.aspect });
   });
 })();
 

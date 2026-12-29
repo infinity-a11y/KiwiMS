@@ -726,19 +726,11 @@ decon_spectrum_page <- function() {
         "Show Symbols",
         "Marks the detected peaks with a symbol. Off to begin with for ",
         "\"Show All\", where they would cover the spectra."
-      ),
-      help_def(
-        "Show Metrics",
-        "Lists the statistics UniDec reports for the sample in a table ",
-        "beside the spectrum (see below)."
-      ),
-      help_def(
-        "Show Parameters",
-        "Lists the deconvolution settings the run was started with, below ",
-        "the metrics. They are the same for every sample of the run. Base ",
-        "Configuration names the UniDec configuration file the run imported, ",
-        "if one was set (see below)."
       )
+    ),
+    shiny::p(
+      "The arrow keys step through the samples: Right or Down selects the ",
+      "next one, Left or Up the previous one."
     ),
     shiny::p(
       "Check that the unbound protein and its expected complexes appear as ",
@@ -750,14 +742,22 @@ decon_spectrum_page <- function() {
       "Show All (selected at the end of the run) draws the deconvoluted ",
       "spectra of all of them together, failed samples left out. The ",
       "Settings then switch between Cubic (one spectrum behind the other) ",
-      "and Planar (all on the same axes), and Show Metrics lists the mean ",
+      "and Planar (all on the same axes), and the Metrics card lists the mean ",
       "and standard deviation of each metric over these samples."
     ),
     shiny::p(
       "A sample that failed shows the reason instead of a spectrum; Copy ",
       "puts the error message on the clipboard."
     ),
-    shiny::p("The metrics of a sample:"),
+    shiny::p(
+      "The Parameters card lists the deconvolution settings the run was ",
+      "started with. They are the same for every sample of the run. Base ",
+      "Configuration names the UniDec configuration file the run imported, ",
+      "if one was set (see below)."
+    ),
+    shiny::p(
+      "The Metrics card lists the statistics UniDec reports for the sample:"
+    ),
     help_defs(
       help_def(
         "Fitting Error",

@@ -3558,6 +3558,7 @@ decon_metric_labels <- c(
 
 # Metrics are shown with two decimals throughout, whatever their magnitude,
 # so the values of one table (and of samples against each other) line up
+#' @export
 format_metric <- function(v) sprintf("%.2f", v)
 
 # read_decon_metrics(): UniDec fit statistics of one sample ----
@@ -3636,7 +3637,7 @@ scale_spectrum <- function(mass, peaks) {
 
 # summarise_decon_metrics(): Mean and SD of the fit statistics of samples ----
 # For "Show All": one row per statistic over `samples`, from the run
-# database's error table. Value is "mean ± SD" ready for add_side_tables().
+# database's error table. Value is "mean ± SD" as text.
 #' @export
 summarise_decon_metrics <- function(db_path, samples) {
   if (length(samples) == 0 || is.null(db_path) || !file.exists(db_path)) {
@@ -3711,14 +3712,13 @@ mean_decon_metrics <- function(rows) {
   )
 }
 
-# decon_param_rows(): The run's deconvolution settings, for a side table ----
+# decon_param_rows(): The run's deconvolution settings, for a table ----
 # `params` is the one-row data.frame of the start form's values the run was
 # launched with (config$params in deconvolution_main.R), so it holds for
 # every spectrum of the run. Labelled and grouped as the start form shows
-# them. Returns data.frame(Parameter, Value). `brief` counts the further UniDec
-# parameters changed instead of listing them, for the room beside a spectrum.
+# them. Returns data.frame(Parameter, Value).
 #' @export
-decon_param_rows <- function(params, brief = FALSE) {
+decon_param_rows <- function(params) {
   if (is.null(params) || !is.data.frame(params) || nrow(params) == 0) {
     return(data.frame(Parameter = character(0), Value = character(0)))
   }
@@ -3792,9 +3792,6 @@ decon_param_rows <- function(params, brief = FALSE) {
   extra <- unidec_labels(conf_values(
     strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
   ))
-  if (brief && length(extra)) {
-    extra <- c("Further Parameters" = paste(length(extra), "changed"))
-  }
   if (length(extra)) {
     rows <- rbind(
       rows,
@@ -3806,175 +3803,6 @@ decon_param_rows <- function(params, brief = FALSE) {
     )
   }
   rows
-}
-
-# add_side_tables(): Tables beside a spectrum ----
-# Blocks of two columns (name, value), each without a header and with inner
-# borders only, stacked in the figure's right margin. The margin is widened
-# to the tables, so the plot area (axes or a cubic view's 3D scene) shrinks
-# by exactly that much and they never cover a peak, whatever the card's size.
-# They go along with the figure into an export. A legend, if any, belongs
-# below them in the same margin (see the "Show All" plot in
-# deconvolution_main.R).
-#
-# Drawn from annotations and line shapes rather than plotly table traces,
-# which always outline every cell. All of it is placed in pixels from the
-# top right corner of the plot area, with the columns of all blocks sized
-# from their longest text so they line up.
-#
-# `blocks` is a list of list(rows = data.frame(Parameter, Value), caption);
-# a numeric Value is formatted here (format_metric(): two decimals), a
-# character one is shown as it is, and the optional caption is a line above
-# its block. Blocks without rows are skipped.
-#' @export
-add_side_tables <- function(plot, blocks, theme = "light") {
-  blocks <- Filter(function(b) !is.null(b$rows) && nrow(b$rows) > 0, blocks)
-  if (length(blocks) == 0) {
-    return(plot)
-  }
-
-  dark <- tolower(theme) != "light"
-  font_color <- if (dark) "white" else "black"
-  line_color <- if (dark) "rgba(255,255,255,0.3)" else "rgba(0,0,0,0.25)"
-
-  blocks <- lapply(blocks, function(b) {
-    b$values <- if (is.numeric(b$rows$Value)) {
-      format_metric(b$rows$Value)
-    } else {
-      as.character(b$rows$Value)
-    }
-    b
-  })
-
-  row_h <- 22
-  caption_h <- 24
-  block_gap <- 14
-  # Column widths from the text: about 7 px per character at 12 px, plus
-  # padding on both sides of the cell
-  pad <- 8
-  char_w <- 7
-  labels <- unlist(lapply(blocks, function(b) b$rows$Parameter))
-  values <- unlist(lapply(blocks, function(b) b$values))
-  captions <- unlist(lapply(blocks, function(b) b$caption))
-  label_w <- max(nchar(labels)) * char_w + 2 * pad
-  value_w <- max(nchar(values)) * char_w + 2 * pad
-  table_w <- max(
-    label_w + value_w,
-    if (length(captions)) max(nchar(captions)) * 6.5 + 2 * pad else 0
-  )
-  value_w <- table_w - label_w
-  gap <- 16 # between the plot area and the tables
-
-  # Every annotation and line of the tables carries this name, which is how
-  # the image export (the downloadPlot handler in main.R) finds them: it grows
-  # the canvas to fit them rather than squeezing the plot.
-  side_table_name <- "kiwims-side-table"
-
-  text_ann <- function(text, xanchor, xshift, offset, size = 12) {
-    list(
-      name = side_table_name,
-      text = text,
-      x = 1,
-      y = 1,
-      xref = "paper",
-      yref = "paper",
-      xanchor = xanchor,
-      yanchor = "middle",
-      xshift = xshift,
-      yshift = -offset,
-      showarrow = FALSE,
-      font = list(color = font_color, size = size)
-    )
-  }
-  line_px <- function(x0, x1, y0, y1) {
-    list(
-      name = side_table_name,
-      type = "line",
-      xref = "paper",
-      xsizemode = "pixel",
-      xanchor = 1,
-      x0 = x0,
-      x1 = x1,
-      yref = "paper",
-      ysizemode = "pixel",
-      yanchor = 1,
-      y0 = y0,
-      y1 = y1,
-      line = list(color = line_color, width = 1)
-    )
-  }
-
-  annotations <- list()
-  shapes <- list()
-  top <- 0
-  for (b in blocks) {
-    if (!is.null(b$caption)) {
-      annotations <- c(annotations, list(text_ann(
-        paste0("<i>", b$caption, "</i>"),
-        "left",
-        gap + pad,
-        top + caption_h / 2,
-        size = 11
-      )))
-      top <- top + caption_h
-    }
-    n <- nrow(b$rows)
-    for (i in seq_len(n)) {
-      offset <- top + (i - 0.5) * row_h
-      annotations <- c(
-        annotations,
-        list(
-          text_ann(b$rows$Parameter[i], "left", gap + pad, offset),
-          text_ann(b$values[i], "right", gap + table_w - pad, offset)
-        )
-      )
-      if (i < n) {
-        y <- -(top + i * row_h)
-        shapes <- c(shapes, list(line_px(gap, gap + table_w, y, y)))
-      }
-    }
-    shapes <- c(
-      shapes,
-      list(line_px(gap + label_w, gap + label_w, -top, -(top + n * row_h)))
-    )
-    top <- top + n * row_h + block_gap
-  }
-
-  # Appended to the built layout: layout(shapes = ...) would replace the
-  # spectrum's own peak label shapes and annotations instead. A figure that
-  # is built already (spectrum_plot() and multiple_spectra() return one) and
-  # has no layout() change pending is not built again: that re-checks every
-  # trace, a noticeable cost with hundreds of spectra.
-  built <- if (length(plot$x$data) > 0 && length(plot$x$layoutAttrs) == 0) {
-    plot
-  } else {
-    plotly::plotly_build(plot)
-  }
-  lay <- built$x$layout
-  lay$annotations <- c(lay$annotations, annotations)
-  lay$shapes <- c(lay$shapes, shapes)
-  lay$margin$r <- gap + table_w + pad
-  if (!is.null(lay$scene)) {
-    # The legend no longer runs over the scene, so it needs no dodging. The
-    # tilted view projects the cube left of the camera's target; aiming a
-    # little to its left centres the cube in the scene.
-    lay$scene$camera$center$x <- -0.2
-    # Only the direction of the view counts here: how close the camera gets
-    # depends on the size of the card, so the browser sets it (fitScene() in
-    # static/js/deconvolution.js).
-    eye <- lay$scene$camera$eye
-    if (!is.null(eye)) {
-      lay$scene$camera$eye <- lapply(eye, function(v) v * 1.3)
-    }
-    # plotly's default margins (100 px top, 80 px bottom and left) are for
-    # axes outside the plot area, which a 3D scene draws inside its own; as
-    # the projection scales with the scene's height, they only shrank it
-    lay$margin$t <- 10
-    lay$margin$b <- 10
-    lay$margin$l <- 10
-  }
-  built$x$layout <- lay
-  built
 }
 
 # generate_decon_rslt(): Finalise the SQLite DB after all workers complete ----
