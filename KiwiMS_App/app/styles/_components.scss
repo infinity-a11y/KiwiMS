@@ -26,6 +26,15 @@ code {
   --bs-btn-disabled-opacity: 0.45;
 }
 
+// Text and fill change at once. Bootstrap fades both, but while the page is
+// busy the browser fades only the fill: dark text on a dark button
+.btn,
+.nav-link,
+.page-link,
+.accordion-button {
+  transition: none;
+}
+
 .btn-default:not(.btn-primary),
 [data-bs-theme="light"] .btn-default:not(.btn-primary) {
   --bs-btn-color: var(--kiwi-ink);
