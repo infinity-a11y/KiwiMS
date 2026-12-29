@@ -21,6 +21,7 @@ box::use(
     palette[
       categorical_palette,
       color_alpha,
+      empty_well_color,
       ramp_at,
       ramp_colorscale,
       status_colors,
@@ -1124,7 +1125,7 @@ batch_plate_heatmap <- function(
 
   font_color <- if (theme == "light") "black" else "white"
   paper_bg <- if (theme == "light") "#f0f0f5" else "#23252e"
-  tile_bg <- "rgba(190,192,200,0.38)"
+  tile_bg <- empty_well_color(theme)
 
   df <- dplyr::distinct(hits_summary, Sample, .keep_all = TRUE)
   # Concentration and time columns carry their unit in the name

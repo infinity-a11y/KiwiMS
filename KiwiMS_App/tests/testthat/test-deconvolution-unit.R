@@ -601,6 +601,16 @@ test_that("decon_param_rows labels the run's settings like the start form", {
   # Further UniDec parameters are listed
   params$unidec <- "psfun 1\nmzsig 1.2"
   expect_equal(tail(decon_param_rows(params)$Value, 2), c("Lorentzian", "1.2"))
+
+  # All of the advanced ones with their defaults, or none
+  all <- decon_param_rows(params, advanced = "all")
+  expect_equal(nrow(all), 9L + 26L)
+  expect_equal(all$Value[all$Parameter == "Peak shape"], "Lorentzian")
+  expect_equal(all$Value[all$Parameter == "Max. iterations"], "100")
+  expect_equal(nrow(decon_param_rows(params, advanced = "none")), 9L)
+  # Not recorded: the base configuration may have set them
+  params$unidec <- NULL
+  expect_equal(nrow(decon_param_rows(params, advanced = "all")), 9L)
 })
 
 test_that("spectrum_plot draws at display resolution: 1 Da, or 0.1 m/z raw", {

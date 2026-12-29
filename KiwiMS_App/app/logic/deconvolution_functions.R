@@ -30,7 +30,7 @@ box::use(
 box::use(
   app / logic / conversion_constants[run_limits],
   app / logic / ms_formats[ms_sample_base],
-  app / logic / palette[ramp_colorscale, status_colors],
+  app / logic / palette[empty_well_color, ramp_colorscale, status_colors],
   app / logic / unidec_params[conf_values, unidec_labels],
 )
 
@@ -1613,22 +1613,15 @@ plate_heatmap <- function(
   source = "A"
 ) {
   font_color <- if (theme == "light") "black" else "white"
-  empty_color <- if (theme == "light") {
-    "rgba(195,197,205,1)"
-  } else {
-    "rgba(42,44,52,1)"
-  }
-  tile_bg <- if (theme == "light") {
-    "rgba(148,150,158,0.35)"
-  } else {
-    "rgba(118,120,128,0.55)"
-  }
+  # Wells as in the Batch Control plates (batch_plate_heatmap())
+  empty_color <- empty_well_color(theme)
 
   rows <- plate$rows
   cols <- plate$cols
   tiles <- plate$tiles
   nr <- length(rows)
   nc <- length(cols)
+  tile_gap <- if (nc > 12) 2 else 3
 
   if (
     is.null(peak_counts) ||
@@ -1696,8 +1689,8 @@ plate_heatmap <- function(
       y = rows,
       colorscale = list(list(0, empty_color), list(1, empty_color)),
       showscale = FALSE,
-      xgap = 3,
-      ygap = 3,
+      xgap = tile_gap,
+      ygap = tile_gap,
       hoverinfo = "skip"
     ) |>
     plotly::add_trace(
@@ -1709,8 +1702,8 @@ plate_heatmap <- function(
       zmin = zmin,
       zmax = zmax,
       showscale = FALSE,
-      xgap = 3,
-      ygap = 3,
+      xgap = tile_gap,
+      ygap = tile_gap,
       text = text_mat,
       hoverongaps = TRUE,
       hovertemplate = "%{text}<extra></extra>",
@@ -1763,8 +1756,7 @@ plate_heatmap <- function(
         range = c(min(cols) - 0.5, max(cols) + 0.5),
         scaleanchor = "y",
         scaleratio = 1,
-        # Shrink the plot area to the plate rather than padding the ranges,
-        # so the background shows only between the tiles
+        # Shrink the plot area to the plate rather than padding the ranges
         constrain = "domain"
       ),
       yaxis = list(
@@ -1779,8 +1771,8 @@ plate_heatmap <- function(
         zeroline = FALSE,
         automargin = FALSE
       ),
-      margin = list(t = 25, r = 8, b = 0, l = 30),
-      plot_bgcolor = tile_bg,
+      margin = list(t = 25, r = 8, b = 10, l = 30),
+      plot_bgcolor = "rgba(0,0,0,0)",
       paper_bgcolor = "rgba(0,0,0,0)"
     ) |>
     plotly::config(
@@ -3716,9 +3708,10 @@ mean_decon_metrics <- function(rows) {
 # `params` is the one-row data.frame of the start form's values the run was
 # launched with (config$params in deconvolution_main.R), so it holds for
 # every spectrum of the run. Labelled and grouped as the start form shows
-# them. Returns data.frame(Parameter, Value).
+# them. `advanced` says which of the advanced settings follow: those "changed"
+# from UniDec's defaults, "all" or "none". Returns data.frame(Parameter, Value).
 #' @export
-decon_param_rows <- function(params) {
+decon_param_rows <- function(params, advanced = "changed") {
   if (is.null(params) || !is.data.frame(params) || nrow(params) == 0) {
     return(data.frame(Parameter = character(0), Value = character(0)))
   }
@@ -3788,10 +3781,20 @@ decon_param_rows <- function(params) {
       )
     )
   }
-  # Further UniDec parameters that differ from its defaults
-  extra <- unidec_labels(conf_values(
-    strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
-  ))
+  # The advanced settings. A run from before they were recorded has none to
+  # list: its base configuration may have set any of them.
+  extra <- if (
+    advanced == "none" || (nrow(rows) > 8L && is.null(params[["unidec"]]))
+  ) {
+    character(0)
+  } else {
+    unidec_labels(
+      conf_values(
+        strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
+      ),
+      all = advanced == "all"
+    )
+  }
   if (length(extra)) {
     rows <- rbind(
       rows,

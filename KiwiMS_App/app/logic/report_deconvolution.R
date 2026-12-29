@@ -252,7 +252,8 @@ decon_spectrum_json <- function(
 #           a named list of process_plot_data_db() results.
 # view:     the settings of the app's spectrum: masses (labels) and markers
 #           (symbols) of the single spectra, markers of the overlays
-#           (symbols_all). An element looks as its card does.
+#           (symbols_all), and whether the parameters include the advanced
+#           ones. An element looks as its card does.
 #' @export
 decon_report <- function(
   db,
@@ -301,7 +302,10 @@ decon_report <- function(
   })
   if (has("params")) {
     add("parameters", "Deconvolution parameters", "Parameters", function() {
-      part("params", report_values(decon_param_rows(params)))
+      part("params", report_values(decon_param_rows(
+        params,
+        advanced = if (isFALSE(view$advanced)) "none" else "all"
+      )))
     })
   }
   if (has("results") || has("peaks")) {

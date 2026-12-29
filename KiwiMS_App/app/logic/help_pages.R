@@ -742,21 +742,22 @@ decon_spectrum_page <- function() {
       "Show All (selected at the end of the run) draws the deconvoluted ",
       "spectra of all of them together, failed samples left out. The ",
       "Settings then switch between Cubic (one spectrum behind the other) ",
-      "and Planar (all on the same axes), and the Metrics card lists the mean ",
-      "and standard deviation of each metric over these samples."
+      "and Planar (all on the same axes)."
     ),
     shiny::p(
       "A sample that failed shows the reason instead of a spectrum; Copy ",
       "puts the error message on the clipboard."
-    ),
+    )
+  )
+}
+
+decon_metrics_page <- function() {
+  help_modal(
+    "Metrics",
     shiny::p(
-      "The Parameters card lists the deconvolution settings the run was ",
-      "started with. They are the same for every sample of the run. Base ",
-      "Configuration names the UniDec configuration file the run imported, ",
-      "if one was set (see below)."
-    ),
-    shiny::p(
-      "The Metrics card lists the statistics UniDec reports for the sample:"
+      "The statistics UniDec reports for the sample selected above. With ",
+      "Show All, the mean and standard deviation of each over all ",
+      "deconvoluted samples, which is also what the report includes."
     ),
     help_defs(
       help_def(
@@ -803,17 +804,34 @@ decon_spectrum_page <- function() {
     help_note(
       "The last four are deconvolution settings, not results. They are ",
       "listed so the run can be reproduced."
+    )
+  )
+}
+
+decon_params_page <- function() {
+  help_modal(
+    "Parameters",
+    shiny::p(
+      "The deconvolution settings the run was started with, the same for ",
+      "every sample of the run. The help of each setting is in the ",
+      "deconvolution form."
+    ),
+    help_defs(
+      help_def(
+        "Show Advanced Settings",
+        "(Settings) Also lists the settings the form shows under Edit ",
+        "advanced settings, whether changed or left at their UniDec default. ",
+        "The report includes them as the card does."
+      ),
+      help_def(
+        "Base Configuration",
+        "Names the UniDec configuration file the run imported, if one was set."
+      )
     ),
     help_section(
       "Base Configuration",
       shiny::p(
-        "The deconvolution form also shows the UniDec parameters a binding ",
-        "analysis rarely needs, the last four metrics above among them. Tick ",
-        "Edit advanced settings to change them. Each starts from its UniDec ",
-        "default."
-      ),
-      shiny::p(
-        "They can also come from a UniDec _conf.dat, the file UniDec writes ",
+        "The advanced settings can also come from a UniDec _conf.dat, the file UniDec writes ",
         "beside its results: load it with UniDec config above the form, and ",
         "save it there to apply it in later sessions as well. It fills the ",
         "advanced parameters. The ranges, the peak parameters and the sample ",
@@ -884,6 +902,8 @@ deconvolution_help <- list(
   mz_axis_tooltip_bttn = mz_axis_page,
   mass_spectrum_tooltip_bttn = mass_spectrum_page,
   mass_spectra_tooltip_bttn = decon_spectrum_page,
+  decon_metrics_tooltip_bttn = decon_metrics_page,
+  decon_params_tooltip_bttn = decon_params_page,
   well_plate_tooltip_bttn = well_plate_page
 )
 
@@ -2682,8 +2702,8 @@ run_quality_page <- function() {
 stats_controls <- function() {
   help_defs(
     help_def(
-      "Hit Rate Parameter",
-      "Shows Correct [%] or Unmatched [%] in all plots of the tab."
+      "Correct [%] / Unmatched [%]",
+      "Click one of the two cards to show its hit rate in all plots of the tab."
     )
   )
 }
@@ -2796,7 +2816,7 @@ batch_heatmap_page <- function() {
       help_def("Total % Binding", "Binding of the sample."),
       help_def(
         "Hit Rate",
-        "Correct [%] or Unmatched [%] of the sample (switch in Settings)."
+        "Correct [%] or Unmatched [%] of the sample (click its card to switch)."
       ),
       help_def(
         "Compound / Protein / Concentration / Time",

@@ -62,7 +62,7 @@ box::use(
   app / logic / help_modal[bind_help],
   app / logic / folder_picker[open_folder],
   app / logic / help_pages[deconvolution_help],
-  app / logic / plot_download[setup_plot_dl],
+  app / logic / plot_download[setup_plot_dl, setup_table_dl],
   app / logic / report[report_server, report_toggle],
   app /
     logic /
@@ -369,7 +369,9 @@ server <- function(
     planned_db_samples <- function() {
       dest_dir <- effective_dest() %||% deconvolution_sidebar_vars$targetpath()
       name <- analysis_name()
-      db_path <- if (!is.null(dest_dir) && is.null(analysis_name_problem(name))) {
+      db_path <- if (
+        !is.null(dest_dir) && is.null(analysis_name_problem(name))
+      ) {
         file.path(dest_dir, paste0(name, ".db"))
       }
       decon_planned_samples(planned_inputs(), db_path)
@@ -429,17 +431,22 @@ server <- function(
       elements = decon_report_elements,
       picks = function() {
         done <- run_done_samples()
-        list(samples = list(
-          label = "Individual sample spectra",
-          choices = done,
-          default = done
-        ))
+        list(
+          samples = list(
+            label = "Individual sample spectra",
+            choices = done,
+            default = done
+          )
+        )
       },
       unavailable = function() {
         done <- run_done_samples()
         out <- character(0)
         if (length(done) < 2) {
-          out[c("planar", "cubic")] <- "Requires at least two deconvoluted samples"
+          out[c(
+            "planar",
+            "cubic"
+          )] <- "Requires at least two deconvoluted samples"
         }
         if (!length(decon_raw_samples(done, analysis_dest()))) {
           out["raw"] <- "UniDec output files not retained"
@@ -461,7 +468,8 @@ server <- function(
             labels = !isFALSE(input$spectrum_annotation),
             symbols = !isFALSE(input$spectrum_symbols),
             symbols_all = isTRUE(input$spectrum_symbols_all),
-            fit = !isFALSE(input$spectrum_fit)
+            fit = !isFALSE(input$spectrum_fit),
+            advanced = !isFALSE(input$params_advanced)
           )
         )
       },
@@ -482,7 +490,9 @@ server <- function(
       causes <- vapply(
         samples,
         function(s) {
-          info <- tryCatch(decon_failure_detail(db, s), error = function(e) NULL)
+          info <- tryCatch(decon_failure_detail(db, s), error = function(e) {
+            NULL
+          })
           if (is.null(info$cause)) "cause unknown" else info$cause
         },
         character(1)
@@ -533,13 +543,13 @@ server <- function(
       for (id in names(deconv_param_settings)) {
         value <- input[[id]]
         # A blank numeric input reads as NA; NULL would drop the entry
-        if (is.null(value)) value <- NA
+        if (is.null(value)) {
+          value <- NA
+        }
         # Only what differs from the stored setting is kept, so a parameter the
         # user never touched still follows a later change in the Settings
         # modal instead of being pinned to the value read at card startup.
-        if (
-          !identical(as.character(value), as.character(defaults[[id]]))
-        ) {
+        if (!identical(as.character(value), as.character(defaults[[id]]))) {
           values[[id]] <- value
         }
       }
@@ -1025,7 +1035,11 @@ server <- function(
         shiny$updateNumericInput(session, "masslb", value = rng$low)
         shiny$updateNumericInput(session, "massub", value = rng$high)
         write_log(paste0(
-          "Mass range set from config: ", rng$low, " - ", rng$high, " Da"
+          "Mass range set from config: ",
+          rng$low,
+          " - ",
+          rng$high,
+          " Da"
         ))
         shinyWidgets::show_toast(
           paste0("Mass range set to ", rng$low, " \u2013 ", rng$high, " [Da]"),
@@ -1356,7 +1370,11 @@ server <- function(
       session$sendCustomMessage(
         "kiwi-plot-busy",
         if (on) {
-          list(output = ns("spectrum"), host = ns("spectrum_plot"), block = block)
+          list(
+            output = ns("spectrum"),
+            host = ns("spectrum_plot"),
+            block = block
+          )
         } else {
           list(output = ns("spectrum"), off = TRUE)
         }
@@ -1466,121 +1484,124 @@ server <- function(
       # Track the end of the process: with an error, or without having
       # finished the run
       ended_unfinished <- 0L
-      set_run_observer("exit_status", shiny$observe({
-        shiny$req(decon_process_data())
+      set_run_observer(
+        "exit_status",
+        shiny$observe({
+          shiny$req(decon_process_data())
 
-        if (isTRUE(reactVars$is_running)) {
-          shiny$invalidateLater(2000)
+          if (isTRUE(reactVars$is_running)) {
+            shiny$invalidateLater(2000)
 
-          # Check if the process is still alive
-          if (!decon_process_data()$is_alive()) {
-            # Retrieve exit status
-            exit_status <- decon_process_data()$get_exit_status()
+            # Check if the process is still alive
+            if (!decon_process_data()$is_alive()) {
+              # Retrieve exit status
+              exit_status <- decon_process_data()$get_exit_status()
 
-            # The sentinel is read after the exit, so a run that finished
-            # since the last progress poll is not taken for a failed one; the
-            # progress observer completes it. Only the second failure in a
-            # row ends the run: one missing sentinel can still be a failed
-            # read (it reads as "not complete"), and a page reloaded after a
-            # crash first has to draw the run it then marks as failed.
-            failed <- decon_exit_failed(
-              exit_status,
-              decon_is_complete(run_db_file())
-            )
-            if (failed) {
-              ended_unfinished <<- ended_unfinished + 1L
-              failed <- ended_unfinished > 1L
-            } else {
-              ended_unfinished <<- 0L
-            }
-
-            if (failed) {
-              # The end of the process output says why
-              write_log(
-                paste0(
-                  if (isTRUE(exit_status == 0)) {
-                    "Deconvolution ended without finishing the run"
-                  } else {
-                    "Error in deconvolution execution"
-                  },
-                  " (exit status ",
-                  exit_status %||% "unknown",
-                  "). Last lines of the deconvolution output:\n",
-                  log_tail(reactVars$decon_process_out)
-                ),
-                level = "ERROR"
+              # The sentinel is read after the exit, so a run that finished
+              # since the last progress poll is not taken for a failed one; the
+              # progress observer completes it. Only the second failure in a
+              # row ends the run: one missing sentinel can still be a failed
+              # read (it reads as "not complete"), and a page reloaded after a
+              # crash first has to draw the run it then marks as failed.
+              failed <- decon_exit_failed(
+                exit_status,
+                decon_is_complete(run_db_file())
               )
-
-              # Change UI elements to indicate error
-              shiny$updateActionButton(
-                session,
-                "deconvolute_end",
-                label = "Reset",
-                icon = shiny$icon("repeat")
-              )
-
-              updateProgressBar(
-                session = session,
-                id = ns("progressBar"),
-                value = 0,
-                title = "Deconvolution aborted ..."
-              )
-              reactVars$final_state <- list(
-                icon = "processing_error",
-                value = 0,
-                title = "Deconvolution aborted ...",
-                reset = TRUE
-              )
-              if (isTRUE(reactVars$init_hint_shown)) {
-                init_hint(FALSE)
+              if (failed) {
+                ended_unfinished <<- ended_unfinished + 1L
+                failed <- ended_unfinished > 1L
+              } else {
+                ended_unfinished <<- 0L
               }
 
-              hide(selector = "#app-deconvolution_main-processing")
-              show(selector = "#app-deconvolution_main-processing_error")
-
-              shiny$showNotification(
-                if (isTRUE(exit_status == 0)) {
-                  "Deconvolution ended before the run was finished"
-                } else {
-                  "Deconvolution execution failed"
-                },
-                type = "error",
-                duration = 5
-              )
-
-              delay(
-                1000,
-                runjs(
-                  "document.querySelector('#app-deconvolution_main-show_log').click();"
+              if (failed) {
+                # The end of the process output says why
+                write_log(
+                  paste0(
+                    if (isTRUE(exit_status == 0)) {
+                      "Deconvolution ended without finishing the run"
+                    } else {
+                      "Error in deconvolution execution"
+                    },
+                    " (exit status ",
+                    exit_status %||% "unknown",
+                    "). Last lines of the deconvolution output:\n",
+                    log_tail(reactVars$decon_process_out)
+                  ),
+                  level = "ERROR"
                 )
-              )
 
-              # Stop spinner for spectrum and heatmap plot
-              waiter_hide(id = ns("heatmap"))
-              waiter_hide(id = ns("spectrum"))
+                # Change UI elements to indicate error
+                shiny$updateActionButton(
+                  session,
+                  "deconvolute_end",
+                  label = "Reset",
+                  icon = shiny$icon("repeat")
+                )
 
-              # Stop observers
-              if (!is.null(reactVars$progress_observer)) {
-                reactVars$progress_observer$destroy()
-              }
-              if (!is.null(reactVars$process_observer)) {
-                reactVars$process_observer$destroy()
-              }
-              if (
-                run_selected == "folder" &&
-                  !is.null(reactVars$results_observer)
-              ) {
-                reactVars$results_observer$destroy()
-              }
+                updateProgressBar(
+                  session = session,
+                  id = ns("progressBar"),
+                  value = 0,
+                  title = "Deconvolution aborted ..."
+                )
+                reactVars$final_state <- list(
+                  icon = "processing_error",
+                  value = 0,
+                  title = "Deconvolution aborted ...",
+                  reset = TRUE
+                )
+                if (isTRUE(reactVars$init_hint_shown)) {
+                  init_hint(FALSE)
+                }
 
-              # Set reactive status variables (error path only — for successful
-              # completion the progress observer sets is_running=FALSE and
-              # updates the button to "Reset" atomically at lines ~1918/2090)
-              reactVars$is_running <- FALSE
+                hide(selector = "#app-deconvolution_main-processing")
+                show(selector = "#app-deconvolution_main-processing_error")
+
+                shiny$showNotification(
+                  if (isTRUE(exit_status == 0)) {
+                    "Deconvolution ended before the run was finished"
+                  } else {
+                    "Deconvolution execution failed"
+                  },
+                  type = "error",
+                  duration = 5
+                )
+
+                delay(
+                  1000,
+                  runjs(
+                    "document.querySelector('#app-deconvolution_main-show_log').click();"
+                  )
+                )
+
+                # Stop spinner for spectrum and heatmap plot
+                waiter_hide(id = ns("heatmap"))
+                waiter_hide(id = ns("spectrum"))
+
+                # Stop observers
+                if (!is.null(reactVars$progress_observer)) {
+                  reactVars$progress_observer$destroy()
+                }
+                if (!is.null(reactVars$process_observer)) {
+                  reactVars$process_observer$destroy()
+                }
+                if (
+                  run_selected == "folder" &&
+                    !is.null(reactVars$results_observer)
+                ) {
+                  reactVars$results_observer$destroy()
+                }
+
+                # Set reactive status variables (error path only — for successful
+                # completion the progress observer sets is_running=FALSE and
+                # updates the button to "Reset" atomically at lines ~1918/2090)
+                reactVars$is_running <- FALSE
+              }
             }
           }
-        }
-      }))
+        })
+      )
 
       #### Results tracking observer for picker and Sample Distribution ----
       if (run_selected == "folder") {
@@ -1830,7 +1851,10 @@ server <- function(
               if (is_show_all(shiny$isolate(result_files_sel()))) {
                 # "Show All" takes the browser seconds to draw: the run reads
                 # as finished once it is on screen (input$spectrum_drawn)
-                reactVars$pending_finish <- list(title = title, icon = final_icon)
+                reactVars$pending_finish <- list(
+                  title = title,
+                  icon = final_icon
+                )
                 title <- "Loading Spectra ..."
                 progress_drawing(TRUE)
               } else {
@@ -1848,7 +1872,6 @@ server <- function(
           )
         }
       })
-
     }
 
     #### show_run_results ----
@@ -1869,43 +1892,53 @@ server <- function(
       # A reactiveVal, unlike reactVars$heatmap_ready, triggers this once
       # rather than on every redraw, which would replay the last click.
       plate_shown <- shiny$reactiveVal(FALSE)
-      set_run_observer("heatmap_click", shiny$observeEvent(
-        if (plate_shown()) event_data("plotly_click", source = "decon_plate"),
-        {
-          click <- event_data("plotly_click", source = "decon_plate")
-          shiny$req(is.numeric(click$x), is.numeric(click$y))
+      set_run_observer(
+        "heatmap_click",
+        shiny$observeEvent(
+          if (plate_shown()) event_data("plotly_click", source = "decon_plate"),
+          {
+            click <- event_data("plotly_click", source = "decon_plate")
+            shiny$req(is.numeric(click$x), is.numeric(click$y))
 
-          clicked_sample <- plate_sample_at(reactVars$plate, click$x, click$y)
-          # Pending samples have nothing to show yet, and the one selected is
-          # on screen: it would not be drawn again and lift the block
-          shiny$req(
-            length(clicked_sample) == 1,
-            clicked_sample %in% picker_state$choices,
-            !identical(clicked_sample, result_files_sel())
-          )
+            clicked_sample <- plate_sample_at(reactVars$plate, click$x, click$y)
+            # Pending samples have nothing to show yet, and the one selected is
+            # on screen: it would not be drawn again and lift the block
+            shiny$req(
+              length(clicked_sample) == 1,
+              clicked_sample %in% picker_state$choices,
+              !identical(clicked_sample, result_files_sel())
+            )
 
-          spectrum_busy(block = TRUE)
-          result_files_sel(clicked_sample)
-          updatePickerInput(session, "result_picker", selected = clicked_sample)
-        }
-      ))
+            spectrum_busy(block = TRUE)
+            result_files_sel(clicked_sample)
+            updatePickerInput(
+              session,
+              "result_picker",
+              selected = clicked_sample
+            )
+          }
+        )
+      )
 
       #### Sample Distribution selection highlight observer ----
       # Frames the selected sample's tile; "Show All" clears the frame
-      set_run_observer("heatmap_highlight", shiny$observe({
-        sel <- result_files_sel()
-        shiny$req(reactVars$heatmap_ready > 0L)
+      set_run_observer(
+        "heatmap_highlight",
+        shiny$observe({
+          sel <- result_files_sel()
+          shiny$req(reactVars$heatmap_ready > 0L)
 
-        shapes <- plate_highlight(
-          shiny$isolate(reactVars$plate),
-          if (!is.null(sel) && !is_show_all(sel)) ms_sample_base(sel)
-        )
+          shapes <- plate_highlight(
+            shiny$isolate(reactVars$plate),
+            if (!is.null(sel) && !is_show_all(sel)) ms_sample_base(sel)
+          )
 
-        delay(400, {
-          plotlyProxy("heatmap", session) |>
-            plotlyProxyInvoke("relayout", list(shapes = shapes))
+          delay(400, {
+            plotlyProxy("heatmap", session) |>
+              plotlyProxyInvoke("relayout", list(shapes = shapes))
+          })
         })
-      }))
+      )
 
       #### Switch to running UI ----
       # The sidebar is hidden from here until Reset (main.scss). A class of the
@@ -1928,12 +1961,15 @@ server <- function(
       # and the single-sample ones otherwise. They live in a popover that is
       # not in the DOM while closed, so the swap is a body class the stylesheet
       # keys on rather than hiding the inputs themselves.
-      set_run_observer("spectrum_settings_mode", shiny$observe({
-        runjs(sprintf(
-          "document.body.classList.toggle('decon-show-all', %s);",
-          tolower(is_show_all())
-        ))
-      }))
+      set_run_observer(
+        "spectrum_settings_mode",
+        shiny$observe({
+          runjs(sprintf(
+            "document.body.classList.toggle('decon-show-all', %s);",
+            tolower(is_show_all())
+          ))
+        })
+      )
 
       #### All spectra ("Show All") ----
       # Read once while the view is open; switching Cubic/Planar only redraws
@@ -1952,14 +1988,17 @@ server <- function(
       }
 
       # Left for a single sample, or for another tab (the output is hidden)
-      set_run_observer("show_all_release", shiny$observe({
-        hidden <- session$clientData[[
-          paste0("output_", ns("spectrum"), "_hidden")
-        ]]
-        if (isTRUE(hidden) || !is_show_all()) {
-          release_show_all()
-        }
-      }))
+      set_run_observer(
+        "show_all_release",
+        shiny$observe({
+          hidden <- session$clientData[[
+            paste0("output_", ns("spectrum"), "_hidden")
+          ]]
+          if (isTRUE(hidden) || !is_show_all()) {
+            release_show_all()
+          }
+        })
+      )
 
       # "Include in report" of the Spectrum card: the sample shown, or the
       # view of all spectra
@@ -1998,26 +2037,29 @@ server <- function(
 
       # The peak markers are the figure's only marker traces (the lines are
       # "lines"), single sample and "Show All" alike
-      set_run_observer("spectrum_symbols", shiny$observeEvent(
-        list(input$spectrum_symbols, input$spectrum_symbols_all),
-        {
-          runjs(sprintf(
-            paste0(
-              "var gd = document.getElementById('%s');",
-              "if (gd && gd.data) {",
-              "  var idx = [];",
-              "  gd.data.forEach(function(t, i) {",
-              "    if (t.mode === 'markers') idx.push(i);",
-              "  });",
-              "  if (idx.length) Plotly.restyle(gd, {visible: %s}, idx);",
-              "}"
-            ),
-            ns("spectrum"),
-            tolower(show_peak_symbols(is_show_all()))
-          ))
-        },
-        ignoreInit = TRUE
-      ))
+      set_run_observer(
+        "spectrum_symbols",
+        shiny$observeEvent(
+          list(input$spectrum_symbols, input$spectrum_symbols_all),
+          {
+            runjs(sprintf(
+              paste0(
+                "var gd = document.getElementById('%s');",
+                "if (gd && gd.data) {",
+                "  var idx = [];",
+                "  gd.data.forEach(function(t, i) {",
+                "    if (t.mode === 'markers') idx.push(i);",
+                "  });",
+                "  if (idx.length) Plotly.restyle(gd, {visible: %s}, idx);",
+                "}"
+              ),
+              ns("spectrum"),
+              tolower(show_peak_symbols(is_show_all()))
+            ))
+          },
+          ignoreInit = TRUE
+        )
+      )
 
       # Mass range and mass labels, isolated and applied to the figure on
       # screen for the same reason
@@ -2025,30 +2067,36 @@ server <- function(
         shiny$isolate(!isFALSE(input$spectrum_fit))
       }
 
-      set_run_observer("spectrum_fit", shiny$observeEvent(
-        input$spectrum_fit,
-        runjs(sprintf(
-          "kiwiFitSpectrum('%s', %s);",
-          ns("spectrum"),
-          tolower(fit_mass_range())
-        )),
-        ignoreInit = TRUE
-      ))
+      set_run_observer(
+        "spectrum_fit",
+        shiny$observeEvent(
+          input$spectrum_fit,
+          runjs(sprintf(
+            "kiwiFitSpectrum('%s', %s);",
+            ns("spectrum"),
+            tolower(fit_mass_range())
+          )),
+          ignoreInit = TRUE
+        )
+      )
 
-      set_run_observer("spectrum_annotation", shiny$observeEvent(
-        input$spectrum_annotation,
-        {
-          shiny$req(
-            spectrum_ready(),
-            !is_show_all(),
-            !isTRUE(as.logical(input$toggle_result))
-          )
-          figure <- build_spectrum()
-          shiny$req(figure)
-          relayout_spectrum_marks(session, "spectrum", figure)
-        },
-        ignoreInit = TRUE
-      ))
+      set_run_observer(
+        "spectrum_annotation",
+        shiny$observeEvent(
+          input$spectrum_annotation,
+          {
+            shiny$req(
+              spectrum_ready(),
+              !is_show_all(),
+              !isTRUE(as.logical(input$toggle_result))
+            )
+            figure <- build_spectrum()
+            shiny$req(figure)
+            relayout_spectrum_marks(session, "spectrum", figure)
+          },
+          ignoreInit = TRUE
+        )
+      )
 
       all_spectra_plot <- function(theme = "light") {
         data <- show_all_data()
@@ -2089,37 +2137,67 @@ server <- function(
       }
 
       #### Metrics and Parameters tables ----
-      output$metrics_table <- renderDT(
-        {
-          sel <- shiny$req(result_files_sel())
-          rows <- if (is_show_all(sel)) {
-            show_all_metrics()
-          } else {
-            read_decon_metrics(
-              run_db_path(),
-              ms_sample_base(sel),
-              file.path(analysis_dest(), ms_result_dirname(sel))
-            )
-          }
-          if (is.numeric(rows$Value)) {
-            rows$Value <- format_metric(rows$Value)
-          }
-          names(rows) <- c(
-            "Metric",
-            if (is_show_all(sel)) {
-              sprintf("Mean ± SD (n = %d)", length(reactVars$show_all_samples))
-            } else {
-              "Value"
-            }
+      metric_rows <- function() {
+        sel <- shiny$req(result_files_sel())
+        rows <- if (is_show_all(sel)) {
+          show_all_metrics()
+        } else {
+          read_decon_metrics(
+            run_db_path(),
+            ms_sample_base(sel),
+            file.path(analysis_dest(), ms_result_dirname(sel))
           )
-          value_table(rows, empty = "No metrics for this sample")
-        },
+        }
+        if (is.numeric(rows$Value)) {
+          rows$Value <- format_metric(rows$Value)
+        }
+        names(rows) <- c(
+          "Metric",
+          if (is_show_all(sel)) {
+            sprintf("Mean ± SD (n = %d)", length(reactVars$show_all_samples))
+          } else {
+            "Value"
+          }
+        )
+        rows
+      }
+
+      param_rows <- function() {
+        decon_param_rows(
+          run_params,
+          advanced = if (isFALSE(input$params_advanced)) "none" else "all"
+        )
+      }
+
+      output$metrics_table <- renderDT(
+        value_table(metric_rows(), empty = "No metrics for this sample"),
         server = FALSE
       )
 
-      output$params_table <- renderDT(
-        value_table(decon_param_rows(run_params)),
-        server = FALSE
+      output$params_table <- renderDT(value_table(param_rows()), server = FALSE)
+
+      setup_table_dl(
+        input,
+        output,
+        session,
+        "metrics",
+        data_fn = metric_rows,
+        filename_fn = function() {
+          sel <- result_files_sel()
+          paste0(
+            get_session_prefix(),
+            "_Metrics_",
+            if (is_show_all(sel)) "All" else ms_sample_base(sel)
+          )
+        }
+      )
+      setup_table_dl(
+        input,
+        output,
+        session,
+        "params",
+        data_fn = param_rows,
+        filename_fn = function() paste0(get_session_prefix(), "_Parameters")
       )
 
       #### Spectrum of the selection ----
@@ -2280,22 +2358,25 @@ server <- function(
       # builds its own layered DOM under the hood, and that layering was
       # swallowing clicks on the Copy button placed over it. Showing one or
       # the other as the card's only content sidesteps that entirely.
-      set_run_observer("copy_error", shiny$observeEvent(input$spectrum_copy_error, {
-        current <- current_failed_selection()
-        shiny$req(current)
-        text <- paste(
-          c(
-            paste("Sample failed to deconvolute:", current$sample),
-            if (!is.null(current$info)) current$info$cause,
-            if (!is.null(current$info) && !is.null(current$info$detail)) {
-              c("", current$info$detail)
-            }
-          ),
-          collapse = "\n"
-        )
-        write_clip(text, allow_non_interactive = TRUE)
-        runjs("alert('Error message copied to clipboard!');")
-      }))
+      set_run_observer(
+        "copy_error",
+        shiny$observeEvent(input$spectrum_copy_error, {
+          current <- current_failed_selection()
+          shiny$req(current)
+          text <- paste(
+            c(
+              paste("Sample failed to deconvolute:", current$sample),
+              if (!is.null(current$info)) current$info$cause,
+              if (!is.null(current$info) && !is.null(current$info$detail)) {
+                c("", current$info$detail)
+              }
+            ),
+            collapse = "\n"
+          )
+          write_clip(text, allow_non_interactive = TRUE)
+          runjs("alert('Error message copied to clipboard!');")
+        })
+      )
 
       output$spectrum_container <- shiny$renderUI({
         current <- current_failed_selection()
@@ -2348,7 +2429,6 @@ server <- function(
 
         heatmap
       })
-
     }
 
     ### Event start deconvolution ----
@@ -2394,9 +2474,7 @@ server <- function(
       # Use target_selector_sel() (persisted) not input$target_selector which
       # may still be NULL while the picker inside the modal is rendering.
       dir_path_modal <- deconvolution_sidebar_vars$dir()
-      raw_dirs_all <- if (
-        is_ms_input(dir_path_modal)
-      ) {
+      raw_dirs_all <- if (is_ms_input(dir_path_modal)) {
         dir_path_modal
       } else {
         list_ms_inputs(dir_path_modal)
@@ -2568,9 +2646,7 @@ server <- function(
 
       if (deconvolution_sidebar_vars$selected() == "folder") {
         dir_path_msg <- deconvolution_sidebar_vars$dir()
-        raw_dirs <- if (
-          is_ms_input(dir_path_msg)
-        ) {
+        raw_dirs <- if (is_ms_input(dir_path_msg)) {
           dir_path_msg
         } else {
           list_ms_inputs(dir_path_msg)
@@ -2634,9 +2710,7 @@ server <- function(
           )
         } else {
           dir_path_msg <- deconvolution_sidebar_vars$dir()
-          if (
-            is_ms_input(dir_path_msg)
-          ) {
+          if (is_ms_input(dir_path_msg)) {
             message <- shiny$tagList(
               title("Single target file selected"),
               shiny$p(
@@ -2723,7 +2797,14 @@ server <- function(
           # Mouse and keyboard handling lives in static/js/deconvolution.js
           shiny$div(
             class = "shortcut-bar",
-            shortcut(key("Shift"), " + ", key("Click"), " / ", key("Drag"), " Range"),
+            shortcut(
+              key("Shift"),
+              " + ",
+              key("Click"),
+              " / ",
+              key("Drag"),
+              " Range"
+            ),
             shortcut(key("↑"), key("↓"), " Move"),
             shortcut(key("Shift"), " + ", key("↑"), key("↓"), " Extend"),
             shortcut(key("Enter"), " Toggle"),
@@ -2786,12 +2867,18 @@ server <- function(
         return(NULL)
       }
       if (!is.null(duplicate_sample_message(planned_inputs()))) {
-        write_log("Deconvolution refused - duplicate sample names", level = "WARN")
+        write_log(
+          "Deconvolution refused - duplicate sample names",
+          level = "WARN"
+        )
         return(NULL)
       }
       # Start is disabled for such a name, too
       if (!is.null(analysis_name_problem(analysis_name()))) {
-        write_log("Deconvolution refused - invalid analysis name", level = "WARN")
+        write_log(
+          "Deconvolution refused - invalid analysis name",
+          level = "WARN"
+        )
         return(NULL)
       }
 
@@ -3153,7 +3240,6 @@ server <- function(
       # Track process metadata in reactive variable
       decon_process_data(rx_process)
 
-
       # The run for a page reloaded while it runs or after (session_restore.R),
       # and for KiwiMS to end when it closes (stop_active_runs())
       run_record(list(
@@ -3512,10 +3598,14 @@ server <- function(
           restore$record$run_params,
           state = list(
             icon = "processing",
-            value = min(100, round(
-              100 * restore$vars$completed_files /
-                max(1, restore$vars$expected_files)
-            )),
+            value = min(
+              100,
+              round(
+                100 *
+                  restore$vars$completed_files /
+                  max(1, restore$vars$expected_files)
+              )
+            ),
             title = "Processing Files ..."
           )
         )
@@ -3535,7 +3625,9 @@ server <- function(
           is.null(restore$vars$continue_conversion)
         show_run_results(restore$record$run_params, state = state)
         refresh_results(
-          final = isTRUE(state$icon %in% c("processing_fin", "processing_error")),
+          final = isTRUE(
+            state$icon %in% c("processing_fin", "processing_error")
+          ),
           keep = TRUE
         )
       }

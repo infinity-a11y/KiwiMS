@@ -10,7 +10,7 @@ box::use(
 )
 
 box::use(
-  app / logic / plot_download[plot_dl_popover],
+  app / logic / plot_download[plot_dl_popover, table_dl_popover],
   app / logic / report[report_toggle],
   app /
     logic /
@@ -373,11 +373,17 @@ deconvolution_status_controls <- function(ns, state = NULL) {
     # One text for both states of the button: the tooltip is built once, while
     # the button is enabled when the run ends
     tooltip(
-      shiny$span(if (isTRUE(state$report)) report_button else disabled(report_button)),
+      shiny$span(
+        if (isTRUE(state$report)) report_button else disabled(report_button)
+      ),
       "Create a report of the finished run",
       placement = "top"
     ),
-    if (isTRUE(state$forward)) conversion_button else disabled(conversion_button)
+    if (isTRUE(state$forward)) {
+      conversion_button
+    } else {
+      disabled(conversion_button)
+    }
   )
 }
 
@@ -401,7 +407,7 @@ spectrum_settings <- function(ns) {
       class = "decon-settings-single",
       shiny$radioButtons(
         ns("toggle_result"),
-        "Spectrum",
+        NULL,
         choiceNames = list("Deconvoluted", "Raw m/z"),
         choiceValues = list(FALSE, TRUE)
       ),
@@ -425,7 +431,7 @@ value_table <- function(rows, empty = "No data") {
     rows,
     rownames = FALSE,
     selection = "none",
-    class = "order-column",
+    class = "order-column value-table",
     options = list(
       dom = "t",
       paging = FALSE,
@@ -475,14 +481,22 @@ deconvolution_results_ui <- function(ns, state = NULL) {
             ns,
             "Metrics",
             DTOutput(ns("metrics_table")),
-            help = "mass_spectra_tooltip_bttn"
+            # The ids of the two tables in the report (decon_report_elements)
+            export = table_dl_popover(ns, "metrics"),
+            help = "decon_metrics_tooltip_bttn"
           ),
           # The run's deconvolution settings, the same for every spectrum
           result_card(
             ns,
             "Parameters",
             DTOutput(ns("params_table")),
-            help = "mass_spectra_tooltip_bttn"
+            settings = input_switch(
+              ns("params_advanced"),
+              "Show Advanced Settings",
+              TRUE
+            ),
+            export = table_dl_popover(ns, "params"),
+            help = "decon_params_tooltip_bttn"
           )
         ),
         result_card(
