@@ -2455,6 +2455,52 @@ peak_label_marks <- function(peaks, spectrum_mass, font_color = "black") {
   )
 }
 
+# color_by_uniscore(): Peak markers filled by the UniScore of their sample ----
+# `x` is the `x` of a built spectrum_plot() or multiple_spectra() figure.
+# `scores` is one score, or for several spectra a vector named by sample. The
+# scale is always 0 to 1, so colours compare between figures. Markers without
+# a score keep their colour.
+#' @export
+color_by_uniscore <- function(x, scores) {
+  colored <- FALSE
+  for (i in seq_along(x$data)) {
+    trace <- x$data[[i]]
+    if (!identical(trace$mode, "markers")) {
+      next
+    }
+    score <- if (is.null(names(scores))) scores else scores[trace$legendgroup]
+    score <- suppressWarnings(as.numeric(score))
+    if (!isTRUE(is.finite(score))) {
+      next
+    }
+    trace$marker$color <- I(rep(score, length(trace$x)))
+    trace$marker$coloraxis <- "coloraxis"
+    trace$text <- I(paste0(trace$text, sprintf("<br>UniScore: %.2f", score)))
+    x$data[[i]] <- trace
+    colored <- TRUE
+  }
+  if (colored) {
+    x$layout$coloraxis <- list(
+      cmin = 0,
+      cmax = 1,
+      colorscale = "Viridis",
+      # Above the plot: the legend is beside it, the mode bar at the right
+      colorbar = list(
+        title = list(text = "UniScore", side = "top"),
+        orientation = "h",
+        x = 0,
+        xanchor = "left",
+        y = 1,
+        yanchor = "bottom",
+        len = 0.3,
+        thickness = 10,
+        tickvals = c(0, 0.5, 1)
+      )
+    )
+  }
+  x
+}
+
 # spectrum_plot(): Make spectrum plot interactively (plotly) or non-interactively (ggplot2) ----
 #' @export
 spectrum_plot <- function(
@@ -3487,7 +3533,15 @@ process_plot_data_db <- function(
           data.frame(mass = numeric(0), intensity = numeric(0))
         }
 
-        return(scale_spectrum(mass, peaks))
+        spectrum <- scale_spectrum(mass, peaks)
+        if (!is.null(spectrum) && DBI::dbExistsTable(con, "error")) {
+          spectrum$uniscore <- DBI::dbGetQuery(
+            con,
+            "SELECT Value FROM error WHERE sample = ? AND Key = 'uniscore'",
+            params = list(sample_name)
+          )$Value[1]
+        }
+        return(spectrum)
       }
     },
     error = function(e) {
