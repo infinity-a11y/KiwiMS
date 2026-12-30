@@ -92,13 +92,22 @@ registered_proteowizard <- function() {
 
 # Is it there and does it start? ----------------------------------------------
 
+starts <- new.env(parent = emptyenv())
+starts$known <- character()
+
 # check_converter(): start it once ----
 # list(ok, code, message). A converter that is on disk may still not run:
 # .NET missing, blocked by a company policy, half uninstalled.
 #' @export
 check_converter <- function(exe, timeout = 60) {
+  # One that started is not started again, so asking often stays cheap
+  key <- paste(exe, file.size(exe), file.mtime(exe))
+  if (key %in% starts$known) {
+    return(list(ok = TRUE, code = "ok", message = ""))
+  }
   run <- run_quietly(exe, "--help", timeout)
   if (run$status == 0 && grepl("usage", run$output, ignore.case = TRUE)) {
+    starts$known <- c(starts$known, key)
     return(list(ok = TRUE, code = "ok", message = ""))
   }
   why <- explain_failure(run$output, run$status, run$timeout)
@@ -133,7 +142,7 @@ find_msconvert <- function() {
 built_in_converter <- function() {
   exe <- c(
     Sys.getenv("KIWIMS_CONVERTER"),
-    file.path("resources", "converter", "rawbridge.exe")
+    file.path(getOption("box.path", ".")[1], "resources", "converter", "rawbridge.exe")
   )
   exe <- exe[nzchar(exe)]
   exe <- exe[file.exists(exe)]
@@ -244,25 +253,15 @@ mzml_complete <- function(path) {
     length(count) == 1 && !grepl("\"0\"", count, fixed = TRUE)
 }
 
-# convert_raw(): one raw file or folder -> mzML ----
+# start_conversion(): one converter in the background ----
 # MS1 only, without the lock-mass scans of a Waters run, and only `mz_range`
-# (1 m/z wider, for the interpolation at its ends) where it is given. Tries the
-# converters in turn and returns list(mzml, converter); `converter` belongs in
-# the run's log. An error of class "raw_converter_error" names every converter's
-# reason.
-#' @export
-convert_raw <- function(path, out_dir, converters = raw_converters(),
-                        mz_range = c(NA, NA), timeout = 1800) {
-  if (!file.exists(path)) {
-    converter_error("missing", paste("The file is no longer there:", path))
-  }
-  if (length(converters) == 0) {
-    converter_error("none", "There is no converter for vendor files on this computer.")
-  }
-  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-  mzml <- file.path(out_dir, "sample.mzML")
+# (1 m/z wider, for the interpolation at its ends) where it is given.
+start_conversion <- function(path, out_dir, converter, mz_range = c(NA, NA)) {
+  dir <- file.path(out_dir, converter$id)
+  unlink(dir, recursive = TRUE)
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   args <- c(
-    norm_path(path), "--mzML", "--zlib", "--64",
+    converter$args, norm_path(path), "--mzML", "--zlib", "--64",
     "--ignoreCalibrationScans", "--filter", "msLevel 1"
   )
   if (!all(is.na(mz_range))) {
@@ -271,25 +270,111 @@ convert_raw <- function(path, out_dir, converters = raw_converters(),
     # sprintf() and not format(): a decimal comma would break the filter
     args <- c(args, "--filter", sprintf("mzWindow [%.4f,%.4f]", lo, hi))
   }
-  args <- c(args, "-o", norm_path(out_dir), "--outfile", "sample.mzML")
+  args <- c(args, "-o", norm_path(dir))
+  # A .wiff can hold several samples. Under one fixed name each would replace
+  # the one before, so there the converter names the files, to be counted.
+  if (!grepl("\\.wiff2?$", path, ignore.case = TRUE)) {
+    args <- c(args, "--outfile", "sample.mzML")
+  }
+  log <- file.path(dir, "converter.log")
+  process <- tryCatch(
+    processx::process$new(
+      converter$exe, args,
+      stdin = NULL, stdout = log, stderr = "2>&1",
+      cleanup_tree = TRUE, windows_hide_window = TRUE
+    ),
+    error = function(e) {
+      writeLines(conditionMessage(e), log)
+      NULL
+    }
+  )
+  list(
+    process = process, dir = dir, log = log, converter = converter$id,
+    started = Sys.time()
+  )
+}
 
+is_running <- function(job) {
+  !is.null(job$process) && job$process$is_alive()
+}
+
+age <- function(job) {
+  as.numeric(difftime(Sys.time(), job$started, units = "secs"))
+}
+
+# finish_conversion(): wait for it and look at what it left ----
+# list(ok, mzml, warnings) or list(ok, code, message)
+finish_conversion <- function(job, timeout) {
+  timed_out <- FALSE
+  status <- -1
+  if (!is.null(job$process)) {
+    job$process$wait(timeout = max(0, timeout - age(job)) * 1000)
+    timed_out <- job$process$is_alive()
+    if (timed_out) job$process$kill_tree()
+    status <- job$process$get_exit_status()
+    if (is.null(status) || is.na(status)) status <- -1
+  }
+  output <- clean_text(read_log(job$log))
+  mzml <- list.files(job$dir, "\\.mzML$", full.names = TRUE)
+  if (timed_out || status != 0) {
+    return(c(ok = FALSE, explain_failure(output, status, timed_out)))
+  }
+  if (length(mzml) > 1) {
+    return(list(ok = FALSE, code = "several_samples", message = paste(
+      "The file holds", length(mzml), "samples. KiwiMS takes one sample per",
+      "file: split it in the instrument software or export mzML files."
+    )))
+  }
+  if (length(mzml) == 0 || !mzml_complete(mzml)) {
+    return(list(
+      ok = FALSE, code = "no_spectra",
+      message = "The converter found no MS1 spectra in the file."
+    ))
+  }
+  lines <- trimws(strsplit(output, "\n")[[1]])
+  list(ok = TRUE, mzml = mzml, warnings = unique(grep("warn", lines, ignore.case = TRUE, value = TRUE)))
+}
+
+read_log <- function(path) {
+  bytes <- readBin(path, "raw", min(file.size(path), 1e6, na.rm = TRUE))
+  rawToChar(bytes[bytes != 0])
+}
+
+# convert_raw(): one raw file or folder -> mzML ----
+# Tries the converters in turn and returns list(mzml, converter, warnings);
+# `converter` and `warnings` belong in the run's log. An error of class
+# "raw_converter_error" names every converter's reason. `started` is the first
+# converter's job where it already runs (see convert_ahead()).
+#' @export
+convert_raw <- function(path, out_dir, converters = raw_converters(),
+                        mz_range = c(NA, NA), timeout = 1800, started = NULL) {
+  if (!file.exists(path)) {
+    converter_error("missing", paste("The file is no longer there:", path))
+  }
+  if (length(converters) == 0) {
+    converter_error("none", "There is no converter for vendor files on this computer.")
+  }
   reasons <- character()
   codes <- character()
   for (converter in converters) {
-    unlink(mzml)
-    run <- run_quietly(converter$exe, c(converter$args, args), timeout)
-    if (run$status == 0 && mzml_complete(mzml)) {
-      return(list(mzml = mzml, converter = converter$id))
-    }
-    why <- if (run$status == 0 && !run$timeout) {
-      list(code = "no_spectra", message = "The converter found no MS1 spectra in the file.")
+    job <- if (is.null(started)) {
+      start_conversion(path, out_dir, converter, mz_range)
     } else {
-      explain_failure(run$output, run$status, run$timeout)
+      started
     }
-    codes <- c(codes, why$code)
-    reasons <- c(reasons, why$message)
+    started <- NULL
+    done <- finish_conversion(job, timeout)
+    if (done$ok) {
+      return(list(
+        mzml = done$mzml, converter = converter$id, warnings = done$warnings
+      ))
+    }
+    unlink(job$dir, recursive = TRUE)
+    codes <- c(codes, done$code)
+    reasons <- c(reasons, done$message)
+    # No other converter changes that
+    if (done$code %in% c("several_samples", "disk_full")) break
   }
-  unlink(mzml)
   converter_error(codes[length(codes)], paste(unique(reasons), collapse = " "))
 }
 
@@ -298,4 +383,59 @@ converter_error <- function(code, message) {
     list(message = message, call = NULL, code = code),
     class = c("raw_converter_error", "error", "condition")
   ))
+}
+
+# convert_ahead(): convert the vendor files of a run ahead of time ----
+# Up to `n_jobs` conversions run in the background and stay at most `ahead`
+# samples in front of the run, which bounds the disk space of the temporary
+# mzML files. Returns get(path), convert_raw()'s result for one sample, and
+# stop(), which ends what still runs.
+#' @export
+convert_ahead <- function(paths, work_dir, converters = raw_converters(),
+                          mz_range = c(NA, NA), n_jobs = 4L, ahead = 8L,
+                          timeout = 1800) {
+  paths <- norm_path(paths)
+  jobs <- vector("list", length(paths))
+  taken <- rep(FALSE, length(paths))
+  out_dir <- function(i) file.path(work_dir, paste0("raw", i))
+
+  pump <- function() {
+    running <- sum(vapply(jobs, is_running, logical(1)))
+    for (i in which(vapply(jobs, is.null, logical(1)))) {
+      waiting <- sum(!vapply(jobs, is.null, logical(1)) & !taken)
+      if (length(converters) == 0 || running >= n_jobs || waiting >= ahead) {
+        break
+      }
+      jobs[[i]] <<- start_conversion(paths[i], out_dir(i), converters[[1]], mz_range)
+      running <- running + 1L
+    }
+  }
+
+  get <- function(path) {
+    i <- match(norm_path(path), paths)
+    if (is.na(i) || taken[i]) {
+      # Not planned, or a second attempt at a sample
+      return(convert_raw(path, tempfile("raw", work_dir), converters, mz_range, timeout))
+    }
+    # Keep the others going while this one is waited for
+    while (length(converters) > 0 && (is.null(jobs[[i]]) || is_running(jobs[[i]]))) {
+      pump()
+      if (is_running(jobs[[i]])) {
+        if (age(jobs[[i]]) > timeout) break
+        jobs[[i]]$process$wait(timeout = 50)
+      }
+    }
+    taken[i] <<- TRUE
+    pump()
+    convert_raw(path, out_dir(i), converters, mz_range, timeout, started = jobs[[i]])
+  }
+
+  stop <- function() {
+    for (j in jobs) {
+      if (is_running(j)) j$process$kill_tree()
+    }
+  }
+
+  pump()
+  list(get = get, stop = stop)
 }

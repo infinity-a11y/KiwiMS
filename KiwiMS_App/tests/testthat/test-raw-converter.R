@@ -7,7 +7,7 @@ skip_if_not_installed("processx")
 
 box::use(
   app/logic/raw_converter[
-    check_converter, convert_raw, find_msconvert, mzml_complete, raw_converters
+    check_converter, convert_ahead, convert_raw, find_msconvert, mzml_complete, raw_converters
   ],
 )
 
@@ -144,7 +144,7 @@ test_that("an incomplete, empty or missing mzML is a failure, not a result", {
       exe <- put_stub(file.path(root, "pw"), mode)
       e <- error_of(convert_raw(raw_folder(root), file.path(root, "out"), one(exe)))
       expect_s3_class(e, "raw_converter_error")
-      expect_false(file.exists(file.path(root, "out", "sample.mzML")))
+      expect_length(list.files(file.path(root, "out"), "mzML$", recursive = TRUE), 0)
     })
   }
 })
@@ -188,4 +188,60 @@ test_that("an install in a folder of the user's choice is found in the registry"
   reg("add", key, "/v", "InstallLocation", "/d",
     paste0(normalizePath(dirname(exe)), "\\."), "/f")
   same_file(find_msconvert()$exe, exe)
+})
+
+test_that("a .wiff with several samples is refused, not cut to its last one", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "pw"), "several")
+  wiff <- file.path(root, "batch.wiff")
+  writeLines("x", wiff)
+  e <- error_of(convert_raw(wiff, file.path(root, "out"), one(exe)))
+  expect_identical(e$code, "several_samples")
+  put_stub(dirname(exe))
+  expect_true(mzml_complete(convert_raw(wiff, file.path(root, "out"), one(exe))$mzml))
+})
+
+test_that("files are converted ahead of the run, each one once", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "pw"))
+  raw <- vapply(paste0("s", 1:6, ".raw"), function(n) raw_folder(root, n), "")
+  p <- convert_ahead(raw, file.path(root, "out"), one(exe), n_jobs = 2L, ahead = 2L)
+  got <- lapply(raw, p$get)
+  expect_identical(
+    unname(vapply(got, function(x) basename(dirname(dirname(x$mzml))), "")),
+    paste0("raw", 1:6)
+  )
+  # Not planned: converted now
+  expect_true(mzml_complete(p$get(raw_folder(root, "extra.raw"))$mzml))
+  p$stop()
+})
+
+test_that("a file the first converter cannot read ahead goes to the second", {
+  root <- fake_computer()
+  converters <- list(
+    list(id = "built_in", exe = put_stub(file.path(root, "a"), "late"), args = "convert"),
+    list(id = "proteowizard", exe = put_stub(file.path(root, "b")), args = character())
+  )
+  raw <- vapply(paste0("s", 1:3, ".raw"), function(n) raw_folder(root, n), "")
+  p <- convert_ahead(raw, file.path(root, "out"), converters)
+  for (r in raw) expect_identical(p$get(r)$converter, "proteowizard")
+  # And without any converter each sample says why
+  none <- convert_ahead(raw, file.path(root, "out"), list())
+  expect_identical(error_of(none$get(raw[1]))$code, "none")
+})
+
+test_that("a converter that hangs does not hold up the run, or outlive it", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "hang"), "hang")
+  raw <- vapply(paste0("s", 1:2, ".raw"), function(n) raw_folder(root, n), "")
+  p <- convert_ahead(raw, file.path(root, "out"), one(exe), n_jobs = 1L, timeout = 1)
+  expect_identical(error_of(p$get(raw[1]))$code, "timeout")
+  expect_lt(system.time(p$stop())[["elapsed"]], 5)
+})
+
+test_that("a converter's warnings are passed on", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "pw"), "warns")
+  done <- convert_raw(raw_folder(root), file.path(root, "out"), one(exe))
+  expect_identical(done$warnings, "warning: unverified writer version")
 })

@@ -59,7 +59,7 @@ deconvolution_init_ui <- function(ns, analysis_name_default = "") {
                 class = "instruction-info",
                 shiny$HTML(
                   paste(
-                    "1. Use the sidebar to select the sample(s) for processing &mdash; Thermo .raw files, Waters .raw folders, mzML or mzXML.",
+                    "1. Use the sidebar to select the sample(s) for processing &mdash; Waters or Thermo .raw, Agilent or Bruker .d, SCIEX .wiff, Shimadzu .lcd, mzML or mzXML.",
                     "<br/>",
                     "2. Check and configure parameters in the main panel and start deconvolution."
                   )

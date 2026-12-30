@@ -4,7 +4,7 @@
 # test-reference-data.R.
 #
 # They launch the real deconvolution subprocess, so they skip unless the
-# dataset, unidecr and ProteoWizard msconvert are present.  Skip them entirely
+# dataset, unidecr and a converter for vendor files are present.  Skip them entirely
 # with KIWIMS_SKIP_DECON_RUN=1.
 
 # ---- the reader ------------------------------------------------------------

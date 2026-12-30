@@ -32,8 +32,9 @@ In PowerShell, set the variable first: `$env:KIWIMS_SKIP_DECON_RUN = "1"`.
 |---|---|---|---|
 | Unit | `test-conversion-unit.R`, `test-deconvolution-unit.R`, `test-ms-formats.R`, `test-palette.R`, `test-sample-inclusion.R`, `test-user-settings.R` | nothing | < 1 min |
 | Edge cases | `test-edge-*.R` ([edge_cases](edge_cases/README.md)) | nothing: they run on the committed MLKL peak list | < 1 min |
-| Reference datasets | `test-reference-data.R` ([reference_data](reference_data/README.md)) | the datasets; ProteoWizard msconvert for Waters, the accepted Thermo reader (rawrr) for Thermo | ~1 min |
-| Deconvolution pipeline | `test-deconvolution-run.R`, `test-ms-vendor-formats.R` | kinact_MLKL_3, ProteoWizard msconvert | ~3.5 min |
+| Reference datasets | `test-reference-data.R` ([reference_data](reference_data/README.md)) | the datasets; a converter for vendor files | ~1 min |
+| Vendor files | `test-raw-converter.R` (stand-in converter), `test-raw-files.R` (real files) | none; `KIWIMS_RAW_FIXTURES` | 30 s |
+| Deconvolution pipeline | `test-deconvolution-run.R`, `test-ms-vendor-formats.R` | kinact_MLKL_3, a converter for vendor files | ~3.5 min |
 
 Without the reference datasets or the vendor readers the last two layers skip, so
 the suite passes on any machine and tests what it can. A dataset that is
@@ -59,7 +60,9 @@ git-ignored; the automated tests write their own copy to a temporary folder.
 | `KIWIMS_REFERENCE_REHASH` | unset | `1`: hash every dataset file again instead of trusting a remembered check |
 | `KIWIMS_SKIP_DECON_RUN` | unset | `1`: skip every test that deconvolves |
 | `KIWIMS_TEST_REFERENCE_FULL` | unset | `1`: also deconvolve all 122 MLKL samples (~4 min) |
-| `KIWIMS_MSCONVERT` | `PATH`, then the ProteoWizard install folders | msconvert.exe that converts Waters .raw to mzML |
+| `KIWIMS_CONVERTER` | `resources/converter/rawbridge.exe` | the converter shipped with KiwiMS |
+| `KIWIMS_MSCONVERT` | the ProteoWizard install folders, then `PATH` | msconvert.exe, used where the shipped converter is missing or fails |
+| `KIWIMS_RAW_FIXTURES` | none, tests skipped | `pwiz/data/vendor_readers` of a ProteoWizard checkout, for `test-raw-files.R` |
 | `KIWIMS_RSCRIPT` | `R-Portable`, then the running R | Rscript the deconvolution subprocess runs on |
 
 ## Writing tests

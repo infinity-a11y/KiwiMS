@@ -7,6 +7,7 @@ box::use(
     describe_ms_inputs,
     has_ms_extension,
     is_ms_input,
+    is_vendor_input,
     list_ms_inputs,
     ms_duplicate_samples,
     ms_extensions,
@@ -230,4 +231,23 @@ test_that("the start dialog refuses inputs that share a sample name", {
       expect_false(grepl("deselect", msg))
     }
   )
+})
+
+test_that("folders and files of the other vendors are inputs too", {
+  root <- withr::local_tempdir()
+  dir.create(file.path(root, "agilent.d", "AcqData"), recursive = TRUE)
+  dir.create(file.path(root, "bruker.d"))
+  for (f in c("one.wiff", "one.wiff2", "one.wiff.scan", "two.wiff2", "s.LCD", "file.d")) {
+    writeLines("x", file.path(root, f))
+  }
+  found <- list_ms_inputs(root)
+  expect_setequal(
+    basename(found), c("agilent.d", "bruker.d", "one.wiff", "two.wiff2", "s.LCD")
+  )
+  expect_setequal(
+    ms_format_label(found), c("Agilent", "Bruker", "SCIEX", "SCIEX", "Shimadzu")
+  )
+  expect_true(all(is_vendor_input(found)))
+  expect_false(any(is_vendor_input(c("a.mzML", "a.mzXML", "a.mzML.gz", "a.txt"))))
+  expect_equal(ms_sample_base(c("x.d", "y.wiff2")), c("x", "y"))
 })

@@ -83,18 +83,10 @@ kiwims_engine_missing <- function() {
   if (length(missing)) paste("R package not installed:", paste(missing, collapse = ", ")) else ""
 }
 
-# kiwims_reader_missing(): Why a vendor format cannot be read here ----
-# Waters .raw goes through the user's own ProteoWizard msconvert; Thermo .raw
-# through rawrr.exe, which needs Thermo's licence accepted on this machine. The
-# tests never accept it on the user's behalf.
-kiwims_reader_missing <- function(vendor = c("waters", "thermo")) {
-  vendor <- match.arg(vendor)
-  box::use(app/logic/ms_readers[msconvert_path, thermo_reader_status])
-  if (vendor == "waters") {
-    if (nzchar(msconvert_path())) "" else "ProteoWizard msconvert not found (set KIWIMS_MSCONVERT)"
-  } else {
-    if (isTRUE(thermo_reader_status()$ready)) "" else "Thermo reader not installed or its licence not accepted"
-  }
+# kiwims_reader_missing(): Why vendor files cannot be read here ----
+kiwims_reader_missing <- function() {
+  box::use(app/logic/raw_converter[raw_converters])
+  if (length(raw_converters()) > 0) "" else "no converter for vendor files (see app/logic/raw_converter.R)"
 }
 
 # kiwims_rscript(): Rscript used for the deconvolution subprocess ----

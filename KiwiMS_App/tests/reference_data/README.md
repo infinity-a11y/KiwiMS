@@ -118,10 +118,10 @@ The tests run the same check through `skip_unless_reference()`:
 | each manifest and peak list describe the same samples | – | – |
 | a dataset that differs from its manifest is reported, not used | – | – |
 | kinact_MLKL_3 / thermo_intact matches its manifest | the dataset | 1 s (cached) |
-| deconvolution of key MLKL samples reproduces their reference peaks | MLKL + msconvert | 0.5–1.5 min |
-| the edge-case fixture builds from that run and opens in the app | MLKL + msconvert | 5 s |
-| deconvolution of the Thermo files reproduces their reference peaks | Thermo + accepted Thermo reader | 0.5 min |
-| deconvolution of the whole MLKL series reproduces its reference peaks | MLKL + msconvert, `KIWIMS_TEST_REFERENCE_FULL=1` | ~4 min |
+| deconvolution of key MLKL samples reproduces their reference peaks | MLKL + converter | 0.5–1.5 min |
+| the edge-case fixture builds from that run and opens in the app | MLKL + converter | 5 s |
+| deconvolution of the Thermo files reproduces their reference peaks | Thermo + converter | 0.5 min |
+| deconvolution of the whole MLKL series reproduces its reference peaks | MLKL + converter, `KIWIMS_TEST_REFERENCE_FULL=1` | ~4 min |
 
 The key samples are the two the edge-case fixture needs. The reference peaks
 were made with Python UniDec 7.0.3; unidecr runs the UniDec 9 core, so heights

@@ -4,23 +4,21 @@
 # scan inside the elution window, summed onto one m/z axis. No Python:
 #
 #   mzML, mzML.gz, mzXML  mzR (ProteoWizard's open-format readers, bundled)
-#   Thermo .raw file      rawrr, whose rawrr.exe embeds Thermo's RawFileReader.
-#                         Thermo's licence forbids shipping RawFileReader with
-#                         GPL software, so KiwiMS does not ship it: rawrr.exe
-#                         is downloaded on the user's machine once the user
-#                         has accepted that licence (thermo_reader_install()).
-#   Waters .raw folder    No open reader exists, and Waters' SDK may not be
-#                         redistributed at all. KiwiMS converts the folder to
-#                         mzML with the msconvert of a ProteoWizard the user
-#                         installed (msconvert_path()), then reads the mzML.
+#   vendor files          converted to a temporary mzML first, see
+#                         raw_converter.R
 #
 # Summing follows UniDec's own merge_spectra() (unidec/modules/mzMLimporter.py),
 # so a spectrum read here matches the one UniDec built: points below m/z 10 are
 # dropped, a single scan is used as it is, several are interpolated onto a
 # common axis of constant resolution and added up.
 #
-# Runs inside the deconvolution workers too, so packages are called with ::
-# and nothing here depends on the app's other modules.
+# Runs outside the app too (deconvolution_execute.R), so packages are called
+# with ::.
+
+box::use(
+  app / logic / ms_formats[is_vendor_input],
+  app / logic / raw_converter[convert_raw, raw_converters],
+)
 
 # Scan times are kept in minutes, as UniDec and the start form use them.
 
@@ -154,9 +152,59 @@ empty_window_error <- function(times) {
 }
 
 # read_open_format(): mzML / mzML.gz / mzXML through mzR ----
+# mzR stops at every term of the PSI-MS vocabulary that is newer than mzR, such
+# as the name of a new analyser. No such term matters here, so a file with one
+# is read again from a copy without it.
 #' @export
 read_open_format <- function(path, time_start = NA, time_end = NA,
                              bin_size = 0, mz_range = c(NA, NA)) {
+  unknown <- character()
+  copies <- character()
+  on.exit(unlink(copies))
+  repeat {
+    out <- tryCatch(
+      read_with_mzr(path, time_start, time_end, bin_size, mz_range),
+      error = identity
+    )
+    if (!inherits(out, "error")) {
+      return(out)
+    }
+    term <- unknown_term(conditionMessage(out))
+    if (length(term) == 0 || term %in% unknown) {
+      stop(out)
+    }
+    unknown <- c(unknown, term)
+    path <- without_term(path, term)
+    copies <- c(copies, path)
+  }
+}
+
+unknown_term <- function(message) {
+  found <- regmatches(message, regexpr("Invalid cvParam accession \"[0-9]+", message))
+  sub(".*\"", "", found)
+}
+
+# without_term(): a copy of an mzML whose lines with that term are blanked ----
+# Blanked and not removed, as the index at the end counts bytes.
+without_term <- function(path, term) {
+  con <- gzfile(path, "rb")
+  on.exit(close(con))
+  copy <- tempfile(fileext = ".mzML")
+  out <- file(copy, "wb")
+  on.exit(close(out), add = TRUE)
+  tag <- paste0("<(cvParam|userParam)[^<>]*accession=\"MS:0*", term, "\"[^<>]*/>")
+  while (length(lines <- readLines(con, 50000L, warn = FALSE)) > 0) {
+    hit <- grep(term, lines, fixed = TRUE, useBytes = TRUE)
+    at <- gregexpr(tag, lines[hit], useBytes = TRUE)
+    regmatches(lines[hit], at) <- lapply(
+      regmatches(lines[hit], at), function(x) strrep(" ", nchar(x, "bytes"))
+    )
+    writeLines(lines, out, sep = "\n", useBytes = TRUE)
+  }
+  copy
+}
+
+read_with_mzr <- function(path, time_start, time_end, bin_size, mz_range) {
   ms <- mzR::openMSfile(path)
   on.exit(mzR::close(ms), add = TRUE)
   hdr <- mzR::header(ms)
@@ -178,267 +226,37 @@ read_open_format <- function(path, time_start = NA, time_end = NA,
   ms_merge_scans(pk, bin_size, mz_range)
 }
 
-# Thermo .raw through rawrr ----------------------------------------------------
-
-# The file rawrr keeps the user's acceptance of Thermo's licence in, next to
-# rawrr.exe. rawrr asks on the console, which a Shiny app has not got; KiwiMS
-# asks in its start dialog instead and records the answer where rawrr looks.
-thermo_eula_file <- function() {
-  file.path(rawrr::rawrrAssemblyPath(), "eula.txt")
-}
-
+# read_vendor_raw(): vendor file -> temporary mzML -> spectrum ----
+# `ahead` a running convert_ahead(); without one the file is converted now.
+# The log gets a line where something about the conversion is worth knowing.
 #' @export
-thermo_licence_file <- function() {
-  system.file("rawrrassembly", "RawFileReaderLicense.txt", package = "rawrr")
-}
-
-# thermo_reader_status(): can Thermo .raw files be read on this machine? ----
-# list(accepted, installed, ready)
-#' @export
-thermo_reader_status <- function() {
-  eula <- thermo_eula_file()
-  accepted <- file.exists(eula) &&
-    any(grepl("eula=true", tolower(readLines(eula, warn = FALSE))))
-  installed <- file.exists(file.path(rawrr::rawrrAssemblyPath(), "rawrr.exe"))
-  list(accepted = accepted, installed = installed, ready = accepted && installed)
-}
-
-# thermo_reader_install(): record the acceptance, download rawrr.exe ----
-# Call only after the user accepted Thermo's licence in the interface. The
-# download (rawrr.exe of the rawrr authors, with Thermo's RawFileReader built
-# in) happens on the user's machine, so KiwiMS distributes no Thermo code.
-# Returns TRUE, or signals with the reason.
-#' @export
-thermo_reader_install <- function() {
-  eula <- thermo_eula_file()
-  dir.create(dirname(eula), recursive = TRUE, showWarnings = FALSE)
-  writeLines(
-    c(
-      "# Accepted in KiwiMS: the Thermo Fisher Scientific RawFileReader licence.",
-      paste0("# ", date()),
-      "eula=true"
-    ),
-    eula
-  )
-  if (!thermo_reader_status()$installed) {
-    rawrr::installRawrrExe()
-  }
-  if (!thermo_reader_status()$installed) {
-    stop("rawrr.exe could not be downloaded.", call. = FALSE)
-  }
-  invisible(TRUE)
-}
-
-# read_thermo_raw(): Thermo .raw through rawrr ----
-#' @export
-read_thermo_raw <- function(path, time_start = NA, time_end = NA,
-                            bin_size = 0, mz_range = c(NA, NA)) {
-  if (!thermo_reader_status()$ready) {
-    stop(
-      "The Thermo reader is not set up on this computer. Start the run again ",
-      "and accept Thermo's licence in the start dialog.",
-      call. = FALSE
-    )
-  }
-  idx <- rawrr::readIndex(path)
-  ms1 <- if (any(idx$MSOrder == "Ms")) which(idx$MSOrder == "Ms") else seq_len(nrow(idx))
-  times <- idx$StartTime[ms1]
-  sel <- ms1[ms_window_scans(times, time_start, time_end)]
-  if (length(sel) == 0) {
-    empty_window_error(times)
-  }
-  scans <- list()
-  # rawrr hands scans over through a temporary file; in chunks, so a long
-  # acquisition does not hold all of them in memory twice
-  for (chunk in split(idx$scan[sel], ceiling(seq_along(sel) / 200))) {
-    sp <- rawrr::readSpectrum(path, scan = chunk)
-    scans <- c(scans, lapply(sp, function(s) {
-      # Profile data where the scan has it, the centroids otherwise
-      if (length(s$mZ)) cbind(s$mZ, s$intensity) else cbind(s$centroid.mZ, s$centroid.intensity)
-    }))
-  }
-  ms_merge_scans(scans, bin_size, mz_range)
-}
-
-# Waters .raw through ProteoWizard's msconvert --------------------------------
-
-# msconvert_path(): the user's msconvert.exe, or "" ----
-# KIWIMS_MSCONVERT first, then PATH, then ProteoWizard's install folders (per
-# user and per machine), newest version first.
-#' @export
-msconvert_path <- function() {
-  env <- Sys.getenv("KIWIMS_MSCONVERT")
-  if (nzchar(env) && file.exists(env)) {
-    return(normalizePath(env, winslash = "/"))
-  }
-  on_path <- Sys.which("msconvert")
-  if (nzchar(on_path)) {
-    return(normalizePath(on_path, winslash = "/"))
-  }
-  roots <- c(
-    file.path(Sys.getenv("LOCALAPPDATA"), "Apps"),
-    Sys.getenv("ProgramFiles"),
-    Sys.getenv("ProgramW6432")
-  )
-  roots <- unique(roots[nzchar(roots) & dir.exists(roots)])
-  found <- unlist(lapply(roots, function(r) {
-    dirs <- list.files(
-      file.path(r, "ProteoWizard"), full.names = TRUE
-    )
-    dirs <- c(dirs, list.files(r, pattern = "^ProteoWizard", full.names = TRUE))
-    file.path(dirs, "msconvert.exe")
-  }))
-  found <- found[file.exists(found)]
-  if (length(found) == 0) {
-    return("")
-  }
-  # "ProteoWizard 3.0.24172.63d00b1 64-bit": the newest build sorts last
-  found <- found[order(numeric_version(
-    sub("^.*?(\\d+(\\.\\d+)+).*$", "\\1", basename(dirname(found))),
-    strict = FALSE
-  ))]
-  normalizePath(found[length(found)], winslash = "/")
-}
-
-# waters_prefetch(): convert the Waters folders of a run ahead of time ----
-# msconvert needs longer for a folder than the deconvolution does, mostly
-# waiting. So up to `n_jobs` msconvert processes run in the background and stay
-# at most `ahead` samples in front of the run, which bounds the disk space of
-# the temporary mzML files. Returns get(path), which waits for one sample's
-# mzML, and stop(), which ends what still runs.
-#' @export
-waters_prefetch <- function(paths, work_dir, mz_range = c(NA, NA),
-                            n_jobs = 4L, ahead = 8L) {
-  exe <- msconvert_path()
-  paths <- norm_path(paths)
-  jobs <- vector("list", length(paths))
-  taken <- rep(FALSE, length(paths))
-
-  pump <- function() {
-    running <- sum(vapply(
-      jobs, function(j) !is.null(j) && j$process$is_alive(), logical(1)
-    ))
-    for (i in which(vapply(jobs, is.null, logical(1)))) {
-      waiting <- sum(!vapply(jobs, is.null, logical(1)) & !taken)
-      if (running >= n_jobs || waiting >= ahead) {
-        break
-      }
-      jobs[[i]] <<- start_msconvert(
-        exe, paths[i], file.path(work_dir, paste0("raw", i)), mz_range
-      )
-      running <- running + 1L
-    }
-  }
-
-  get <- function(path) {
-    i <- match(norm_path(path), paths)
-    if (is.na(i)) {
-      return(NULL)
-    }
-    while (is.null(jobs[[i]]) || jobs[[i]]$process$is_alive()) {
-      pump()
-      if (!is.null(jobs[[i]])) {
-        jobs[[i]]$process$wait(timeout = 50)
-      }
-    }
-    taken[i] <<- TRUE
-    pump()
-    jobs[[i]]
-  }
-
-  stop <- function() {
-    for (j in jobs) {
-      if (!is.null(j) && j$process$is_alive()) j$process$kill()
-    }
-  }
-
-  if (nzchar(exe)) {
-    pump()
-  }
-  list(get = get, stop = stop, usable = nzchar(exe) && length(paths) > 0)
-}
-
-norm_path <- function(path) {
-  normalizePath(path, winslash = "/", mustWork = FALSE)
-}
-
-# start_msconvert(): one msconvert in the background ----
-# MS1 scans only, without the lock-mass function Waters records alongside the
-# sample, and only the m/z range of the run where it has one (1 m/z wider, for
-# the interpolation at its ends).
-start_msconvert <- function(exe, path, out_dir, mz_range = c(NA, NA)) {
-  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-  args <- c(
-    path,
-    "--mzML", "--zlib", "--64",
-    "--ignoreCalibrationScans",
-    "--filter", "msLevel 1"
-  )
-  if (!all(is.na(mz_range))) {
-    lo <- if (is.na(mz_range[1])) 0 else mz_range[1] - 1
-    hi <- if (is.na(mz_range[2])) 1e6 else mz_range[2] + 1
-    args <- c(args, "--filter", sprintf("mzWindow [%.4f,%.4f]", lo, hi))
-  }
-  log <- file.path(out_dir, "msconvert.log")
-  list(
-    process = processx::process$new(
-      exe, c(args, "-o", out_dir, "--outfile", "sample.mzML"),
-      stdout = log, stderr = "2>&1"
-    ),
-    mzml = file.path(out_dir, "sample.mzML"),
-    log = log,
-    dir = out_dir
-  )
-}
-
-# read_waters_raw(): Waters .raw folder -> temporary mzML -> spectrum ----
-# `prefetch` a running waters_prefetch(); without one the folder is converted
-# now.
-#' @export
-read_waters_raw <- function(path, time_start = NA, time_end = NA,
+read_vendor_raw <- function(path, time_start = NA, time_end = NA,
                             work_dir = tempdir(), bin_size = 0,
-                            mz_range = c(NA, NA), prefetch = NULL) {
-  exe <- msconvert_path()
-  if (!nzchar(exe)) {
-    stop(
-      "Waters .raw folders need ProteoWizard's msconvert, which was not found. ",
-      "Install ProteoWizard (proteowizard.sourceforge.io) and start the run again.",
-      call. = FALSE
-    )
+                            mz_range = c(NA, NA), ahead = NULL) {
+  done <- if (is.null(ahead)) {
+    convert_raw(path, file.path(work_dir, "convert"), mz_range = mz_range)
+  } else {
+    ahead$get(path)
   }
-  job <- if (!is.null(prefetch)) prefetch$get(path)
-  if (is.null(job)) {
-    job <- start_msconvert(
-      exe, norm_path(path), file.path(work_dir, "msconvert"), mz_range
-    )
-    job$process$wait()
+  on.exit(unlink(dirname(done$mzml), recursive = TRUE), add = TRUE)
+  if (done$converter != "built_in" || length(done$warnings) > 0) {
+    message(paste(c(
+      sprintf("%s: converted with %s.", basename(path), done$converter),
+      done$warnings
+    ), collapse = " "))
   }
-  on.exit(unlink(job$dir, recursive = TRUE), add = TRUE)
-  if (!file.exists(job$mzml) || !identical(job$process$get_exit_status(), 0L)) {
-    log <- tryCatch(readLines(job$log, warn = FALSE), error = function(e) "")
-    stop(
-      "msconvert could not convert the Waters folder: ",
-      paste(utils::tail(log, 3), collapse = " "),
-      call. = FALSE
-    )
-  }
-  read_open_format(job$mzml, time_start, time_end, bin_size, mz_range)
+  read_open_format(done$mzml, time_start, time_end, bin_size, mz_range)
 }
 
 # read_ms_spectrum(): any supported input -> one summed spectrum ----
-# The format follows from the name, and for .raw from folder (Waters) versus
-# file (Thermo), as in ms_formats.R.
 #' @export
 read_ms_spectrum <- function(path, time_start = NA, time_end = NA,
                              work_dir = tempdir(), bin_size = 0,
-                             mz_range = c(NA, NA), prefetch = NULL) {
-  if (grepl("\\.raw$", path, ignore.case = TRUE)) {
-    if (dir.exists(path)) {
-      return(read_waters_raw(
-        path, time_start, time_end, work_dir, bin_size, mz_range, prefetch
-      ))
-    }
-    return(read_thermo_raw(path, time_start, time_end, bin_size, mz_range))
+                             mz_range = c(NA, NA), ahead = NULL) {
+  if (is_vendor_input(path)) {
+    return(read_vendor_raw(
+      path, time_start, time_end, work_dir, bin_size, mz_range, ahead
+    ))
   }
   if (grepl("\\.(mzml|mzml\\.gz|mzxml)$", path, ignore.case = TRUE)) {
     return(read_open_format(path, time_start, time_end, bin_size, mz_range))
@@ -446,16 +264,9 @@ read_ms_spectrum <- function(path, time_start = NA, time_end = NA,
   stop("Unsupported input: ", basename(path), call. = FALSE)
 }
 
-# reader_requirements(): what the inputs of a run need set up first ----
-# For the start dialog: list(thermo = TRUE when Thermo files are queued and
-# the Thermo reader is not ready, waters = TRUE when Waters folders are queued
-# and no msconvert was found).
+# converter_missing(): do these inputs need a converter that is not here? ----
+# For the start dialog, which then offers the ProteoWizard set-up.
 #' @export
-reader_requirements <- function(paths) {
-  raw <- paths[grepl("\\.raw$", paths, ignore.case = TRUE)]
-  is_dir <- dir.exists(raw)
-  list(
-    thermo = any(!is_dir) && !thermo_reader_status()$ready,
-    waters = any(is_dir) && !nzchar(msconvert_path())
-  )
+converter_missing <- function(paths) {
+  any(is_vendor_input(paths)) && length(raw_converters()) == 0
 }

@@ -20,8 +20,9 @@ box::use(
 
 box::use(
   app / logic / conversion_constants[run_limits],
-  app / logic / ms_formats[ms_sample_base],
-  app / logic / ms_readers[read_ms_spectrum, waters_prefetch],
+  app / logic / ms_formats[is_vendor_input, ms_sample_base],
+  app / logic / ms_readers[read_ms_spectrum],
+  app / logic / raw_converter[convert_ahead, raw_converters],
   app / logic / palette[ramp_colorscale, status_colors],
 )
 
@@ -134,7 +135,7 @@ process_single_dir <- function(
   db_path,
   keep_raw_output = FALSE,
   max_attempts = 1L,
-  prefetch = NULL
+  ahead = NULL
 ) {
   input_path <- gsub("\\\\", "/", waters_dir)
   result_dir <- gsub("\\\\", "/", result_dir)
@@ -142,7 +143,7 @@ process_single_dir <- function(
   # Derive sample base name up front so it is available in every error path
   sample_basename <- ms_sample_base(input_path)
 
-  # Scratch space for this sample: msconvert's mzML of a Waters folder;
+  # Scratch space for this sample, for the mzML of a vendor file;
   # removed when the sample ends.
   work_dir <- file.path(tempdir(), paste0("s", Sys.getpid()))
   dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
@@ -173,7 +174,7 @@ process_single_dir <- function(
           input_path, time_start, time_end, work_dir,
           bin_size = decon_mz_bin,
           mz_range = c(decon_num(minmz), decon_num(maxmz)),
-          prefetch = prefetch
+          ahead = ahead
         )
         if (nrow(spectrum) < 3) {
           stop("The input holds no usable spectrum.", call. = FALSE)
@@ -706,18 +707,22 @@ deconvolute <- function(
   ))
   decon_mark_engine_ready(db_path)
 
-  waters <- raw_dirs[grepl("\\.raw$", raw_dirs, ignore.case = TRUE) &
-    dir.exists(raw_dirs)]
-  if (length(waters) > 0) {
-    prefetch <- waters_prefetch(
-      waters,
-      file.path(tempdir(), "msconvert"),
+  vendor <- raw_dirs[is_vendor_input(raw_dirs)]
+  if (length(vendor) > 0) {
+    converters <- raw_converters()
+    message("Converters for vendor files: ", if (length(converters) == 0) {
+      "none"
+    } else {
+      paste(vapply(converters, function(x) x$exe, ""), collapse = ", ")
+    })
+    ahead <- convert_ahead(
+      vendor,
+      file.path(tempdir(), "convert"),
+      converters,
       mz_range = c(decon_num(minmz), decon_num(maxmz))
     )
-    on.exit(prefetch$stop(), add = TRUE)
-    if (prefetch$usable) {
-      params_list$prefetch <- prefetch
-    }
+    on.exit(ahead$stop(), add = TRUE)
+    params_list$ahead <- ahead
   }
 
   for (dir in raw_dirs) {

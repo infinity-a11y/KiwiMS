@@ -3,7 +3,7 @@
 # the reference dataset kinact_MLKL_3 (tests/reference_data).
 #
 # They skip unless the dataset is at $KIWIMS_REFERENCE_DATA, unidecr and mzR
-# are installed and ProteoWizard msconvert is found, and fail when the dataset
+# are installed and a converter for vendor files is found, and fail when the dataset
 # differs from its manifest. Skip them entirely with KIWIMS_SKIP_DECON_RUN=1.
 # What the deconvolution finds is compared in test-reference-data.R; these
 # tests are about the pipeline around it.

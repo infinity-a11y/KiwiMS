@@ -62,10 +62,10 @@ waters_samples <- function(n) {
 }
 
 # waters_dataset(): Path of kinact_MLKL_3, if its .raw folders can be run ----
-# Waters .raw is read through ProteoWizard msconvert, which KiwiMS does not ship.
+# Waters .raw needs a converter, see app/logic/raw_converter.R.
 waters_dataset <- function() {
   path <- skip_unless_deconvolution("kinact_MLKL_3")
-  why <- kiwims_reader_missing("waters")
+  why <- kiwims_reader_missing()
   if (nzchar(why)) skip(why)
   path
 }
@@ -73,7 +73,7 @@ waters_dataset <- function() {
 # thermo_samples(): The first n Thermo files of thermo_intact ----
 thermo_samples <- function(n) {
   path <- skip_unless_deconvolution("thermo_intact")
-  why <- kiwims_reader_missing("thermo")
+  why <- kiwims_reader_missing()
   if (nzchar(why)) skip(why)
   kiwims_thermo_files(path, n)
 }

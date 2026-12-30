@@ -62,7 +62,7 @@ ui <- function(id) {
                 "Select Input",
                 icon = shiny::icon("file-import")
               ),
-              "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML",
+              paste("Select a sample or a directory containing", ms_formats_phrase()),
               placement = "top"
             ),
             bslib::tooltip(
@@ -170,7 +170,7 @@ server <- function(
       input,
       session,
       "folder",
-      title = "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML",
+      title = paste("Select a sample or a directory containing", ms_formats_phrase()),
       initial_dir = opening_dir(rootdir, default_input_path)
     )
 

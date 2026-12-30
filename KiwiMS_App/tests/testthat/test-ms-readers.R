@@ -4,7 +4,7 @@
 
 box::use(
   app/logic/ms_readers[
-    ms_merge_scans, ms_window_scans, read_ms_spectrum, waters_prefetch
+    ms_merge_scans, ms_window_scans, read_ms_spectrum
   ],
   app/logic/deconvolution_functions[decon_param],
   app/logic/helper_functions[summarySE],
@@ -75,34 +75,8 @@ test_that("with a bin size the scans are summed on an even axis in the range", {
   expect_equal(nrow(ms_merge_scans(list(a), 0.02, c(2000, 2100))), 0)
 })
 
-test_that("Waters folders are converted ahead of the run, each one once", {
-  skip_on_os("windows")
-  skip_if_not_installed("processx")
-  dir <- withr::local_tempdir()
-  exe <- file.path(dir, "msconvert")
-  # A stand-in that writes the name of its input as the mzML
-  writeLines(c(
-    "#!/bin/sh", "in=$1",
-    "while [ $# -gt 1 ]; do",
-    "  [ \"$1\" = -o ] && o=$2; [ \"$1\" = --outfile ] && f=$2; shift",
-    "done", "basename \"$in\" > \"$o/$f\""
-  ), exe)
-  Sys.chmod(exe)
-  withr::local_envvar(KIWIMS_MSCONVERT = exe)
-  raw <- file.path(dir, paste0("s", 1:5, ".raw"))
-  for (r in raw) dir.create(r)
-  p <- waters_prefetch(raw, file.path(dir, "out"), n_jobs = 2L, ahead = 2L)
-  expect_true(p$usable)
-  for (r in raw) {
-    job <- p$get(r)
-    expect_identical(readLines(job$mzml), basename(r))
-  }
-  expect_null(p$get("unknown.raw"))
-  p$stop()
-})
-
 test_that("an unsupported input is refused by name", {
-  expect_error(read_ms_spectrum("sample.d"), "Unsupported input: sample.d")
+  expect_error(read_ms_spectrum("sample.txt"), "Unsupported input: sample.txt")
 })
 
 test_that("the start form's settings become a UniDecParam, blank m/z bounds open", {
@@ -128,4 +102,64 @@ test_that("summarySE() gives N, mean, sd, se and ci per group, sorted", {
   expect_equal(s$sd, c(1, sd(c(4, 6))))
   expect_equal(s$se, s$sd / sqrt(s$N))
   expect_equal(s$ci, s$se * qt(0.975, s$N - 1))
+})
+
+test_that("terms newer than mzR do not stop the reading of an mzML", {
+  skip_if_not_installed("mzR")
+  scan <- function(id, extra = "") {
+    zero <- function(x) jsonlite::base64_enc(writeBin(x, raw(), size = 8, endian = "little"))
+    array <- function(x, term, name) {
+      b64 <- zero(x)
+      c(
+        sprintf('<binaryDataArray encodedLength="%d">', nchar(b64)),
+        '<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>',
+        '<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>',
+        sprintf('<cvParam cvRef="MS" accession="MS:%s" name="%s" value=""/>', term, name),
+        sprintf("<binary>%s</binary></binaryDataArray>", b64)
+      )
+    }
+    c(
+      sprintf('<spectrum index="%d" id="scan=%d" defaultArrayLength="3">', id - 1L, id),
+      '<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>', extra,
+      '<scanList count="1"><scan>',
+      sprintf('<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="%d" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>', id),
+      '</scan></scanList><binaryDataArrayList count="2">',
+      array(c(500, 501, 502), "1000514", "m/z array"),
+      array(c(1, 5, 2), "1000515", "intensity array"),
+      "</binaryDataArrayList></spectrum>"
+    )
+  }
+  mzml <- function(analyser = "", in_scan = "") c(
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">',
+    '<cvList count="1"><cv id="MS" fullName="PSI-MS" version="4" URI="x"/></cvList>',
+    '<fileDescription><fileContent/></fileDescription>',
+    '<softwareList count="1"><software id="s" version="1"/></softwareList>',
+    '<instrumentConfigurationList count="1"><instrumentConfiguration id="IC">',
+    analyser, '</instrumentConfiguration></instrumentConfigurationList>',
+    '<dataProcessingList count="1"><dataProcessing id="d"/></dataProcessingList>',
+    '<run id="r" defaultInstrumentConfigurationRef="IC">',
+    '<spectrumList count="2" defaultDataProcessingRef="d">',
+    scan(1L), scan(2L, in_scan), "</spectrumList></run></mzML>"
+  )
+  dir <- withr::local_tempdir()
+  write <- function(lines, name, sep = "\n") {
+    path <- file.path(dir, name)
+    con <- if (grepl("gz$", name)) gzfile(path, "wb") else file(path, "wb")
+    writeLines(lines, con, sep = sep)
+    close(con)
+    path
+  }
+  new <- function(n) sprintf('<cvParam cvRef="MS" accession="MS:%d" name="new" value=""/>', n)
+  expected <- read_ms_spectrum(write(mzml(), "plain.mzML"))
+  expect_equal(unname(expected[, 2]), c(2, 10, 4), tolerance = 0.01)
+  both <- mzml(paste0(new(1999998), new(1999999)), new(1999997))
+  before <- list.files(tempdir())
+  expect_equal(read_ms_spectrum(write(both, "new.mzML")), expected)
+  expect_equal(read_ms_spectrum(write(both, "crlf.mzML", "\r\n")), expected)
+  expect_equal(read_ms_spectrum(write(both, "one line.mzML", "")), expected)
+  expect_equal(read_ms_spectrum(write(both, "new.mzML.gz")), expected)
+  expect_identical(list.files(tempdir()), before)
+  # Any other error is passed on
+  expect_error(read_ms_spectrum(write("<mzML>", "broken.mzML")))
 })

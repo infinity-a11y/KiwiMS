@@ -53,7 +53,8 @@ box::use(
     ],
   app / logic / helper_functions[fill_empty, get_kiwims_version],
   app / logic / help_modal[bind_help],
-  app / logic / ms_readers[reader_requirements, thermo_licence_file, thermo_reader_install],
+  app / logic / ms_readers[converter_missing],
+  app / logic / raw_converter[find_msconvert],
   app / logic / help_pages[deconvolution_help],
   app / logic / plot_download[setup_plot_dl],
   app /
@@ -230,7 +231,7 @@ server <- function(
       }
     })
 
-    # The sample inputs (Waters .raw folders, Thermo .raw files, mzML, mzXML)
+    # The sample inputs (vendor files or folders, mzML, mzXML)
     # the current run targets.
     #
     # With a config attached the targets come from its Sample column and the
@@ -2175,52 +2176,48 @@ server <- function(
       shiny$tagList(warnings_list)
     })
 
-    # Readers a queued format needs on this computer (see ms_readers.R):
-    # Waters folders need the user's own ProteoWizard (msconvert), Thermo files
-    # the Thermo reader, which KiwiMS sets up once its licence is accepted here
+    # Vendor files are read with the converter KiwiMS ships. Where that one is
+    # missing or blocked, the user's own ProteoWizard does it, and this guides
+    # through its set-up. The vendors' licences are accepted on ProteoWizard's
+    # page and in its installer, by the user. Looks again every few seconds
+    # while the dialog is open, so the run can go on without a restart.
+    no_converter <- shiny$reactiveVal(FALSE)
     output$reader_ui <- shiny$renderUI({
       input$deconvolute_start
-      needs <- reader_requirements(planned_inputs())
-      blocks <- list()
-      if (needs$waters) {
-        blocks <- c(blocks, list(shiny$p(shiny$HTML(paste0(
-          '<i class="fa-solid fa-circle-xmark" style="font-size:1em;',
-          ' color:#ff5a23; margin-right:10px;"></i>',
-          "Waters .raw folders are converted with ProteoWizard's <b>msconvert</b>,",
-          " which was not found on this computer. Install ProteoWizard",
-          " (proteowizard.sourceforge.io) and start again, or deselect the",
-          " Waters samples."
-        )))))
-      }
-      if (needs$thermo) {
-        licence <- tryCatch(
-          readLines(thermo_licence_file(), warn = FALSE, encoding = "UTF-8"),
-          error = function(e) "The licence text could not be read."
-        )
-        blocks <- c(blocks, list(
-          shiny$p(shiny$HTML(paste0(
-            '<i class="fa-solid fa-circle-exclamation" style="font-size:1em;',
-            ' color:black; margin-right:10px;"></i>',
-            "Thermo .raw files are read with Thermo Fisher Scientific's",
-            " RawFileReader. KiwiMS does not include it: on your acceptance of",
-            " Thermo's licence below it is downloaded once (as rawrr.exe of",
-            " the rawrr project) and used on this computer only."
-          ))),
-          shiny$tags$pre(
-            style = "max-height: 160px; overflow-y: auto; white-space: pre-wrap; font-size: 0.8em;",
-            paste(licence, collapse = "\n")
-          ),
-          shiny$checkboxInput(
-            ns("thermo_accept"),
-            "I accept the Thermo Fisher Scientific RawFileReader licence",
-            value = isTRUE(shiny$isolate(input$thermo_accept))
-          )
-        ))
-      }
-      if (length(blocks) == 0) {
+      missing <- converter_missing(planned_inputs())
+      no_converter(missing)
+      if (!missing) {
         return(NULL)
       }
-      shiny$tagList(blocks)
+      shiny$invalidateLater(3000)
+      problem <- find_msconvert()$problem
+      shiny$div(
+        class = "converter-setup",
+        shiny$p(
+          shiny$icon(
+            "circle-xmark",
+            style = "color:#ff5a23; margin-right:10px;"
+          ),
+          shiny$tags$b("One more program is needed to read these files."),
+          "The free ProteoWizard converts vendor files for KiwiMS.",
+          if (nzchar(problem)) problem
+        ),
+        shiny$tags$ol(
+          shiny$tags$li(
+            shiny$tags$a(
+              "Open ProteoWizard's download page",
+              href = "https://www.proteowizard.org/download.html",
+              target = "_blank", rel = "noopener", .noWS = "after"
+            ),
+            ", read and accept the vendors' licences there and download the",
+            "Windows installer that includes .NET."
+          ),
+          shiny$tags$li("Run the installer."),
+          shiny$tags$li(
+            "Come back here. KiwiMS notices the installation by itself."
+          )
+        )
+      )
     })
 
     # Skip/Overwrite radio buttons — shown when duplicate DB samples are detected
@@ -2386,9 +2383,8 @@ server <- function(
       if (!is.null(duplicate_sample_message(planned_inputs()))) {
         disable(selector = "#app-deconvolution_main-deconvolute_start_conf")
       }
-      # And for a format whose reader is not set up (see reader_ui)
-      needs <- reader_requirements(planned_inputs())
-      if (needs$waters || (needs$thermo && !isTRUE(input$thermo_accept))) {
+      # And for vendor files without a converter (see reader_ui)
+      if (no_converter()) {
         disable(selector = "#app-deconvolution_main-deconvolute_start_conf")
       }
 
@@ -2507,37 +2503,9 @@ server <- function(
         write_log("Deconvolution refused - duplicate sample names", level = "WARN")
         return(NULL)
       }
-      needs <- reader_requirements(planned_inputs())
-      if (needs$waters || (needs$thermo && !isTRUE(input$thermo_accept))) {
-        write_log("Deconvolution refused - a reader is not set up", level = "WARN")
+      if (converter_missing(planned_inputs())) {
+        write_log("Deconvolution refused - no converter for vendor files", level = "WARN")
         return(NULL)
-      }
-      if (needs$thermo) {
-        write_log("Thermo RawFileReader licence accepted; setting up the Thermo reader")
-        shiny$showNotification(
-          "Setting up the Thermo reader ...",
-          id = "thermo_setup",
-          duration = NULL
-        )
-        ok <- tryCatch(
-          {
-            thermo_reader_install()
-            TRUE
-          },
-          error = function(e) {
-            write_log(paste("Thermo reader set-up failed:", conditionMessage(e)), level = "ERROR")
-            FALSE
-          }
-        )
-        shiny$removeNotification("thermo_setup")
-        if (!ok) {
-          shiny$showNotification(
-            "The Thermo reader could not be downloaded. Check the internet connection and try again.",
-            type = "error",
-            duration = 10
-          )
-          return(NULL)
-        }
       }
 
       # Reset modal and previous processes

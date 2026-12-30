@@ -15,7 +15,8 @@ class Stub {
     if (mode == "hang") Thread.Sleep(600000);
     if (Array.IndexOf(a, "--help") >= 0) { Console.WriteLine("Usage: msconvert"); return 0; }
     File.WriteAllLines(Path.Combine(dir, "args.txt"), a);
-    string o = a[Array.IndexOf(a, "-o") + 1], f = a[Array.IndexOf(a, "--outfile") + 1];
+    int named = Array.IndexOf(a, "--outfile");
+    string o = a[Array.IndexOf(a, "-o") + 1], f = named < 0 ? "run 1.mzML" : a[named + 1];
     string head = "<?xml version=\\"1.0\\"?><mzML><!--" + new string((char)120, 200) + "-->";
     string body = "<run><spectrumList count=\\"" + (mode == "zero" ? "0" : "2") + "\\">";
     string end = mode == "partial" ? "" : "</spectrumList></run></mzML>\\n";
@@ -27,6 +28,8 @@ class Stub {
       Stream s = Console.OpenStandardError(); s.Write(new byte[] {0xFC, 0x20, 0xE4, 10}, 0, 4); return 3;
     }
     if (mode == "silent") return 0;
+    if (mode == "warns") Console.Error.WriteLine("warning: unverified writer version");
+    if (mode == "several") File.WriteAllText(Path.Combine(o, "run 2.mzML"), head + body + end);
     File.WriteAllText(Path.Combine(o, f), head + body + end);
     return mode == "late" ? 1 : 0;
   }
@@ -40,11 +43,14 @@ stub_sh <- c(
   "if [ $mode = hang ]; then sleep 600; fi",
   "for x in \"$@\"; do [ \"$x\" = --help ] && { echo 'Usage: msconvert'; exit 0; }; done",
   "printf '%s\\n' \"$@\" > \"$dir/args.txt\"",
+  "f='run 1.mzML'",
   "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && o=$2; [ \"$1\" = --outfile ] && f=$2; shift; done",
   "case $mode in",
   "vendor) echo \"[VendorSdkLoader] could not supply 'MassLynxRaw' from the Waters vendor SDK: x\" >&2; exit 1;;",
   "bytes) printf '\\374 \\344\\n' >&2; exit 3;;",
   "silent) exit 0;;",
+  "warns) echo 'warning: unverified writer version' >&2;;",
+  "several) cp \"$0\" \"$o/run 2.mzML\";;",
   "esac",
   "n=2; [ $mode = zero ] && n=0",
   "end='</spectrumList></run></mzML>'; [ $mode = partial ] && end=",

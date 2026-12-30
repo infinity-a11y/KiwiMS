@@ -9,7 +9,7 @@
 # (tests/reference_data/kinact_MLKL_3/params.tsv), e.g. one made in the app.
 # Without it the two spectrum samples are deconvolved from the reference
 # dataset, which must be present and match its manifest (about 30 s; needs
-# ProteoWizard msconvert).
+# a converter for vendor files).
 
 here <- dirname(normalizePath(sub(
   "^--file=",
@@ -39,7 +39,7 @@ if (!length(from)) {
   owd <- setwd(file.path(app_root, "tests", "testthat"))
   source("helper-kiwims.R")
   setwd(owd)
-  why <- c(kiwims_engine_missing(), kiwims_reader_missing("waters"))
+  why <- c(kiwims_engine_missing(), kiwims_reader_missing())
   if (any(nzchar(why))) {
     stop(paste(why[nzchar(why)], collapse = "; "), "; pass --from=<result_db>.")
   }
