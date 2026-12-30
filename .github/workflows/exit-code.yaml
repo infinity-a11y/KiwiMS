@@ -1,0 +1,49 @@
+name: Exit code
+on:
+  push:
+    branches: [claude/project-thread-ymoy7q]
+    paths: [.github/workflows/exit-code.yaml]
+permissions:
+  contents: read
+jobs:
+  exit:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kiwims
+      - uses: actions/checkout@v4
+        with:
+          repository: ProteoWizard/pwiz
+          ref: 9a3f86226fbf357c16f62b995f4d41b83efbe5bc
+          path: pwiz
+          sparse-checkout: pwiz/data/vendor_readers/Waters/Reader_Waters_Test.data
+          sparse-checkout-cone-mode: false
+      - shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\R.exe" https://cloud.r-project.org/bin/windows/base/old/4.5.2/R-4.5.2-win.exe
+          Start-Process "$env:RUNNER_TEMP\R.exe" "/VERYSILENT /SUPPRESSMSGBOXES /DIR=C:\R64" -Wait
+          "C:\R64\bin" >> $env:GITHUB_PATH
+      - shell: Rscript {0}
+        run: |
+          options(repos = "https://cloud.r-project.org", pkgType = "binary")
+          install.packages(c("testthat", "processx", "withr", "box", "fs", "jsonlite", "BiocManager"))
+          BiocManager::install("mzR", ask = FALSE, update = FALSE)
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"; $PSNativeCommandUseErrorActionPreference = $false
+          $f = "$PWD\pwiz\pwiz\data\vendor_readers\Waters\Reader_Waters_Test.data\ATEHLSTLSEK_profile.mzML" -replace '\\','/'
+          $runs = [ordered]@{
+            empty = "invisible(1)"
+            mzr_load = "suppressWarnings(loadNamespace('mzR'))"
+            mzr_read = "suppressWarnings(library(mzR)); m <- openMSfile('$f'); x <- peaks(m); close(m)"
+            mzr_open = "suppressWarnings(library(mzR)); m <- openMSfile('$f'); x <- peaks(m)"
+            processx = "for (i in 1:5) processx::run('whoami')"
+          }
+          Set-Location kiwims\KiwiMS_App
+          foreach ($k in $runs.Keys) {
+            $codes = foreach ($i in 1..15) { & C:\R64\bin\x64\Rscript.exe --vanilla -e $runs[$k] *> $null; $LASTEXITCODE }
+            "$k : $($codes -join ' ')"
+          }
+          exit 0
