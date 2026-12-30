@@ -5,6 +5,7 @@
 
 box::use(
   app / logic / conversion_constants[hit_preference_rules],
+  app / logic / conversion_input[read_xlsx_plain],
   app /
     logic /
     conversion_labels[
@@ -135,25 +136,25 @@ get_compound_matrix <- function(compound_file, header = TRUE) {
   tryCatch(
     {
       if (file_ext == "csv") {
-        compounds <- readr::read_csv(
+        compounds <- utils::read.csv(
           compound_file,
-          col_names = FALSE,
+          header = FALSE,
           skip = skip,
-          show_col_types = FALSE
+          stringsAsFactors = FALSE,
+          strip.white = TRUE,
+          na.strings = c("", "NA")
         )
       } else if (file_ext == "tsv" || file_ext == "txt") {
-        compounds <- readr::read_tsv(
+        compounds <- utils::read.delim(
           compound_file,
-          col_names = FALSE,
+          header = FALSE,
           skip = skip,
-          show_col_types = FALSE
+          stringsAsFactors = FALSE,
+          strip.white = TRUE,
+          na.strings = c("", "NA")
         )
-      } else if (file_ext %in% c("xls", "xlsx")) {
-        compounds <- readxl::read_excel(
-          compound_file,
-          col_names = FALSE,
-          skip = skip
-        )
+      } else if (file_ext == "xlsx") {
+        compounds <- read_xlsx_plain(compound_file, skip = skip)
       } else {
         warning("Unsupported file format: ", file_ext)
         return(NULL)

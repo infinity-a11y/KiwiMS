@@ -1,5 +1,5 @@
-# Unit tests for the deconvolution run scaffolding.  These never start Python
-# or a worker pool, so they run everywhere in a few seconds.
+# Unit tests for the deconvolution run scaffolding.  These never start a
+# deconvolution, so they run everywhere in a few seconds.
 
 box::use(
   app/logic/deconvolution_functions[
@@ -14,11 +14,11 @@ box::use(
     decon_failure_detail,
     decon_is_complete,
     decon_mark_unprocessed,
-    decon_omp_threads,
+    decon_param,
     decon_poll_status,
     decon_progress_count,
     decon_samples_with_state,
-    decon_worker_count,
+    decon_threads,
     deconvolute,
     bin_spectrum,
     color_by_uniscore,
@@ -41,6 +41,12 @@ box::use(
     unmatched_trace_tag
   ],
   app/logic/deconvolution_ui[deconv_param_defaults, deconv_param_settings],
+  app/logic/unidec_params[
+    conf_values,
+    run_conf,
+    unidec_defaults,
+    unidec_values
+  ],
   app/logic/user_settings[read_user_settings],
 )
 
@@ -78,45 +84,12 @@ status_row <- function(
   )
 }
 
-test_that("worker count never exceeds the number of samples", {
-  withr::local_envvar(KIWIMS_DECON_WORKERS = NA)
+test_that("unidecr gets every core of the machine but two", {
+  expect_equal(decon_threads(), max(1L, as.integer(parallel::detectCores()) - 2L))
 
-  expect_equal(decon_worker_count(3, 8), 3L)
-  expect_equal(decon_worker_count(100, 4), 4L)
-  expect_equal(decon_worker_count(1, 16), 1L)
-})
-
-test_that("worker count stays at least one for degenerate inputs", {
-  withr::local_envvar(KIWIMS_DECON_WORKERS = NA)
-
-  expect_equal(decon_worker_count(0, 8), 1L)
-  expect_equal(decon_worker_count(5, 0), 1L)
-  expect_equal(decon_worker_count(5, -4), 1L)
-  expect_equal(decon_worker_count(5, NA), 1L)
-})
-
-test_that("worker count falls back to the machine size and honours the override", {
-  withr::local_envvar(KIWIMS_DECON_WORKERS = NA)
-  # Half the physical cores, at most four: UniDec is memory-bound beyond that.
-  expected <- max(1L, min(4L, parallel::detectCores(logical = FALSE) %/% 2L))
-  expect_equal(decon_worker_count(1000, NULL), as.integer(expected))
-  expect_lte(decon_worker_count(1000, NULL), 4L)
-
-  withr::local_envvar(KIWIMS_DECON_WORKERS = "2")
-  expect_equal(decon_worker_count(1000, NULL), 2L)
-  expect_equal(decon_worker_count(1000, 16), 2L)
-
-  # Junk in the override must not take the run down.
-  withr::local_envvar(KIWIMS_DECON_WORKERS = "not-a-number")
-  expect_equal(decon_worker_count(6, 4), 4L)
-})
-
-test_that("each worker's UniDec gets an even share of the threads", {
-  logical <- parallel::detectCores()
-  expect_equal(decon_omp_threads(1), as.integer(logical))
-  expect_equal(decon_omp_threads(4), max(1L, as.integer(logical %/% 4L)))
-  # More workers than threads still leaves every UniDec one thread.
-  expect_equal(decon_omp_threads(logical * 2L), 1L)
+  # The variable of an earlier build changes nothing
+  withr::local_envvar(KIWIMS_DECON_THREADS = "3")
+  expect_equal(decon_threads(), max(1L, as.integer(parallel::detectCores()) - 2L))
 })
 
 test_that("unprocessed samples are marked failed without touching known rows", {
@@ -266,7 +239,7 @@ test_that("decon_failure_detail turns a failure code into a readable cause", {
   expect_equal(with_detail$detail, "boom: something broke\nsecond line")
 
   not_processed <- decon_failure_detail(db, "d")
-  expect_match(not_processed$cause, "not processed because the worker pool terminated")
+  expect_match(not_processed$cause, "ended before it reached")
 
   # A NULL/NA reason must still produce something rather than erroring.
   unknown <- decon_failure_detail(db, "e")
@@ -285,30 +258,6 @@ test_that("a long failure detail is capped rather than laid out in full", {
   info <- decon_failure_detail(db, "a")
   expect_lt(nchar(info$detail), 5000)
   expect_match(info$detail, "truncated")
-})
-
-test_that("a missing Python interpreter fails fast with a clear message", {
-  withr::local_envvar(RETICULATE_PYTHON = "")
-  expect_error(
-    deconvolute(
-      raw_dirs = "nowhere.raw",
-      result_dir = tempdir(),
-      db_path = tempfile(fileext = ".db")
-    ),
-    "RETICULATE_PYTHON"
-  )
-
-  withr::local_envvar(
-    RETICULATE_PYTHON = file.path(tempdir(), "definitely-not-here.exe")
-  )
-  expect_error(
-    deconvolute(
-      raw_dirs = "nowhere.raw",
-      result_dir = tempdir(),
-      db_path = tempfile(fileext = ".db")
-    ),
-    "RETICULATE_PYTHON"
-  )
 })
 
 test_that("a retried transaction re-runs its body instead of committing nothing", {
@@ -772,51 +721,86 @@ test_that("session values override the stored defaults, others fall back", {
   expect_equal(deconv_param_defaults()$startz, stored$deconv_startz)
 })
 
-# Every deconvolution parameter reaches UniDec through a Python snippet that
-# process_single_dir() builds as a string: deconvolute()'s argument goes into
-# params_string, and the snippet assigns it to engine.config before
-# run_unidec(), which re-exports the config the UniDec binary reads.  Nothing
-# in R can observe that config, so the wiring is checked over the source --
-# a key dropped from the sprintf template, or an assignment moved past
-# run_unidec(), would stop applying silently (KIWI-127, "sample rate"/massbins).
-test_that("every deconvolution parameter is assigned before UniDec runs", {
-  src <- paste(
-    readLines(
-      file.path(
-        kiwims_app_root(),
-        "app",
-        "logic",
-        "deconvolution_functions.R"
-      ),
-      warn = FALSE
-    ),
-    collapse = "\n"
-  )
-  keys <- c(
-    "startz", "endz", "minmz", "maxmz", "masslb", "massub", "massbins",
-    "peakthresh", "peakwindow", "peaknorm", "time_start", "time_end"
-  )
-  expect_true(all(keys %in% names(formals(deconvolute))))
+# ---- The settings of a run as unidecr parameters ----------------------------
 
-  run_at <- regexpr("engine.run_unidec()", src, fixed = TRUE)
-  expect_gt(run_at, 0)
-  # KIWI-110 replaced the per-key assignments with one loop over params, so
-  # every key of the params string reaches engine.config by construction --
-  # what is left to check is that each key is in that string, and that the
-  # loop still runs before the config UniDec exports is written.
-  assign_at <- regexpr(
-    "setattr(engine.config, key, value)",
-    src,
-    fixed = TRUE
+# A run's settings; `...` replaces some
+run_param <- function(..., lines = NULL, values = list()) {
+  skip_if_not_installed("unidecr")
+  dir <- withr::local_tempdir()
+  form <- utils::modifyList(
+    list(
+      startz = 10, endz = 30, minmz = 700, maxmz = 1100, masslb = 20000,
+      massub = 24000, massbins = 0.5, peakthresh = 0.03, peakwindow = 40,
+      peaknorm = 2
+    ),
+    list(...)
   )
-  expect_gt(assign_at, 0)
-  expect_lt(assign_at, run_at)
-  for (key in keys) {
-    expect_true(
-      grepl(paste0('"', key, '":'), src, fixed = TRUE),
-      info = paste(key, "is missing from the Python params string")
-    )
+  form$conf_file <- run_conf(lines, unidec_values(conf_values(lines), values), dir)
+  do.call(decon_param, form)
+}
+
+test_that("every setting of the form reaches unidecr", {
+  p <- run_param()
+  expect_equal(p@chargeRange, c(10L, 30L))
+  expect_equal(p@mzRange, c(700, 1100))
+  expect_equal(p@massRange, c(20000, 24000))
+  expect_equal(p@massBinSize, 0.5)
+  expect_equal(p@peakThreshold, 0.03)
+  expect_equal(p@peakWindow, 40)
+  expect_equal(p@peakNorm, 2L)
+  expect_equal(run_param(minmz = "", maxmz = NA)@mzRange, c(NA_real_, NA_real_))
+})
+
+test_that("every further UniDec parameter reaches unidecr", {
+  # A value other than the default for each that unidecr has
+  values <- list(
+    zzsig = 2, adductmass = 2, molig = 100, msig = 3, subtype = 1, subbuff = 10,
+    smooth = 4, mzbins = 0.05, mzsig = 0.7, psfun = 1, numit = 50, psig = 5,
+    beta = 6, nativezlb = -9, nativezub = 9, orbimode = 1, linflag = 0,
+    intthresh = 0.1, reductionpercent = 7, datanorm = 0, accvol = 8,
+    poolflag = 1, rawflag = 1, normthresh = 0
+  )
+  expect_setequal(
+    c(names(values), "isotopemode", "peakshapeinflate"),
+    names(unidec_defaults)
+  )
+  p <- run_param(values = values)
+  slots <- list(
+    zzSig = 2, adductMass = 2, mOlig = 100, mSig = 3, backgroundType = 1,
+    backgroundWidth = 10, smoothWidth = 4, mzBinSize = 0.05, peakWidth = 0.7,
+    peakShape = "lorentzian", iterations = 50, pSig = 5, beta = 6,
+    nativeZRange = c(-9, 9), orbiMode = 1, linFlag = 0,
+    intensityThreshold = 0.1, reductionPercent = 7, normalizeData = FALSE,
+    detectorEffVa = 8, poolFlag = 1, rawFlag = 1, normThresh = 0
+  )
+  for (name in names(slots)) {
+    expect_equal(methods::slot(p, name), slots[[name]], info = name)
   }
+})
+
+test_that("a setting unidecr does not have fails instead of being ignored", {
+  expect_error(run_param(values = list(isotopemode = 1)), "not available")
+  expect_error(run_param(values = list(peakshapeinflate = 2)), "not available")
+})
+
+test_that("an imported configuration counts where the form has no value", {
+  p <- run_param(minmz = "", lines = c("minmz 650", "maxmz 900", "filterwidth 30"))
+  expect_equal(p@mzRange, c(650, 1100))
+  expect_equal(p@filterWidth, 30)
+})
+
+test_that("the even m/z axis stands in for UniDec's default one only", {
+  axis <- function(...) {
+    p <- run_param(...)
+    c(p@linFlag, p@mzBinSize)
+  }
+  expect_equal(axis(), c(0, 0.02))
+  # With other parameters changed too
+  expect_equal(axis(values = list(psig = 5)), c(0, 0.02))
+  expect_equal(axis(values = list(mzbins = 3)), c(2, 3))
+  expect_equal(axis(values = list(linflag = 1, mzbins = 0.1)), c(1, 0.1))
+  # Too narrow a peak for steps of 0.02
+  expect_equal(axis(values = list(mzsig = 0.1)), c(2, 0))
 })
 
 # KIWI-152: a spectrum over 10 - 60 kDa with signal around 20 kDa only

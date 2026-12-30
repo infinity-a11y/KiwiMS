@@ -97,7 +97,6 @@ box::use(
   app / logic / conversion_labels[hit_preference_choices, hit_preference_rule],
 )
 
-suppressWarnings(library(logr))
 
 # Browser connections of this R process. The server used to stop as soon as
 # its browser session ended, but a session also ends when the browser drops

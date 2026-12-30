@@ -1,0 +1,179 @@
+# The vendor-file import (app/logic/raw_converter.R) on clean Windows
+# computers: the open-source converter KiwiMS would ship, built here from a
+# pinned commit, on ProteoWizard's small public test files, and a stand-in for
+# a ProteoWizard the user installed. No vendor library is downloaded or used.
+# windows-11-arm is Windows 11 itself, running the x64 programs KiwiMS ships in
+# emulation; the other two are Windows Server, which share their system files
+# with Windows 10 (2022) and Windows 11 (2025).
+name: Vendor-file import
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-ymoy7q, dev0.9.0-unidecr]
+    paths:
+      - .github/workflows/raw-converter.yaml
+      - KiwiMS_App/app/logic/raw_converter.R
+      - KiwiMS_App/app/logic/ms_readers.R
+      - KiwiMS_App/tests/testthat/*raw-*.R
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CONVERTER_COMMIT: 179864038f3a32ea498fc3e87679ee80f1508ad9
+  FIXTURES_COMMIT: 9a3f86226fbf357c16f62b995f4d41b83efbe5bc
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: pgarrett-scripps/rawbridge
+          ref: ${{ env.CONVERTER_COMMIT }}
+      - uses: actions/cache@v4
+        id: exe
+        with:
+          path: dist
+          key: rawbridge-${{ env.CONVERTER_COMMIT }}-static-1
+      # The C runtime is linked in, so the .exe needs nothing installed
+      - name: Build
+        if: steps.exe.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup update stable && rustup default stable
+          cargo build --locked --release -p rawbridge-cli
+          python scripts/release.py pack --binary target/release/rawbridge.exe \
+            --version 0.1.0 --target x86_64-pc-windows-msvc --out pack
+          mkdir dist && cd dist && 7z e ../pack/*.zip > /dev/null && find . -mindepth 1 -type d -empty -delete
+      - name: Libraries it needs
+        shell: pwsh
+        run: |
+          Get-ChildItem dist | Format-Table Name, Length
+          Get-FileHash dist\rawbridge.exe | Format-List
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe")[0].FullName
+          $dlls = & $dumpbin /dependents dist\rawbridge.exe | Select-String '\.dll'
+          $dlls
+          if ($dlls -match 'vcruntime|msvcp|ucrtbase|api-ms-win-crt') { throw "needs the Visual C++ runtime" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: converter
+          path: dist
+
+  # Windows without anything installed, no network at all, no administrator
+  clean:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - &fixtures
+        uses: actions/checkout@v4
+        with:
+          repository: ProteoWizard/pwiz
+          ref: ${{ env.FIXTURES_COMMIT }}
+          path: pwiz
+          sparse-checkout: |
+            pwiz/data/vendor_readers/Waters/Reader_Waters_Test.data
+            pwiz/data/vendor_readers/Thermo/Reader_Thermo_Test.data
+            pwiz/data/vendor_readers/Agilent/Reader_Agilent_Test.data
+            pwiz/data/vendor_readers/Bruker/Reader_Bruker_Test.data
+            pwiz/data/vendor_readers/Shimadzu/Reader_Shimadzu_Test.data
+            pwiz/data/vendor_readers/Sciex/Reader_Sciex_Test.data
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: converter
+          path: converter
+      - name: Convert in empty Windows images
+        shell: pwsh
+        run: |
+          $data = "$PWD\pwiz\pwiz\data\vendor_readers"
+          @'
+          @echo off
+          whoami
+          ver
+          where vcruntime140.dll
+          where dotnet
+          ping -n 1 -w 500 1.1.1.1 > nul && echo THERE IS A NETWORK && exit /b 1
+          for %%f in (
+            "Waters\Reader_Waters_Test.data\HDMSe_Short_noLM.raw"
+            "Waters\Reader_Waters_Test.data\MSe_Short.raw"
+            "Thermo\Reader_Thermo_Test.data\FT-SPS-MS3.raw"
+            "Agilent\Reader_Agilent_Test.data\TOFsulfasMS4GHzDualMode+DADSpectra+UVSignal272-NoProfile.d"
+            "Bruker\Reader_Bruker_Test.data\timsTOF_autoMSMS_Urine_50s_neg.d"
+            "Shimadzu\Reader_Shimadzu_Test.data\10nmol_Negative_MS_ID_ON_055.lcd"
+            "Sciex\Reader_Sciex_Test.data\201208-378803.wiff"
+          ) do (
+            C:\converter\rawbridge.exe convert "C:\data\%%~f" --mzML --zlib --64 --ignoreCalibrationScans --filter "msLevel 1" -o "%TEMP%\out" --outfile "%%~nf.mzML" > "%TEMP%\log.txt" 2>&1 || (type "%TEMP%\log.txt" & exit /b 1)
+          )
+          dir "%TEMP%\out"
+          '@ | Set-Content -Encoding ascii converter\run.cmd
+          foreach ($image in "servercore:ltsc2022", "nanoserver:ltsc2022") {
+            docker run --rm --network none --user ContainerUser `
+              -v "$PWD\converter:C:\converter:ro" -v "${data}:C:\data:ro" `
+              "mcr.microsoft.com/windows/$image" cmd /c C:\converter\run.cmd
+            if ($LASTEXITCODE) { throw "failed in $image" }
+          }
+
+  app:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kiwims
+      - *fixtures
+      - uses: actions/download-artifact@v4
+        with:
+          name: converter
+          path: kiwims/KiwiMS_App/resources/converter
+      # The x64 R that KiwiMS ships, on every machine
+      - name: R
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\R.exe" https://cloud.r-project.org/bin/windows/base/old/4.5.2/R-4.5.2-win.exe
+          Start-Process "$env:RUNNER_TEMP\R.exe" "/VERYSILENT /SUPPRESSMSGBOXES /DIR=C:\R64" -Wait
+          "C:\R64\bin" >> $env:GITHUB_PATH
+      # The checkout is in a subfolder, so its .Rprofile starts no renv here
+      - name: Packages
+        shell: Rscript {0}
+        run: |
+          print(R.version$platform)
+          options(repos = "https://cloud.r-project.org", pkgType = "binary")
+          install.packages(c("testthat", "processx", "withr", "box", "fs", "jsonlite", "BiocManager"))
+          BiocManager::install("mzR", ask = FALSE, update = FALSE)
+      - name: Computer
+        shell: pwsh
+        run: |
+          Get-ComputerInfo OsName, OsVersion, OsArchitecture | Format-List
+          # Off is what Windows is delivered with; the runners have it on
+          if ("${{ matrix.os }}" -ne "windows-2025") {
+            Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          }
+          Get-ItemPropertyValue HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled
+      - name: Tests
+        shell: bash
+        env:
+          KIWIMS_RAW_FIXTURES: ${{ github.workspace }}/pwiz/pwiz/data/vendor_readers
+        run: |
+          mkdir "$RUNNER_TEMP/tests"
+          cp kiwims/KiwiMS_App/tests/testthat/{*raw-*,test-ms-formats}.R "$RUNNER_TEMP/tests"
+          cd kiwims/KiwiMS_App
+          Rscript --vanilla -e 'print(l10n_info()); options(box.path = getwd()); testthat::test_dir(file.path(Sys.getenv("RUNNER_TEMP"), "tests"), reporter = "summary"); file.create(file.path(Sys.getenv("RUNNER_TEMP"), "passed"))' || true
+          # Not Rscript's exit code: on ARM, x64 R crashes while closing once
+          # the package cli is loaded, whatever it did before
+          test -f "$RUNNER_TEMP/passed"

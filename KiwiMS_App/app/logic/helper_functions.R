@@ -5,7 +5,6 @@ box::use(
   ggplot2,
   grid[gpar, grid.text, unit],
   minpack.lm[nlsLM],
-  plyr[ddply, rename],
   openxlsx[
     addStyle,
     addWorksheet,
@@ -16,7 +15,6 @@ box::use(
     setColWidths,
     writeData
   ],
-  readxl[read_excel],
   shiny[actionButton, icon, span, tags],
   stringr[str_split_fixed],
 )
@@ -66,18 +64,33 @@ summarySE <- function(
   # N, mean, and sd
   fun <- function(xx, col) {
     c(
-      N = length2(xx[[col]], na.rm = na.rm),
+      N = length2(xx[[col]], na_rm = na.rm),
       mean = mean(xx[[col]], na.rm = na.rm),
-      sd = sd(xx[[col]], na.rm = na.rm)
+      sd = stats::sd(xx[[col]], na.rm = na.rm)
     )
   }
 
-  datac <- ddply(data, groupvars, .drop = .drop, .fun = fun, measurevar)
-
-  # Rename the "mean" column
-  datac <- rename(datac, c("mean" = measurevar))
+  # One row per combination of groupvars present in the data, in sorted
+  # order, with N, mean and sd of measurevar
+  groups <- if (length(groupvars)) {
+    split(data, data[groupvars], drop = .drop, sep = "\r")
+  } else {
+    list(data)
+  }
+  datac <- do.call(rbind, lapply(groups, function(g) {
+    cbind(
+      g[1, groupvars, drop = FALSE],
+      as.data.frame(as.list(fun(g, measurevar)))
+    )
+  }))
+  if (length(groupvars)) {
+    datac <- datac[do.call(order, unname(as.list(datac[groupvars]))), , drop = FALSE]
+  }
+  rownames(datac) <- NULL
+  # The mean under the measured variable's own name
+  names(datac)[names(datac) == "mean"] <- measurevar
   datac$se <- datac$sd / sqrt(datac$N) # Calculate standard error of the mean
-  ciMult <- qt(conf.interval / 2 + .5, datac$N - 1)
+  ciMult <- stats::qt(conf.interval / 2 + .5, datac$N - 1)
   datac$ci <- datac$se * ciMult
 
   return(datac)
@@ -758,7 +771,9 @@ write_example_config_xlsx <- function(file) {
 #' @export
 read_config_file <- function(path, ext) {
   if (ext == "xlsx") {
-    return(as.data.frame(read_excel(path)))
+    # sep.names = " ": column names as typed ("Sample ID"), as read.csv(
+    # check.names = FALSE) and the earlier readxl reader keep them
+    return(openxlsx::read.xlsx(path, sep.names = " "))
   }
 
   # Excel on Windows commonly saves CSVs in the system codepage (e.g.

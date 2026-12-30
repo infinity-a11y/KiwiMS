@@ -1116,7 +1116,7 @@ declaration_fileinput <- function(ns, table, locked) {
     accept = if (table == "samples") {
       ".db"
     } else {
-      c(".csv", ".tsv", ".xlsx", ".xls", ".txt")
+      c(".csv", ".tsv", ".xlsx", ".txt")
     }
   )
   if (!locked) {

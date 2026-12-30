@@ -63,6 +63,8 @@ box::use(
     helper_functions[config_mass_range, get_kiwims_version],
   app / logic / help_modal[bind_help],
   app / logic / folder_picker[open_folder],
+  app / logic / ms_readers[converter_missing],
+  app / logic / raw_converter[find_msconvert],
   app / logic / help_pages[deconvolution_help],
   app / logic / plot_download[setup_plot_dl, setup_table_dl],
   app / logic / report[report_server, report_toggle],
@@ -272,7 +274,7 @@ server <- function(
       }
     })
 
-    # The sample inputs (Waters .raw folders, Thermo .raw files, mzML, mzXML)
+    # The sample inputs (vendor files or folders, mzML, mzXML)
     # the current run targets.
     #
     # With a config attached the targets come from its Sample column and the
@@ -1458,7 +1460,7 @@ server <- function(
     # A note on why "Initializing" is taking so long, shown only while the
     # engine is still starting (see the progress observer). The first run
     # after an install or update can spend minutes there while Windows scans
-    # the Python engine on first load, against seconds on every later run.
+    # the deconvolution engine on first load, against seconds on every later run.
     init_hint <- function(on) {
       if (on) {
         shiny$showNotification(
@@ -2544,6 +2546,7 @@ server <- function(
             shiny$uiOutput(ns("message_ui")),
             shiny$uiOutput(ns("target_sel_ui")),
             shiny$uiOutput(ns("warning_ui")),
+            shiny$uiOutput(ns("reader_ui")),
             shiny$uiOutput(ns("selector_ui")),
             title = "Start Deconvolution",
             easyClose = TRUE,
@@ -2707,6 +2710,50 @@ server <- function(
       shiny$tagList(warnings_list)
     })
 
+    # Vendor files are read with the converter KiwiMS ships. Where that one is
+    # missing or blocked, the user's own ProteoWizard does it, and this guides
+    # through its set-up. The vendors' licences are accepted on ProteoWizard's
+    # page and in its installer, by the user. Looks again every few seconds
+    # while the dialog is open, so the run can go on without a restart.
+    no_converter <- shiny$reactiveVal(FALSE)
+    output$reader_ui <- shiny$renderUI({
+      input$deconvolute_start
+      missing <- converter_missing(planned_inputs())
+      no_converter(missing)
+      if (!missing) {
+        return(NULL)
+      }
+      shiny$invalidateLater(3000)
+      problem <- find_msconvert()$problem
+      shiny$div(
+        class = "converter-setup",
+        shiny$p(
+          shiny$icon(
+            "circle-xmark",
+            style = "color:#ff5a23; margin-right:10px;"
+          ),
+          shiny$tags$b("One more program is needed to read these files."),
+          "The free ProteoWizard converts vendor files for KiwiMS.",
+          if (nzchar(problem)) problem
+        ),
+        shiny$tags$ol(
+          shiny$tags$li(
+            shiny$tags$a(
+              "Open ProteoWizard's download page",
+              href = "https://www.proteowizard.org/download.html",
+              target = "_blank", rel = "noopener", .noWS = "after"
+            ),
+            ", read and accept the vendors' licences there and download the",
+            "Windows installer that includes .NET."
+          ),
+          shiny$tags$li("Run the installer."),
+          shiny$tags$li(
+            "Come back here. KiwiMS notices the installation by itself."
+          )
+        )
+      )
+    })
+
     # Skip/Overwrite radio buttons — shown when duplicate DB samples are detected
     output$selector_ui <- shiny$renderUI({
       input$deconvolute_start
@@ -2851,6 +2898,10 @@ server <- function(
       if (!is.null(duplicate_sample_message(planned_inputs()))) {
         disable(selector = "#app-deconvolution_main-deconvolute_start_conf")
       }
+      # And for vendor files without a converter (see reader_ui)
+      if (no_converter()) {
+        disable(selector = "#app-deconvolution_main-deconvolute_start_conf")
+      }
 
       return(message)
     })
@@ -2982,6 +3033,10 @@ server <- function(
         )
         return(NULL)
       }
+      if (converter_missing(planned_inputs())) {
+        write_log("Deconvolution refused - no converter for vendor files", level = "WARN")
+        return(NULL)
+      }
 
       # Reset modal and previous processes
       shiny$removeModal()
@@ -3092,7 +3147,7 @@ server <- function(
       }
 
       # Delete stale UniDec output (txt + unidecfiles dirs) that would cause
-      # os.rename() FileExistsError inside the Python worker.
+      # stale files to be mistaken for this run's output.
       # Done here — after skip filtering — so files are only deleted for
       # samples that will actually be processed (never when all are skipped).
       stale_all <- reactVars$stale_unidec_output
@@ -3190,16 +3245,12 @@ server <- function(
       config_path <- file.path(temp, "config.rds")
       saveRDS(config, config_path)
 
-      # Output of the run and of its workers, in the session's log folder: one
-      # pair of files per run, so a later run keeps an earlier one's
+      # Output of the run, in the session's log folder: one file per run, so a
+      # later run keeps an earlier one's
       run_stamp <- format(Sys.time(), "%H%M%S")
       output_path <- file.path(
         get_session_dir(),
         paste0("deconvolution_", run_stamp, ".log")
-      )
-      reactVars$decon_worker_out <- file.path(
-        get_session_dir(),
-        paste0("deconvolution_", run_stamp, "_workers.log")
       )
       dir.create(dirname(output_path), showWarnings = FALSE, recursive = TRUE)
       file.create(output_path)
@@ -3256,14 +3307,6 @@ server <- function(
                 Sys.getenv("R_HOME", unset = "(not set)")
               ),
               sprintf(
-                "  PYTHONHOME       : %s",
-                Sys.getenv("PYTHONHOME", unset = "(not set)")
-              ),
-              sprintf(
-                "  RETICULATE_PYTHON: %s",
-                Sys.getenv("RETICULATE_PYTHON", unset = "(not set)")
-              ),
-              sprintf(
                 "  KIWIMS_RSCRIPT   : %s",
                 Sys.getenv("KIWIMS_RSCRIPT", unset = "(not set)")
               ),
@@ -3294,12 +3337,11 @@ server <- function(
             # scrambled.
             stdout = reactVars$decon_process_out,
             stderr = "2>&1",
-            # Where the process reads its own output back from and its workers
-            # write theirs (deconvolution_execute.R, deconvolution_functions.R)
+            # Where the process reads its own output back from
+            # (deconvolution_execute.R)
             env = c(
               "current",
-              KIWIMS_DECON_OUTPUT = reactVars$decon_process_out,
-              KIWIMS_DECON_WORKER_LOG = reactVars$decon_worker_out
+              KIWIMS_DECON_OUTPUT = reactVars$decon_process_out
             )
           )
         },

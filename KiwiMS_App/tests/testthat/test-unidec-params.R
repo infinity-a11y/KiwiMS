@@ -51,4 +51,7 @@ test_that("values UniDec cannot work with are refused", {
   expect_match(unidec_problem(unidec_values(list(numit = 1.5))), "whole")
   expect_match(unidec_problem(unidec_values(list(psfun = 9))), "unknown")
   expect_match(unidec_problem(unidec_values(list(nativezlb = 1000))), "greater")
+  # What UniDec has and unidecr does not
+  expect_match(unidec_problem(unidec_values(list(isotopemode = 1))), "not available")
+  expect_match(unidec_problem(unidec_values(list(peakshapeinflate = 2))), "not available")
 })

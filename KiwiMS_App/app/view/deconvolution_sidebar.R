@@ -37,6 +37,7 @@ box::use(
       ms_file_filter,
       list_ms_inputs,
       ms_format_label,
+      ms_formats_phrase,
       ms_sample_base
     ],
   app /
@@ -87,7 +88,7 @@ ui <- function(id, start) {
         actionButton(ns("folder"), "Select Input", icon = icon("file-import")),
         "save_input_dir",
         "path_selected",
-        "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML"
+        paste("Select a sample or a directory containing", ms_formats_phrase())
       ),
       path_field(
         ns,
@@ -275,7 +276,7 @@ server <- function(
       input,
       session,
       "folder",
-      title = "Select a sample or a directory containing Thermo .raw files, Waters .raw folders, mzML or mzXML",
+      title = paste("Select a sample or a directory containing", ms_formats_phrase()),
       initial_dir = opening_dir(rootdir, "deconv_input_dir"),
       # Without a filter the shell dialog lists folders only, so a Thermo .raw,
       # mzML or mzXML sample was invisible even though the app reads it.

@@ -47,7 +47,7 @@ kiwims_dir <- function() {
 
 # The installer's log (setup_script.iss, KiwiMSLogFile): the install steps and
 # how long the first-start warm-up took (setup/warmup.ps1), which shows how
-# slowly the machine's security software lets R and Python load
+# slowly the machine's security software lets R load
 setup_log <- function() {
   file.path(kiwims_dir(), "kiwims_setup.log")
 }
@@ -108,7 +108,7 @@ session_has_errors <- function(path) {
         )))
 }
 
-# When a session started: the start time logr writes into the head of its
+# When a session started: the start time logging.R writes into the head of its
 # session log, else the folder's (or file's) creation time
 #' @export
 session_start <- function(path) {
@@ -313,7 +313,6 @@ system_info <- function(session, client = NULL) {
       "KIWIMS_SESSION_FILE",
       "KIWIMS_RSCRIPT",
       "KIWIMS_DEV_MODE",
-      "RETICULATE_PYTHON",
       "R_HOME"
     ),
     unset = "(not set)"

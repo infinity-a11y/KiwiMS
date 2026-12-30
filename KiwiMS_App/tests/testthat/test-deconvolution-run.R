@@ -2,8 +2,8 @@
 # way app/view/deconvolution_main.R does, against real Waters .raw samples of
 # the reference dataset kinact_MLKL_3 (tests/reference_data).
 #
-# They skip unless the dataset is at $KIWIMS_REFERENCE_DATA and a
-# UniDec-capable Python interpreter is present, and fail when the dataset
+# They skip unless the dataset is at $KIWIMS_REFERENCE_DATA, unidecr and mzR
+# are installed and a converter for vendor files is found, and fail when the dataset
 # differs from its manifest. Skip them entirely with KIWIMS_SKIP_DECON_RUN=1.
 # What the deconvolution finds is compared in test-reference-data.R; these
 # tests are about the pipeline around it.
@@ -30,7 +30,7 @@ expect_run_succeeded <- function(res, raw_dirs) {
 }
 
 
-test_that("a parallel run deconvolutes every sample and finalises the database", {
+test_that("a run deconvolutes every sample and finalises the database", {
   raw_dirs <- waters_samples(4)
 
   work <- withr::local_tempdir("kiwims-par")
@@ -38,16 +38,17 @@ test_that("a parallel run deconvolutes every sample and finalises the database",
 
   expect_run_succeeded(res, raw_dirs)
 
-  # Worker bring-up is the step this suite guards against regressing: it used
-  # to serialise Python initialisation across the pool and take minutes.
+  # Start-up is the step this suite guards against regressing: with Python it
+  # took minutes on a cold machine. Now the run only loads unidecr, in the one
+  # process it runs in.
   ready <- grep(
-    "worker\\(s\\) ready after",
+    "unidecr loaded after",
     strsplit(res$stdout, "\r?\n")[[1]],
     value = TRUE
   )
   expect_length(ready, 1L)
   seconds <- as.numeric(sub(
-    ".*ready after ([0-9.]+) s.*",
+    ".*loaded after ([0-9.]+) s.*",
     "\\1",
     ready
   ))
@@ -80,7 +81,7 @@ test_that("a long sample name does not hit Windows' path length limit", {
   # (<tmp>/<name>/<name>_rawdata_unidecfiles/<name>_rawdata_conf.dat, etc.),
   # and this ~65-character name was enough to cross Windows' 260-character
   # MAX_PATH there.  UniDec enforces that limit itself and, having nothing to
-  # report on, fails with no R or Python exception: the pipeline just found no
+  # report on, failed with no R or Python exception: the pipeline just found no
   # output, with no clue in the DB as to why.  The name is what matters, so a
   # reference sample is copied to it.
   source_dir <- waters_samples(1)
@@ -108,12 +109,6 @@ test_that("a broken sample is recorded as failed without taking the run down", {
   res <- kiwims_run_deconvolution(raw_dirs, work)
 
   expect_equal(res$status, 0L, info = paste("output in", res$stdout_path))
-
-  # UniDec crashes transiently under load, so a sample is retried before it is
-  # written off; the retry must actually be attempted.  Worker messages go to
-  # the cluster log rather than the parent's stdout.
-  cluster_log <- readLines(kiwims_cluster_log(), warn = FALSE)
-  expect_true(any(grepl("Retrying definitely_broken", cluster_log, fixed = TRUE)))
 
   status <- kiwims_db_query(
     res$db_path,
@@ -148,20 +143,6 @@ test_that("keep_raw_output leaves each sample's UniDec working files", {
       expect_true(file.exists(file.path(udir, paste0(s, f))), info = f)
     }
   }
-})
-
-test_that("a single-worker run takes the sequential path and still completes", {
-  raw_dirs <- waters_samples(2)
-
-  work <- withr::local_tempdir("kiwims-seq")
-  res <- kiwims_run_deconvolution(
-    raw_dirs,
-    work,
-    env = c(KIWIMS_DECON_WORKERS = "1")
-  )
-
-  expect_match(res$stdout, "Sequential processing started")
-  expect_run_succeeded(res, raw_dirs)
 })
 
 test_that("re-running extends an existing database instead of discarding it", {

@@ -1,3 +1,7 @@
+// KiwiMS browser script, served as is (static/js/app.js); no build step.
+// smartScroll() is called from the R side as App.smartScroll(), as it was from
+// rhino's bundle.
+(function () {
 $(document).on('shown.bs.tab', 'a[data-bs-toggle=\"tab\"], a[data-toggle=\"tab\"]', function (e) {
   var target = $(e.target).attr('data-bs-target') || $(e.target).attr('href') || $(e.target).attr('data-target');
   if (!target) return;
@@ -30,7 +34,7 @@ $(document).on('shown.bs.tab', 'a[data-bs-toggle=\"tab\"], a[data-toggle=\"tab\"
 // Keeps a growing text output (the deconvolution log) scrolled to its end,
 // unless the user has scrolled up. Called each time its dialog opens, with a new
 // element of the same id, so the previous call's handler is replaced.
-export function smartScroll(elementID) {
+function smartScroll(elementID) {
   const preElement = document.getElementById(elementID);
   if (!preElement) {
     console.warn(`smartScroll: no element with id "${elementID}"`);
@@ -59,3 +63,6 @@ export function smartScroll(elementID) {
     }
   });
 }
+
+  window.App = { smartScroll };
+})();

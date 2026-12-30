@@ -69,7 +69,7 @@ unidec_param_list <- list(
   ),
   number(
     "mzbins", "scans", "m/z bin size", 0, 0, 1000, 0.1,
-    "Data points merged into one on the nonlinear m/z axis, else the bin width in m/z; 0 = as measured."
+    "Data points merged into one on the nonlinear m/z axis, else the bin width in m/z; 0 on the nonlinear axis = an even axis of 0.02 m/z, which is faster."
   ),
   number(
     "mzsig", "resolution", "Peak width [m/z]", 0.85, 0, 100, 0.05,
@@ -201,6 +201,29 @@ changed_values <- function(values) {
   values[!mapply(identical, values, unidec_defaults[names(values)])]
 }
 
+# Settings UniDec knows but unidecr does not have: a run with one of them must
+# not start, as its result would ignore it. NULL if there is none.
+#' @export
+unidec_engine_problem <- function(values) {
+  missing <- c(isotopemode = 0, peakshapeinflate = 1)
+  for (key in intersect(names(missing), names(values))) {
+    if (!isTRUE(as.numeric(values[[key]]) == missing[[key]])) {
+      p <- unidec_params[[key]]
+      default <- if (is.null(p$choices)) {
+        missing[[key]]
+      } else {
+        names(p$choices)[match(missing[[key]], p$choices)]
+      }
+      return(sprintf(
+        "%s is not available in this version, set it to %s ...",
+        p$label,
+        default
+      ))
+    }
+  }
+  NULL
+}
+
 # What is wrong with the values, NULL if nothing is
 #' @export
 unidec_problem <- function(values) {
@@ -228,7 +251,7 @@ unidec_problem <- function(values) {
   if (values$nativezlb >= values$nativezub) {
     return("High native charge offset must be greater than the low one ...")
   }
-  NULL
+  unidec_engine_problem(values)
 }
 
 # The configuration a run imports: the lines of the base configuration and the

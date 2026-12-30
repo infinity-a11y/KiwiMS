@@ -40,7 +40,8 @@ ui <- function(id) {
 
 # The log files of the current session (its folder, see logging.R), as tabs:
 # data.frame(value, label, path, kind, run) in the order shown. A
-# deconvolution run has its process and worker log; `run` names it. The
+# deconvolution run has its process log (and, from earlier versions, a
+# workers log); `run` names it. The
 # console and launcher logs always have a tab: only KiwiMS.exe writes them, so
 # a session started otherwise (from R) says so in place of the log. What
 # bypassed R's console (console_stderr.log, mostly empty) is shown below it.

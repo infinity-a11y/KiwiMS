@@ -1,7 +1,7 @@
 # Shared setup and helpers for the KiwiMS test suite.
 #
 # testthat runs with the working directory set to tests/testthat, while the box
-# modules under app/ resolve against the application root.  rhino::test_r()
+# modules under app/ resolve against the application root.  testthat::test_dir()
 # configures neither, so both are done here.
 
 kiwims_app_root <- local({
@@ -123,68 +123,20 @@ kiwims_thermo_files <- function(dir, n = Inf) {
   head(files, n)
 }
 
-# kiwims_python(): Locate a Python interpreter that can import UniDec ----
-# Checked once per session and cached; returns "" when nothing usable is found
-# so callers can skip instead of failing.
-kiwims_python <- local({
-  cached <- NULL
-  function() {
-    if (!is.null(cached)) {
-      return(cached)
-    }
-    candidates <- c(
-      Sys.getenv("KIWIMS_TEST_PYTHON"),
-      Sys.getenv("RETICULATE_PYTHON"),
-      file.path(
-        Sys.getenv("LOCALAPPDATA"),
-        "miniconda3/envs/kiwims/python.exe"
-      ),
-      "C:/ProgramData/miniconda3/envs/kiwims/python.exe",
-      file.path(kiwims_app_root(), "env_kiwims/python.exe")
-    )
-    candidates <- unique(candidates[nzchar(candidates)])
+# kiwims_engine_missing(): Why the deconvolution cannot run here ----
+# "" when it can: unidecr deconvolutes and mzR reads, both from the R library
+# the subprocess uses (the same one as this session).
+kiwims_engine_missing <- function() {
+  pkgs <- c("unidecr", "mzR")
+  missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+  if (length(missing)) paste("R package not installed:", paste(missing, collapse = ", ")) else ""
+}
 
-    for (py in candidates) {
-      if (!file.exists(py)) {
-        next
-      }
-      # Importing UniDec is the actual requirement, and a conda-pack artifact
-      # whose paths have not been rewritten by conda-unpack fails here.
-      #
-      # Launched bare, the interpreter cannot find the env's native DLLs, so
-      # the probe puts them on PATH.  reticulate does the equivalent itself,
-      # which is why the app never needs this.
-      env <- c(
-        "current",
-        PATH = paste(
-          dirname(py),
-          file.path(dirname(py), "Library", "bin"),
-          Sys.getenv("PATH"),
-          sep = ";"
-        )
-      )
-      ok <- tryCatch(
-        {
-          res <- processx::run(
-            py,
-            c("-c", "import unidec"),
-            env = env,
-            error_on_status = FALSE,
-            timeout = 300
-          )
-          res$status == 0
-        },
-        error = function(e) FALSE
-      )
-      if (ok) {
-        cached <<- normalizePath(py, winslash = "/")
-        return(cached)
-      }
-    }
-    cached <<- ""
-    cached
-  }
-})
+# kiwims_reader_missing(): Why vendor files cannot be read here ----
+kiwims_reader_missing <- function() {
+  box::use(app/logic/raw_converter[raw_converters])
+  if (length(raw_converters()) > 0) "" else "no converter for vendor files (see app/logic/raw_converter.R)"
+}
 
 # kiwims_rscript(): Rscript used for the deconvolution subprocess ----
 # Mirrors what the launcher, dev/launcher/KiwiMS.Launcher.cs (installed runtime), and dev/dev_mode.R (dev runtime)
@@ -234,7 +186,7 @@ kiwims_default_params <- function(...) {
 
 # kiwims_run_deconvolution(): Drive the real deconvolution subprocess ----
 # Reproduces exactly what app/view/deconvolution_main.R launches, so the test
-# exercises the whole path: config.rds, DB initialisation, the worker pool, the
+# exercises the whole path: config.rds, DB initialisation, the readers, the
 # per-sample writes and the WAL cleanup.  Returns the DB path, the process
 # result and the wall-clock duration.
 kiwims_run_deconvolution <- function(
@@ -247,8 +199,7 @@ kiwims_run_deconvolution <- function(
   env = character(0)
 ) {
   app_root <- kiwims_app_root()
-  python <- kiwims_python()
-  stopifnot(nzchar(python), length(raw_dirs) > 0)
+  stopifnot(!nzchar(kiwims_engine_missing()), length(raw_dirs) > 0)
 
   temp_dir <- file.path(work_dir, "temp")
   result_dir <- file.path(work_dir, "results")
@@ -268,8 +219,6 @@ kiwims_run_deconvolution <- function(
   rscript <- kiwims_rscript()
   child_env <- c(
     "current",
-    RETICULATE_PYTHON = python,
-    PYTHONNOUSERSITE = "1",
     env
   )
   if (startsWith(rscript, normalizePath(app_root, winslash = "/"))) {
@@ -312,13 +261,6 @@ kiwims_run_deconvolution <- function(
     stdout_path = out_path,
     elapsed = as.numeric(difftime(Sys.time(), started, units = "secs"))
   )
-}
-
-# kiwims_cluster_log(): Where worker-side messages land ----
-# Worker output cannot reach the parent's stdout, so deconvolute() points the
-# pool at this file.  Each run truncates it.
-kiwims_cluster_log <- function() {
-  file.path(Sys.getenv("LOCALAPPDATA"), "KiwiMS", "last_cluster_log.txt")
 }
 
 # kiwims_db_query(): Read-only query against a run's SQLite database ----

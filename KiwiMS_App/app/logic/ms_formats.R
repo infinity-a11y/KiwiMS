@@ -4,11 +4,9 @@
 # get from a path to a sample name.
 #
 # Format detection deliberately does not sniff file contents. The extension plus
-# one stat() is enough, because the only ambiguous case is .raw, and there a
-# directory means Waters (MassLynx writes _FUNC001.DAT and friends inside it)
-# while a file means Thermo. That is the same rule UniDec's own
-# tools.get_importer() applies, so the R side and the Python side agree by
-# construction.
+# one stat() is enough: a .raw directory means Waters (MassLynx writes
+# _FUNC001.DAT and friends inside it) while a .raw file means Thermo, and a .d
+# directory with an AcqData folder is Agilent's, any other Bruker's.
 
 box::use(
   fs[dir_ls],
@@ -16,11 +14,13 @@ box::use(
 
 # Longest extension first: ".mzml.gz" has to win over ".gz" when both could
 # match the same name.
-extensions <- c(".mzml.gz", ".mzxml", ".mzml", ".raw")
+extensions <- c(
+  ".mzml.gz", ".mzxml", ".mzml", ".raw", ".d", ".wiff2", ".wiff", ".lcd"
+)
 
 # Anchored, case-insensitive. Thermo exports are routinely SAMPLE.RAW, and
 # UniDec's own examples use test.RAW, so every match here is ignore.case.
-ext_pattern <- "\\.(mzml\\.gz|mzxml|mzml|raw)$"
+ext_pattern <- "\\.(mzml\\.gz|mzxml|mzml|raw|d|wiff2|wiff|lcd)$"
 
 #' @export
 ms_extensions <- function() {
@@ -97,8 +97,9 @@ has_ms_extension <- function(path) {
 }
 
 # is_ms_input(): does this path name something we can actually deconvolve? ----
-# A .raw is valid either way -- directory (Waters) or file (Thermo) -- but the
-# open formats are files only, so a directory called "run.mzML" is not an input.
+# A .raw is valid either way -- directory (Waters) or file (Thermo) -- and a .d
+# is a directory. The rest are files only, so a directory called "run.mzML" is
+# not an input.
 #' @export
 is_ms_input <- function(path) {
   vapply(
@@ -110,11 +111,21 @@ is_ms_input <- function(path) {
       if (grepl("\\.raw$", p, ignore.case = TRUE)) {
         return(dir.exists(p) || file.exists(p))
       }
+      if (grepl("\\.d$", p, ignore.case = TRUE)) {
+        return(dir.exists(p))
+      }
       file.exists(p) && !dir.exists(p)
     },
     logical(1L),
     USE.NAMES = FALSE
   )
+}
+
+# is_vendor_input(): does this need converting before R can read it? ----
+#' @export
+is_vendor_input <- function(path) {
+  has_ms_extension(path) &
+    !grepl("\\.(mzml|mzml\\.gz|mzxml)$", path, ignore.case = TRUE)
 }
 
 # ms_format_label(): what to call this input in the interface ----
@@ -139,6 +150,15 @@ ms_format_label <- function(path) {
       }
       if (grepl("\\.raw$", lower)) {
         return(if (dir.exists(p)) "Waters" else "Thermo")
+      }
+      if (grepl("\\.d$", lower)) {
+        return(if (dir.exists(file.path(p, "AcqData"))) "Agilent" else "Bruker")
+      }
+      if (grepl("\\.wiff2?$", lower)) {
+        return("SCIEX")
+      }
+      if (grepl("\\.lcd$", lower)) {
+        return("Shimadzu")
       }
       "unknown"
     },
@@ -168,6 +188,8 @@ list_ms_inputs <- function(dir, full_names = TRUE) {
     return(character(0))
   }
   entries <- entries[is_ms_input(entries)]
+  # SCIEX software can write one acquisition as .wiff and as .wiff2
+  entries <- entries[!(tolower(entries) %in% paste0(tolower(entries), "2"))]
   entries <- sort(entries)
   if (full_names) entries else basename(entries)
 }
@@ -185,7 +207,10 @@ describe_ms_inputs <- function(paths) {
 # Human list of what the picker accepts, for tooltips and validation copy.
 #' @export
 ms_formats_phrase <- function() {
-  "Thermo .raw files, Waters .raw folders, mzML or mzXML"
+  paste(
+    "Waters or Thermo .raw, Agilent or Bruker .d, SCIEX .wiff, Shimadzu .lcd,",
+    "mzML or mzXML"
+  )
 }
 
 # ms_file_filter(): the Windows dialog filter for the input picker ----
