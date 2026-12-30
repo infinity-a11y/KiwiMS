@@ -1,0 +1,16 @@
+{
+  "Endpoint": "https://neu.codesigning.azure.net",
+  "CodeSigningAccountName": "kiwims-signing",
+  "CertificateProfileName": "KiwiMS",
+  "ExcludeCredentials": [
+    "EnvironmentCredential",
+    "ManagedIdentityCredential",
+    "WorkloadIdentityCredential",
+    "SharedTokenCacheCredential",
+    "VisualStudioCredential",
+    "VisualStudioCodeCredential",
+    "AzurePowerShellCredential",
+    "AzureDeveloperCliCredential",
+    "InteractiveBrowserCredential"
+  ]
+}
