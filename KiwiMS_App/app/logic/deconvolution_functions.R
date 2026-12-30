@@ -21,7 +21,7 @@ box::use(
 box::use(
   app / logic / conversion_constants[run_limits],
   app / logic / ms_formats[ms_sample_base],
-  app / logic / ms_readers[read_ms_spectrum],
+  app / logic / ms_readers[read_ms_spectrum, waters_prefetch],
   app / logic / palette[ramp_colorscale, status_colors],
 )
 
@@ -133,7 +133,8 @@ process_single_dir <- function(
   time_end,
   db_path,
   keep_raw_output = FALSE,
-  max_attempts = 1L
+  max_attempts = 1L,
+  prefetch = NULL
 ) {
   input_path <- gsub("\\\\", "/", waters_dir)
   result_dir <- gsub("\\\\", "/", result_dir)
@@ -164,10 +165,16 @@ process_single_dir <- function(
   attempt <- function() {
     timing$engine <- NA_real_
     timing$db <- NA_real_
+    timing$read <- NA_real_
     tryCatch(
       {
         t_engine <- proc.time()[["elapsed"]]
-        spectrum <- read_ms_spectrum(input_path, time_start, time_end, work_dir)
+        spectrum <- read_ms_spectrum(
+          input_path, time_start, time_end, work_dir,
+          bin_size = decon_mz_bin,
+          mz_range = c(decon_num(minmz), decon_num(maxmz)),
+          prefetch = prefetch
+        )
         if (nrow(spectrum) < 3) {
           stop("The input holds no usable spectrum.", call. = FALSE)
         }
@@ -176,7 +183,8 @@ process_single_dir <- function(
           peakthresh, peakwindow, peaknorm
         )
         t_core <- proc.time()[["elapsed"]]
-        res <- unidecr::deconvolute(
+        timing$read <- t_core - t_engine
+        res <- unidecr::deconvoluteUniDec(
           spectrum,
           param,
           keepGrids = FALSE,
@@ -296,12 +304,13 @@ process_single_dir <- function(
     # Where a slow machine loses its time: reading the input and deconvolving
     # (CPU, power throttling) or in the database (destination folder)
     message(sprintf(
-      "Sample %s %s after %.1f s (read + deconvolution %s s, database %s s, attempt %d)",
+      "Sample %s %s after %.2f s (read %s s, deconvolution %s s, database %s s, attempt %d)",
       sample_basename,
       if (isTRUE(outcome$ok)) "done" else "failed",
       proc.time()[["elapsed"]] - t_attempt,
-      if (is.na(timing$engine)) "-" else sprintf("%.1f", timing$engine),
-      if (is.na(timing$db)) "-" else sprintf("%.1f", timing$db),
+      if (is.na(timing$read)) "-" else sprintf("%.2f", timing$read),
+      if (is.na(timing$engine)) "-" else sprintf("%.2f", timing$engine - timing$read),
+      if (is.na(timing$db)) "-" else sprintf("%.2f", timing$db),
       i
     ))
     if (isTRUE(outcome$ok)) {
@@ -328,6 +337,21 @@ decon_threads <- function() {
   if (is.na(n)) 1L else max(1L, n - 2L)
 }
 
+# decon_mz_bin: spacing of the m/z axis a spectrum is deconvoluted on ----
+# 0.02 is 42 points across the default peak width of 0.85 m/z, and as fine as
+# a 0.5 Da mass bin asks for at charge 25. The axis UniDec builds from a
+# time-of-flight file has 3 to 4 times as many points, which makes the
+# deconvolution 15 to 20 times slower for the same masses.
+decon_mz_bin <- 0.02
+
+decon_num <- function(x) {
+  if (length(x) == 0 || is.na(x) || (is.character(x) && !nzchar(trimws(x)))) {
+    NA_real_
+  } else {
+    as.numeric(x)
+  }
+}
+
 # decon_param(): the start form's settings as a unidecr::UniDecParam ----
 # The settings the start form offers; every other one keeps UniDec's default,
 # as it did when KiwiMS handed the same values to Python UniDec. A blank m/z
@@ -345,14 +369,11 @@ decon_param <- function(
   peakwindow,
   peaknorm
 ) {
-  num <- function(x) {
-    if (length(x) == 0 || is.na(x) || (is.character(x) && !nzchar(trimws(x)))) {
-      NA_real_
-    } else {
-      as.numeric(x)
-    }
-  }
+  num <- decon_num
   unidecr::UniDecParam(
+    # An even m/z axis: UniDec's faster code path for the same result
+    linFlag = 0L,
+    mzBinSize = decon_mz_bin,
     chargeRange = c(num(startz), num(endz)),
     mzRange = c(num(minmz), num(maxmz)),
     massRange = c(num(masslb), num(massub)),
@@ -684,6 +705,20 @@ deconvolute <- function(
     proc.time()[["elapsed"]] - t0
   ))
   decon_mark_engine_ready(db_path)
+
+  waters <- raw_dirs[grepl("\\.raw$", raw_dirs, ignore.case = TRUE) &
+    dir.exists(raw_dirs)]
+  if (length(waters) > 0) {
+    prefetch <- waters_prefetch(
+      waters,
+      file.path(tempdir(), "msconvert"),
+      mz_range = c(decon_num(minmz), decon_num(maxmz))
+    )
+    on.exit(prefetch$stop(), add = TRUE)
+    if (prefetch$usable) {
+      params_list$prefetch <- prefetch
+    }
+  }
 
   for (dir in raw_dirs) {
     tryCatch(

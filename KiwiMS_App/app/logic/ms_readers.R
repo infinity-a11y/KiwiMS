@@ -26,8 +26,13 @@
 
 # ms_merge_scans(): UniDec's merge_spectra() for a list of (mz, intensity) ----
 # `scans` a list of two-column matrices. Returns one two-column matrix.
+# `bin_size` > 0 instead reads the scans off on an even axis (multiples of
+# bin_size), limited to `mz_range` where its bounds are given. The core's work
+# grows with the square of the number of points per m/z, so an axis no finer
+# than the peak width needs is the largest saving of a run. Single scans are
+# put on that axis too.
 #' @export
-ms_merge_scans <- function(scans) {
+ms_merge_scans <- function(scans, bin_size = 0, mz_range = c(NA, NA)) {
   scans <- lapply(scans, function(s) {
     s <- as.matrix(s)
     s[s[, 1] > 10, , drop = FALSE]
@@ -35,6 +40,9 @@ ms_merge_scans <- function(scans) {
   scans <- scans[vapply(scans, nrow, 0L) > 0]
   if (length(scans) == 0) {
     return(matrix(numeric(), 0, 2, dimnames = list(NULL, c("mz", "intensity"))))
+  }
+  if (bin_size > 0) {
+    return(merge_scans_even(scans, bin_size, mz_range))
   }
   if (length(scans) == 1) {
     out <- scans[[1]]
@@ -68,6 +76,33 @@ ms_merge_scans <- function(scans) {
       total <- total + stats::approx(
         s[, 1], s[, 2],
         xout = axis, yleft = 0, yright = 0, ties = mean
+      )$y
+    }
+  }
+  cbind(mz = axis, intensity = total)
+}
+
+# merge_scans_even(): the scans summed on an even axis ----
+# Linear interpolation, 0 outside a scan, as ms_merge_scans(). Only the points
+# inside the axis (and one on either side) are interpolated.
+merge_scans_even <- function(scans, bin_size, mz_range) {
+  lo <- min(vapply(scans, function(s) s[1, 1], 0))
+  hi <- max(vapply(scans, function(s) s[nrow(s), 1], 0))
+  if (!is.na(mz_range[1])) lo <- max(lo, mz_range[1])
+  if (!is.na(mz_range[2])) hi <- min(hi, mz_range[2])
+  k <- c(ceiling(lo / bin_size - 1e-6), floor(hi / bin_size + 1e-6))
+  if (k[2] <= k[1]) {
+    return(matrix(numeric(), 0, 2, dimnames = list(NULL, c("mz", "intensity"))))
+  }
+  axis <- seq(k[1], k[2]) * bin_size
+  total <- numeric(length(axis))
+  for (s in scans) {
+    at <- findInterval(range(axis), s[, 1])
+    i <- max(1L, at[1]):min(nrow(s), at[2] + 1L)
+    if (length(i) > 1) {
+      total <- total + stats::approx(
+        s[i, 1], s[i, 2],
+        xout = axis, yleft = 0, yright = 0, ties = "ordered"
       )$y
     }
   }
@@ -120,7 +155,8 @@ empty_window_error <- function(times) {
 
 # read_open_format(): mzML / mzML.gz / mzXML through mzR ----
 #' @export
-read_open_format <- function(path, time_start = NA, time_end = NA) {
+read_open_format <- function(path, time_start = NA, time_end = NA,
+                             bin_size = 0, mz_range = c(NA, NA)) {
   ms <- mzR::openMSfile(path)
   on.exit(mzR::close(ms), add = TRUE)
   hdr <- mzR::header(ms)
@@ -139,7 +175,7 @@ read_open_format <- function(path, time_start = NA, time_end = NA) {
   if (is.matrix(pk)) {
     pk <- list(pk)
   }
-  ms_merge_scans(pk)
+  ms_merge_scans(pk, bin_size, mz_range)
 }
 
 # Thermo .raw through rawrr ----------------------------------------------------
@@ -195,7 +231,8 @@ thermo_reader_install <- function() {
 
 # read_thermo_raw(): Thermo .raw through rawrr ----
 #' @export
-read_thermo_raw <- function(path, time_start = NA, time_end = NA) {
+read_thermo_raw <- function(path, time_start = NA, time_end = NA,
+                            bin_size = 0, mz_range = c(NA, NA)) {
   if (!thermo_reader_status()$ready) {
     stop(
       "The Thermo reader is not set up on this computer. Start the run again ",
@@ -220,7 +257,7 @@ read_thermo_raw <- function(path, time_start = NA, time_end = NA) {
       if (length(s$mZ)) cbind(s$mZ, s$intensity) else cbind(s$centroid.mZ, s$centroid.intensity)
     }))
   }
-  ms_merge_scans(scans)
+  ms_merge_scans(scans, bin_size, mz_range)
 }
 
 # Waters .raw through ProteoWizard's msconvert --------------------------------
@@ -263,9 +300,104 @@ msconvert_path <- function() {
   normalizePath(found[length(found)], winslash = "/")
 }
 
-# read_waters_raw(): Waters .raw folder -> mzML in `work_dir` -> spectrum ----
+# waters_prefetch(): convert the Waters folders of a run ahead of time ----
+# msconvert needs longer for a folder than the deconvolution does, mostly
+# waiting. So up to `n_jobs` msconvert processes run in the background and stay
+# at most `ahead` samples in front of the run, which bounds the disk space of
+# the temporary mzML files. Returns get(path), which waits for one sample's
+# mzML, and stop(), which ends what still runs.
 #' @export
-read_waters_raw <- function(path, time_start = NA, time_end = NA, work_dir = tempdir()) {
+waters_prefetch <- function(paths, work_dir, mz_range = c(NA, NA),
+                            n_jobs = 4L, ahead = 8L) {
+  exe <- msconvert_path()
+  paths <- norm_path(paths)
+  jobs <- vector("list", length(paths))
+  taken <- rep(FALSE, length(paths))
+
+  pump <- function() {
+    running <- sum(vapply(
+      jobs, function(j) !is.null(j) && j$process$is_alive(), logical(1)
+    ))
+    for (i in which(vapply(jobs, is.null, logical(1)))) {
+      waiting <- sum(!vapply(jobs, is.null, logical(1)) & !taken)
+      if (running >= n_jobs || waiting >= ahead) {
+        break
+      }
+      jobs[[i]] <<- start_msconvert(
+        exe, paths[i], file.path(work_dir, paste0("raw", i)), mz_range
+      )
+      running <- running + 1L
+    }
+  }
+
+  get <- function(path) {
+    i <- match(norm_path(path), paths)
+    if (is.na(i)) {
+      return(NULL)
+    }
+    while (is.null(jobs[[i]]) || jobs[[i]]$process$is_alive()) {
+      pump()
+      if (!is.null(jobs[[i]])) {
+        jobs[[i]]$process$wait(timeout = 50)
+      }
+    }
+    taken[i] <<- TRUE
+    pump()
+    jobs[[i]]
+  }
+
+  stop <- function() {
+    for (j in jobs) {
+      if (!is.null(j) && j$process$is_alive()) j$process$kill()
+    }
+  }
+
+  if (nzchar(exe)) {
+    pump()
+  }
+  list(get = get, stop = stop, usable = nzchar(exe) && length(paths) > 0)
+}
+
+norm_path <- function(path) {
+  normalizePath(path, winslash = "/", mustWork = FALSE)
+}
+
+# start_msconvert(): one msconvert in the background ----
+# MS1 scans only, without the lock-mass function Waters records alongside the
+# sample, and only the m/z range of the run where it has one (1 m/z wider, for
+# the interpolation at its ends).
+start_msconvert <- function(exe, path, out_dir, mz_range = c(NA, NA)) {
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  args <- c(
+    path,
+    "--mzML", "--zlib", "--64",
+    "--ignoreCalibrationScans",
+    "--filter", "msLevel 1"
+  )
+  if (!all(is.na(mz_range))) {
+    lo <- if (is.na(mz_range[1])) 0 else mz_range[1] - 1
+    hi <- if (is.na(mz_range[2])) 1e6 else mz_range[2] + 1
+    args <- c(args, "--filter", sprintf("mzWindow [%.4f,%.4f]", lo, hi))
+  }
+  log <- file.path(out_dir, "msconvert.log")
+  list(
+    process = processx::process$new(
+      exe, c(args, "-o", out_dir, "--outfile", "sample.mzML"),
+      stdout = log, stderr = "2>&1"
+    ),
+    mzml = file.path(out_dir, "sample.mzML"),
+    log = log,
+    dir = out_dir
+  )
+}
+
+# read_waters_raw(): Waters .raw folder -> temporary mzML -> spectrum ----
+# `prefetch` a running waters_prefetch(); without one the folder is converted
+# now.
+#' @export
+read_waters_raw <- function(path, time_start = NA, time_end = NA,
+                            work_dir = tempdir(), bin_size = 0,
+                            mz_range = c(NA, NA), prefetch = NULL) {
   exe <- msconvert_path()
   if (!nzchar(exe)) {
     stop(
@@ -274,45 +406,42 @@ read_waters_raw <- function(path, time_start = NA, time_end = NA, work_dir = tem
       call. = FALSE
     )
   }
-  out_dir <- file.path(work_dir, "msconvert")
-  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-  on.exit(unlink(out_dir, recursive = TRUE), add = TRUE)
-  out_name <- "sample.mzML"
-  # MS1 profile scans only, without the lock-mass function Waters records
-  # alongside the sample
-  args <- c(
-    shQuote(normalizePath(path, winslash = "\\")),
-    "--mzML", "--zlib", "--64",
-    "--ignoreCalibrationScans",
-    "--filter", shQuote("msLevel 1"),
-    "-o", shQuote(normalizePath(out_dir, winslash = "\\")),
-    "--outfile", out_name
-  )
-  log <- suppressWarnings(system2(exe, args, stdout = TRUE, stderr = TRUE))
-  mzml <- file.path(out_dir, out_name)
-  if (!file.exists(mzml)) {
+  job <- if (!is.null(prefetch)) prefetch$get(path)
+  if (is.null(job)) {
+    job <- start_msconvert(
+      exe, norm_path(path), file.path(work_dir, "msconvert"), mz_range
+    )
+    job$process$wait()
+  }
+  on.exit(unlink(job$dir, recursive = TRUE), add = TRUE)
+  if (!file.exists(job$mzml) || !identical(job$process$get_exit_status(), 0L)) {
+    log <- tryCatch(readLines(job$log, warn = FALSE), error = function(e) "")
     stop(
       "msconvert could not convert the Waters folder: ",
       paste(utils::tail(log, 3), collapse = " "),
       call. = FALSE
     )
   }
-  read_open_format(mzml, time_start, time_end)
+  read_open_format(job$mzml, time_start, time_end, bin_size, mz_range)
 }
 
 # read_ms_spectrum(): any supported input -> one summed spectrum ----
 # The format follows from the name, and for .raw from folder (Waters) versus
 # file (Thermo), as in ms_formats.R.
 #' @export
-read_ms_spectrum <- function(path, time_start = NA, time_end = NA, work_dir = tempdir()) {
+read_ms_spectrum <- function(path, time_start = NA, time_end = NA,
+                             work_dir = tempdir(), bin_size = 0,
+                             mz_range = c(NA, NA), prefetch = NULL) {
   if (grepl("\\.raw$", path, ignore.case = TRUE)) {
     if (dir.exists(path)) {
-      return(read_waters_raw(path, time_start, time_end, work_dir))
+      return(read_waters_raw(
+        path, time_start, time_end, work_dir, bin_size, mz_range, prefetch
+      ))
     }
-    return(read_thermo_raw(path, time_start, time_end))
+    return(read_thermo_raw(path, time_start, time_end, bin_size, mz_range))
   }
   if (grepl("\\.(mzml|mzml\\.gz|mzxml)$", path, ignore.case = TRUE)) {
-    return(read_open_format(path, time_start, time_end))
+    return(read_open_format(path, time_start, time_end, bin_size, mz_range))
   }
   stop("Unsupported input: ", basename(path), call. = FALSE)
 }

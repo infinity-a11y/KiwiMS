@@ -3,7 +3,9 @@
 # and the plyr-free summarySE(). No input files needed.
 
 box::use(
-  app/logic/ms_readers[ms_merge_scans, ms_window_scans, read_ms_spectrum],
+  app/logic/ms_readers[
+    ms_merge_scans, ms_window_scans, read_ms_spectrum, waters_prefetch
+  ],
   app/logic/deconvolution_functions[decon_param],
   app/logic/helper_functions[summarySE],
 )
@@ -58,6 +60,47 @@ test_that("empty scans are dropped and no scan at all gives no spectrum", {
   expect_equal(nrow(ms_merge_scans(list())), 0)
 })
 
+test_that("with a bin size the scans are summed on an even axis in the range", {
+  mz <- seq(1000, 1010, by = 0.01)
+  a <- cbind(mz, dnorm(mz, 1005, 0.5))
+  b <- cbind(mz + 0.003, dnorm(mz + 0.003, 1005, 0.5))
+  out <- ms_merge_scans(list(a, b), 0.02, c(1002, 1008))
+  expect_equal(range(out[, 1]), c(1002, 1008))
+  expect_equal(unname(diff(out[, 1])), rep(0.02, 300))
+  expect_equal(unname(out[, 2]), 2 * dnorm(out[, "mz"], 1005, 0.5),
+    tolerance = 1e-3, ignore_attr = TRUE)
+  # Open bounds: the range of the scans. One scan is put on the axis too
+  expect_equal(range(ms_merge_scans(list(a), 0.02)[, 1]), c(1000, 1010))
+  # Nothing in the range: no spectrum
+  expect_equal(nrow(ms_merge_scans(list(a), 0.02, c(2000, 2100))), 0)
+})
+
+test_that("Waters folders are converted ahead of the run, each one once", {
+  skip_on_os("windows")
+  skip_if_not_installed("processx")
+  dir <- withr::local_tempdir()
+  exe <- file.path(dir, "msconvert")
+  # A stand-in that writes the name of its input as the mzML
+  writeLines(c(
+    "#!/bin/sh", "in=$1",
+    "while [ $# -gt 1 ]; do",
+    "  [ \"$1\" = -o ] && o=$2; [ \"$1\" = --outfile ] && f=$2; shift",
+    "done", "basename \"$in\" > \"$o/$f\""
+  ), exe)
+  Sys.chmod(exe)
+  withr::local_envvar(KIWIMS_MSCONVERT = exe)
+  raw <- file.path(dir, paste0("s", 1:5, ".raw"))
+  for (r in raw) dir.create(r)
+  p <- waters_prefetch(raw, file.path(dir, "out"), n_jobs = 2L, ahead = 2L)
+  expect_true(p$usable)
+  for (r in raw) {
+    job <- p$get(r)
+    expect_identical(readLines(job$mzml), basename(r))
+  }
+  expect_null(p$get("unknown.raw"))
+  p$stop()
+})
+
 test_that("an unsupported input is refused by name", {
   expect_error(read_ms_spectrum("sample.d"), "Unsupported input: sample.d")
 })
@@ -72,6 +115,8 @@ test_that("the start form's settings become a UniDecParam, blank m/z bounds open
   expect_identical(p@peakThreshold, 0.03)
   expect_identical(p@peakWindow, 40)
   expect_identical(p@peakNorm, 2L)
+  expect_identical(p@linFlag, 0L)
+  expect_identical(p@mzBinSize, 0.02)
 })
 
 test_that("summarySE() gives N, mean, sd, se and ci per group, sorted", {
