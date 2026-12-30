@@ -298,11 +298,14 @@ test_that("a batch loses only the files it could not convert", {
 test_that("files that cannot share a folder are converted one by one", {
   root <- fake_computer()
   exe <- put_stub(file.path(root, "conv"))
+  out <- file.path(normalizePath(root, winslash = "/"), "out")
+  # Too long once it stands in a batch's folder, not as an input
+  long <- strrep("n", 235 - nchar(out))
   raw <- c(
     raw_folder(file.path(root, "a"), "S1.raw"), raw_folder(file.path(root, "b"), "s1.d"),
-    raw_folder(root, paste0(strrep("n", 200), ".raw")), raw_folder(root, "s2.raw")
+    raw_folder(root, paste0(long, ".raw")), raw_folder(root, "s2.raw")
   )
-  p <- convert_ahead(raw, file.path(root, "out"), shipped(exe))
+  p <- convert_ahead(raw, out, shipped(exe))
   for (r in raw) expect_true(mzml_complete(p$get(r)$mzml))
   expect_identical(starts(exe), 4L)
 })
