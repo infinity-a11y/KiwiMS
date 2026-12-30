@@ -146,6 +146,39 @@ test_that("the m/z range is passed with a decimal point in every locale", {
   expect_true("--ignoreCalibrationScans" %in% args)
 })
 
+test_that("only small inputs of the built-in converter stay uncompressed", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "pw"))
+  folder <- raw_folder(root)
+  zlib <- function(id) {
+    converter <- list(list(id = id, exe = exe, args = character()))
+    convert_raw(folder, file.path(root, "out"), converter)
+    grep("^--zlib", readLines(file.path(dirname(exe), "args.txt")), value = TRUE)
+  }
+  expect_identical(zlib("built_in"), "--zlib=off")
+  expect_identical(zlib("proteowizard"), "--zlib")
+  # A large file of zeros that takes no space where the file system allows it
+  con <- file(file.path(folder, "_FUNC002.DAT"), "wb")
+  seek(con, 2e8, rw = "write")
+  writeBin(raw(1), con)
+  close(con)
+  expect_identical(zlib("built_in"), "--zlib")
+})
+
+test_that("an mzML with a long header is recognised as complete", {
+  file <- withr::local_tempfile(fileext = ".mzML")
+  put <- function(count, end) {
+    writeLines(c(
+      "<mzML>", strrep("<sourceFile/>", 2e4),
+      sprintf("<run><spectrumList count=\"%s\">", count), end
+    ), file)
+    mzml_complete(file)
+  }
+  expect_true(put(2, "</spectrumList></run></mzML>"))
+  expect_false(put(0, "</spectrumList></run></mzML>"))
+  expect_false(put(2, "<spectrum>"))
+})
+
 test_that("an incomplete, empty or missing mzML is a failure, not a result", {
   for (mode in c("partial", "zero", "silent", "late", "bytes")) {
     local({
