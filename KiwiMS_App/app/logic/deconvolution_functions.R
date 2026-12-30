@@ -248,7 +248,15 @@ process_single_dir <- function(
         }
 
         db_with_retry(con, {
-          for (tbl_name in c("peaks", "mass_data", "error", "config")) {
+          # A sample's rows and its "done" are written together, so without
+          # that state there is nothing to replace. Looking for old rows reads
+          # the whole of mass_data, which grows with every sample of a run.
+          done <- DBI::dbGetQuery(
+            con,
+            "SELECT 1 FROM status WHERE sample = ? AND state = 'done'",
+            params = list(sample_basename)
+          )
+          for (tbl_name in if (nrow(done) > 0) c("peaks", "mass_data", "error", "config")) {
             if (DBI::dbExistsTable(con, tbl_name)) {
               DBI::dbExecute(
                 con,
@@ -372,6 +380,9 @@ decon_threads <- function() {
 # a 0.5 Da mass bin asks for at charge 25. The axis UniDec builds from a
 # time-of-flight file has 3 to 4 times as many points, which makes the
 # deconvolution 15 to 20 times slower for the same masses.
+# One difference: a signal whose charge state lies right at an end of the m/z
+# range comes out stronger than on the finer axis, so weak false peaks there can
+# pass the peak threshold. They are weaker with 0.01, and move with the range.
 decon_mz_bin <- 0.02
 
 decon_num <- function(x) {
@@ -511,17 +522,19 @@ decon_tables <- function(res, param, core_s) {
 write_unidec_files <- function(result_dir, raw_name, spectrum, out, param) {
   udir <- file.path(result_dir, paste0(raw_name, "_unidecfiles"))
   dir.create(udir, recursive = TRUE, showWarnings = FALSE)
+  # sprintf() takes less than half the time of format() and write.table(), for
+  # the same 15 significant digits. The spectrum's second file is a copy.
   put <- function(df, file) {
-    utils::write.table(
-      format(as.matrix(df), digits = 15, scientific = TRUE),
-      file,
-      quote = FALSE,
-      row.names = FALSE,
-      col.names = FALSE
-    )
+    df <- as.matrix(df)
+    writeLines(sprintf("%.14e %.14e", df[, 1], df[, 2]), file)
   }
-  put(spectrum, file.path(result_dir, paste0(raw_name, ".txt")))
-  put(spectrum, file.path(udir, paste0(raw_name, "_rawdata.txt")))
+  spectrum_file <- file.path(result_dir, paste0(raw_name, ".txt"))
+  put(spectrum, spectrum_file)
+  file.copy(
+    spectrum_file,
+    file.path(udir, paste0(raw_name, "_rawdata.txt")),
+    overwrite = TRUE
+  )
   put(out$mass, file.path(udir, paste0(raw_name, "_mass.txt")))
   put(out$peaks, file.path(udir, paste0(raw_name, "_peaks.dat")))
   writeLines(
@@ -2702,11 +2715,13 @@ decon_is_complete <- function(db_path) {
 # decon_exit_failed(): Whether a run whose process has ended counts as failed ----
 # `complete` is the sentinel read after the exit. An exit status of 0 alone does
 # not mean a finished run, and an unknown one (NA, NULL) not a failed one: there
-# the sentinel decides.
+# the sentinel decides. So it does for a negative one, which is Windows' code of
+# a crash: on Windows computers with an ARM processor, R crashes while closing,
+# after all results are written.
 #' @export
 decon_exit_failed <- function(exit_status, complete) {
   known <- length(exit_status) == 1L && !is.na(exit_status)
-  (known && exit_status != 0) || !isTRUE(complete)
+  (known && exit_status > 0) || !isTRUE(complete)
 }
 
 # decon_clear_previous(): Make a database read as "not started" for a new run ----

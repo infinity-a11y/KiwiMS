@@ -4275,7 +4275,7 @@
     },
     "unidecr": {
       "Package": "unidecr",
-      "Version": "0.99.28",
+      "Version": "0.99.28.1",
       "Source": "GitHub",
       "Type": "Package",
       "Title": "R Interface to the UniDec Deconvolution Engine",
@@ -4321,7 +4321,7 @@
       "RemoteUsername": "infinity-a11y",
       "RemoteRepo": "unidecr",
       "RemoteRef": "claude/project-thread-1sbari",
-      "RemoteSha": "af24f8e8af9d8637efba59c89c4a5dd3adf977fa"
+      "RemoteSha": "d39fc02d906e637c6338906731f35036cdec3f36"
     },
     "utf8": {
       "Package": "utf8",

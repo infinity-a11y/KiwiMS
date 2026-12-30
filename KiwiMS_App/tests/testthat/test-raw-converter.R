@@ -11,7 +11,11 @@ box::use(
   ],
 )
 
-# A computer of its own: empty install folders, nothing on PATH
+# Stands for the list of installed programs in the registry
+test_key <- "Software\\KiwiMS_test_uninstall"
+
+# A computer of its own: empty install folders, no installed programs. PATH is
+# the real one
 fake_computer <- function(env = parent.frame()) {
   root <- withr::local_tempdir(.local_envir = env)
   root <- normalizePath(root, winslash = "/")
@@ -22,8 +26,11 @@ fake_computer <- function(env = parent.frame()) {
     `ProgramFiles(x86)` = dirs[3], KIWIMS_MSCONVERT = "", KIWIMS_CONVERTER = "",
     .local_envir = env
   )
-  # Not the converter this copy of KiwiMS may hold
-  withr::local_options(box.path = root, .local_envir = env)
+  # Neither the converter this copy of KiwiMS may hold, nor a ProteoWizard that
+  # is installed on this computer
+  withr::local_options(
+    box.path = root, kiwims.uninstall_key = test_key, .local_envir = env
+  )
   root
 }
 
@@ -139,6 +146,39 @@ test_that("the m/z range is passed with a decimal point in every locale", {
   expect_true("--ignoreCalibrationScans" %in% args)
 })
 
+test_that("only small inputs of the built-in converter stay uncompressed", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "pw"))
+  folder <- raw_folder(root)
+  zlib <- function(id) {
+    converter <- list(list(id = id, exe = exe, args = character()))
+    convert_raw(folder, file.path(root, "out"), converter)
+    grep("^--zlib", readLines(file.path(dirname(exe), "args.txt")), value = TRUE)
+  }
+  expect_identical(zlib("built_in"), "--zlib=off")
+  expect_identical(zlib("proteowizard"), "--zlib")
+  # A large file of zeros that takes no space where the file system allows it
+  con <- file(file.path(folder, "_FUNC002.DAT"), "wb")
+  seek(con, 2e8, rw = "write")
+  writeBin(raw(1), con)
+  close(con)
+  expect_identical(zlib("built_in"), "--zlib")
+})
+
+test_that("an mzML with a long header is recognised as complete", {
+  file <- withr::local_tempfile(fileext = ".mzML")
+  put <- function(count, end) {
+    writeLines(c(
+      "<mzML>", strrep("<sourceFile/>", 2e4),
+      sprintf("<run><spectrumList count=\"%s\">", count), end
+    ), file)
+    mzml_complete(file)
+  }
+  expect_true(put(2, "</spectrumList></run></mzML>"))
+  expect_false(put(0, "</spectrumList></run></mzML>"))
+  expect_false(put(2, "<spectrum>"))
+})
+
 test_that("an incomplete, empty or missing mzML is a failure, not a result", {
   for (mode in c("partial", "zero", "silent", "late", "bytes")) {
     local({
@@ -182,14 +222,17 @@ test_that("an install in a folder of the user's choice is found in the registry"
   skip_on_os(c("linux", "mac"))
   root <- fake_computer()
   exe <- put_stub(file.path(root, "Temp", "my tools"))
-  key <- "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KiwiMS_test_pw"
+  key <- paste0("HKCU\\", test_key, "\\ProteoWizard")
   reg <- function(...) processx::run("reg.exe", c(...))
-  withr::defer(reg("delete", key, "/f"))
+  withr::defer(reg("delete", paste0("HKCU\\", test_key), "/f"))
   reg("add", key, "/v", "DisplayName", "/d", "ProteoWizard", "/f")
   reg("add", key, "/v", "DisplayVersion", "/d", "4.0.26337-9a3f862", "/f")
   reg("add", key, "/v", "InstallLocation", "/d",
     paste0(normalizePath(dirname(exe)), "\\."), "/f")
-  same_file(find_msconvert()$exe, exe)
+  # A type that readRegistry() doesn't know and warns about
+  reg("add", key, "/v", "Size", "/t", "REG_QWORD", "/d", "1", "/f")
+  expect_no_warning(found <- find_msconvert())
+  same_file(found$exe, exe)
 })
 
 test_that("a .wiff with several samples is refused, not cut to its last one", {
