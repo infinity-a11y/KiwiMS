@@ -149,8 +149,8 @@ if (-not $Iscc) {
 }
 
 # --- Signing prerequisites -------------------------------------------------------
-# Checked up front, so a missing tool or an expired login does not surface only
-# after the long compression step.
+# Checked up front, with a test signature, so a missing tool, an expired login or a
+# blocked library does not surface only during the build.
 $isccArgs = @()
 if ($Sign) {
     if (-not $SignTool) {
@@ -177,6 +177,37 @@ if ($Sign) {
     else {
         & az account get-access-token --resource https://codesigning.azure.net --output none
         if ($LASTEXITCODE -ne 0) { $problem = 'No Azure access token for signing. Run: az login' }
+    }
+    if (-not $problem) {
+        # One real signature on a small file shows whether the library, the account
+        # and the role work, before the long part of the build
+        Write-Host "Signing a test file" -ForegroundColor Cyan
+        $probe = Join-Path ([IO.Path]::GetTempPath()) "kiwims-sign-test-$PID.exe"
+        Copy-Item "$env:WINDIR\System32\where.exe" $probe -Force
+        $previousEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'   # stderr of signtool is output, not an error
+        $signOutput = & $SignTool sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $Dlib /dmdf $signMetadata $probe 2>&1 |
+            ForEach-Object { "$_" }
+        $signExit = $LASTEXITCODE
+        $ErrorActionPreference = $previousEap
+        Remove-Item $probe -Force -ErrorAction SilentlyContinue
+        if ($signExit -ne 0) {
+            $signOutput | Write-Host
+            $problem = "The test signature failed (signtool exit code $signExit), see its output above."
+            # Without .NET, signtool ends with 3 and prints nothing
+            if ($signExit -eq 3) { $problem += ' Is the x64 .NET 8 runtime installed?' }
+            if ("$signOutput" -match 'No certificates were found') {
+                # signtool says so when it could not load the library, without the
+                # reason. Loading it here gives the reason.
+                Add-Type -Namespace KiwiMS -Name Native -MemberDefinition '[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] public static extern System.IntPtr LoadLibraryEx(string file, System.IntPtr reserved, uint flags);'
+                $handle = [KiwiMS.Native]::LoadLibraryEx($Dlib, [IntPtr]::Zero, 8)
+                $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                $problem = 'signtool did not use the Azure signing library and looked for a local certificate.'
+                if ($handle -eq [IntPtr]::Zero) {
+                    $problem += " Windows cannot load $Dlib (error ${code}: $((New-Object ComponentModel.Win32Exception $code).Message))."
+                }
+            }
+        }
     }
     if ($problem) {
         Write-Host "[ERROR] $problem" -ForegroundColor Red
