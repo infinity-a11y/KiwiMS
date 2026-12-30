@@ -22,6 +22,8 @@ fake_computer <- function(env = parent.frame()) {
     `ProgramFiles(x86)` = dirs[3], KIWIMS_MSCONVERT = "", KIWIMS_CONVERTER = "",
     .local_envir = env
   )
+  # Not the converter this copy of KiwiMS may hold
+  withr::local_options(box.path = root, .local_envir = env)
   root
 }
 
@@ -244,4 +246,30 @@ test_that("a converter's warnings are passed on", {
   exe <- put_stub(file.path(root, "pw"), "warns")
   done <- convert_raw(raw_folder(root), file.path(root, "out"), one(exe))
   expect_identical(done$warnings, "warning: unverified writer version")
+})
+
+test_that("a file only the shipped converter tried comes with the way out", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "a"), "late")
+  raw <- raw_folder(root)
+  shipped <- list(list(id = "built_in", exe = exe, args = "convert"))
+  e <- error_of(convert_raw(raw, file.path(root, "out"), shipped))
+  expect_match(conditionMessage(e), "install ProteoWizard", fixed = TRUE)
+  e <- error_of(convert_raw(raw, file.path(root, "out"), one(exe)))
+  expect_no_match(conditionMessage(e), "install ProteoWizard", fixed = TRUE)
+})
+
+test_that("a converter that Windows does not let start is passed over", {
+  skip_on_os(c("linux", "mac"))
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "Temp", "blocked"))
+  icacls <- function(...) processx::run("icacls", c(normalizePath(exe), ...))
+  icacls("/deny", "*S-1-1-0:(X)")
+  withr::defer(icacls("/remove:d", "*S-1-1-0"))
+  expect_identical(check_converter(exe)$code, "blocked")
+  works <- put_stub(file.path(root, "works"))
+  converters <- c(one(exe), one(works))
+  expect_true(mzml_complete(
+    convert_raw(raw_folder(root), file.path(root, "out"), converters)$mzml
+  ))
 })

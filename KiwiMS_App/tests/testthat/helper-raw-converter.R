@@ -14,7 +14,8 @@ class Stub {
     }
     if (mode == "hang") Thread.Sleep(600000);
     if (Array.IndexOf(a, "--help") >= 0) { Console.WriteLine("Usage: msconvert"); return 0; }
-    File.WriteAllLines(Path.Combine(dir, "args.txt"), a);
+    // Several at a time write this one, only the tests of one read it
+    try { File.WriteAllLines(Path.Combine(dir, "args.txt"), a); } catch (IOException) { }
     int named = Array.IndexOf(a, "--outfile");
     string o = a[Array.IndexOf(a, "-o") + 1], f = named < 0 ? "run 1.mzML" : a[named + 1];
     string head = "<?xml version=\\"1.0\\"?><mzML><!--" + new string((char)120, 200) + "-->";

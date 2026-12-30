@@ -111,6 +111,9 @@ check_converter <- function(exe, timeout = 60) {
     return(list(ok = TRUE, code = "ok", message = ""))
   }
   why <- explain_failure(run$output, run$status, run$timeout)
+  if (why$code %in% c("failed", "timeout")) {
+    why$message <- paste0("This one was found but does not start: ", exe)
+  }
   list(ok = FALSE, code = why$code, message = why$message)
 }
 
@@ -198,7 +201,8 @@ clean_text <- function(x) {
 # explain_failure(): a code and one sentence for the user ----
 explain_failure <- function(output, status, timeout = FALSE) {
   has <- function(pattern) grepl(pattern, output, ignore.case = TRUE)
-  last <- trimws(utils::tail(strsplit(output, "\n")[[1]], 3))
+  lines <- grep("^Error processing file", strsplit(output, "\n")[[1]], value = TRUE, invert = TRUE)
+  last <- trimws(utils::tail(lines, 3))
   last <- paste(last[nzchar(last)], collapse = " ")
   if (timeout) {
     code <- "timeout"
@@ -225,7 +229,7 @@ explain_failure <- function(output, status, timeout = FALSE) {
   } else {
     code <- "failed"
     message <- paste0(
-      "The converter stopped with code ", status,
+      "The file could not be read (code ", status, ")",
       if (nzchar(last)) paste0(": ", last) else "."
     )
   }
@@ -374,6 +378,12 @@ convert_raw <- function(path, out_dir, converters = raw_converters(),
     reasons <- c(reasons, done$message)
     # No other converter changes that
     if (done$code %in% c("several_samples", "disk_full")) break
+  }
+  if (length(converters) == 1 && converters[[1]]$id == "built_in" && codes == "failed") {
+    reasons <- c(reasons, paste(
+      "If the file opens in the instrument's software, install ProteoWizard",
+      "(www.proteowizard.org): KiwiMS then reads it with that."
+    ))
   }
   converter_error(codes[length(codes)], paste(unique(reasons), collapse = " "))
 }

@@ -141,18 +141,20 @@ jobs:
         with:
           name: converter
           path: kiwims/KiwiMS_App/resources/converter
-      - uses: r-lib/actions/setup-r@v2
-        with:
-          r-version: "4.5.2"
-          windows-path-include-rtools: false
-          rtools-version: "none"
-          use-public-rspm: true
+      # The x64 R that KiwiMS ships, on every machine
+      - name: R
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP\R.exe" https://cloud.r-project.org/bin/windows/base/old/4.5.2/R-4.5.2-win.exe
+          Start-Process "$env:RUNNER_TEMP\R.exe" "/VERYSILENT /SUPPRESSMSGBOXES /DIR=C:\R64" -Wait
+          "C:\R64\bin" >> $env:GITHUB_PATH
       # The checkout is in a subfolder, so its .Rprofile starts no renv here
       - name: Packages
         shell: Rscript {0}
         run: |
-          install.packages(c("testthat", "processx", "withr", "box", "fs", "jsonlite", "BiocManager"), type = "binary")
-          options(pkgType = "binary")
+          print(R.version$platform)
+          options(repos = "https://cloud.r-project.org", pkgType = "binary")
+          install.packages(c("testthat", "processx", "withr", "box", "fs", "jsonlite", "BiocManager"))
           BiocManager::install("mzR", ask = FALSE, update = FALSE)
       - name: Computer
         shell: pwsh
@@ -165,6 +167,6 @@ jobs:
           KIWIMS_RAW_FIXTURES: ${{ github.workspace }}/pwiz/pwiz/data/vendor_readers
         run: |
           mkdir "$RUNNER_TEMP/tests"
-          cp kiwims/KiwiMS_App/tests/testthat/*raw-*.R "$RUNNER_TEMP/tests"
+          cp kiwims/KiwiMS_App/tests/testthat/{*raw-*,test-ms-formats}.R "$RUNNER_TEMP/tests"
           cd kiwims/KiwiMS_App
           Rscript --vanilla -e 'print(l10n_info()); options(box.path = getwd()); testthat::test_dir(file.path(Sys.getenv("RUNNER_TEMP"), "tests"), reporter = "summary")'
