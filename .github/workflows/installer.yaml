@@ -53,7 +53,9 @@ jobs:
       - name: Build
         shell: powershell
         run: |
+          $start = $PWD
           KiwiMS_App\dev\build-installer.ps1 | Tee-Object build.log | Where-Object { $_ -notmatch '^\s*(Compressing|Parsing)' }
+          Set-Location $start   # the script ends in another folder
           if (-not (Test-Path KiwiMS-Windows-x86_64.exe)) { throw "no installer" }
           Select-String build.log -Pattern 'resources.converter'
           Get-FileHash KiwiMS-Windows-x86_64.exe
