@@ -2702,11 +2702,13 @@ decon_is_complete <- function(db_path) {
 # decon_exit_failed(): Whether a run whose process has ended counts as failed ----
 # `complete` is the sentinel read after the exit. An exit status of 0 alone does
 # not mean a finished run, and an unknown one (NA, NULL) not a failed one: there
-# the sentinel decides.
+# the sentinel decides. So it does for a negative one, which is Windows' code of
+# a crash: on Windows computers with an ARM processor, R crashes while closing,
+# after all results are written.
 #' @export
 decon_exit_failed <- function(exit_status, complete) {
   known <- length(exit_status) == 1L && !is.na(exit_status)
-  (known && exit_status != 0) || !isTRUE(complete)
+  (known && exit_status > 0) || !isTRUE(complete)
 }
 
 # decon_clear_previous(): Make a database read as "not started" for a new run ----

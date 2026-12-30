@@ -901,6 +901,9 @@ test_that("a run without the sentinel failed, whatever its exit status", {
   expect_true(decon_exit_failed(1L, FALSE))
   expect_true(decon_exit_failed(1L, TRUE))
   expect_false(decon_exit_failed(NA_integer_, TRUE))
+  # Crashes of R: while closing, and in the middle of the run
+  expect_false(decon_exit_failed(-1073741569L, TRUE))
+  expect_true(decon_exit_failed(-1073741569L, FALSE))
   expect_true(decon_exit_failed(NULL, FALSE))
 })
 
