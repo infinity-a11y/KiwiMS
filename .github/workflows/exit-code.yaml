@@ -41,12 +41,20 @@ jobs:
           $env:KIWIMS_RAW_FIXTURES = "$PWD\pwiz\pwiz\data\vendor_readers"
           $env:KIWIMS_CONVERTER = "$PWD\dist\rawbridge.exe"
           Set-Location kiwims\KiwiMS_App
-          foreach ($t in "test-raw-converter.R", "test-raw-files.R") {
-            $codes = foreach ($i in 1..12) {
-              & C:\R64\bin\x64\Rscript.exe --vanilla -e "options(box.path = getwd()); testthat::test_file('tests/testthat/$t', reporter = 'summary')" *> log.txt; $LASTEXITCODE
-              if ($LASTEXITCODE) { Get-Content log.txt -Tail 15 }
-            }
-            "$t : $($codes -join ' ')"
+          $runs = [ordered]@{
+            stop = "stop('x')"
+            testthat = "loadNamespace('testthat')"
+            cli = "loadNamespace('cli')"
+            rlang_abort = "try(rlang::abort('x'))"
+            test_ok = "testthat::test_that('a', testthat::expect_true(TRUE))"
+            box = "options(box.path = getwd()); box::use(app/logic/raw_converter); print(raw_converter`$raw_converters())"
+            real = "options(box.path = getwd()); box::use(app/logic/raw_converter[convert_ahead], app/logic/ms_readers[read_ms_spectrum]); f <- file.path(Sys.getenv('KIWIMS_RAW_FIXTURES'), 'Waters/Reader_Waters_Test.data/ATEHLSTLSEK_profile.raw'); d <- tempfile(); a <- convert_ahead(rep(f, 1), d); print(dim(read_ms_spectrum(f, work_dir = d, ahead = a))); a`$stop()"
           }
-          Get-WinEvent -FilterHashtable @{LogName = "Application"; ProviderName = "Application Error" } -ErrorAction SilentlyContinue | Select-Object -First 5 | Format-List TimeCreated, Message
+          foreach ($k in $runs.Keys) {
+            $codes = foreach ($i in 1..12) { & C:\R64\bin\x64\Rscript.exe --vanilla -e $runs[$k] *> log.txt; $LASTEXITCODE }
+            "$k : $($codes -join ' ') | $((Get-Content log.txt -Tail 2) -join ' ')"
+          }
+          mkdir t; Copy-Item tests\testthat\*raw-*.R t
+          $codes = foreach ($i in 1..8) { & C:\R64\bin\x64\Rscript.exe --vanilla -e "options(box.path = getwd()); testthat::test_dir('t', reporter = 'summary')" *> log.txt; $LASTEXITCODE }
+          "tests : $($codes -join ' ') | $((Get-Content log.txt -Tail 4) -join ' ')"
           exit 0
