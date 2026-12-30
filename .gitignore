@@ -26,6 +26,9 @@ KiwiMS_App/env_build/
 KiwiMS_App/KiwiMS.exe
 KiwiMS_App/KiwiMS.FolderDialog.exe
 
+# Ignore the vendor-file converter (built by .github/workflows/raw-converter.yaml)
+KiwiMS_App/resources/converter/
+
 # Ignore the installer output
 KiwiMS-Windows-x86_64.exe
 Output/
