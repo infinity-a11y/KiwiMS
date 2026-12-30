@@ -102,6 +102,7 @@ box::use(
       changed_values,
       conf_values,
       run_conf,
+      unidec_axis,
       unidec_defaults,
       unidec_params,
       unidec_problem,
@@ -682,7 +683,9 @@ server <- function(
       )
       shiny$observeEvent(input[[paste0("save_", id, "_btn")]], {
         saved <- read_user_settings()$deconv_unidec
-        saved[[key]] <- unidec()[[key]]
+        # The m/z axis and its bin size mean something only together
+        keys <- if (key %in% names(unidec_axis)) names(unidec_axis) else key
+        saved[keys] <- unidec()[keys]
         update_user_setting("deconv_unidec", saved)
         shinyWidgets::show_toast(
           paste("Default saved:", unidec_params[[key]]$label),

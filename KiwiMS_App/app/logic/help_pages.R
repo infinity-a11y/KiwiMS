@@ -569,19 +569,24 @@ mz_axis_page <- function() {
     "m/z Axis and Intensities",
     shiny::p(
       "How the measured m/z spectrum is prepared before it is ",
-      "deconvoluted. By default it is only scaled to a maximum of 1."
+      "deconvoluted. By default it is put on an even axis in steps of 0.02 ",
+      "m/z and scaled to a maximum of 1."
     ),
     help_section(
       "m/z Axis",
       shiny::p(
-        "How data points are merged when an m/z bin size is set (Retention ",
-        "time and data preparation); with a bin size of 0 it has no effect."
+        "How the m/z bin size (Retention time and data preparation) is ",
+        "applied. The default, Linear m/z with 0.02, finds the same masses as ",
+        "the measured points in a fraction of the time. For the axis UniDec ",
+        "uses by itself choose Nonlinear with a bin size of 0. A UniDec ",
+        "configuration that is imported often has these two values, so check ",
+        "them after an import if the run should be fast."
       ),
       help_defs(
         help_def(
           "Nonlinear",
           "Averages every so many data points into one and keeps the spacing ",
-          "of the instrument. Recommended, as it distorts the data least."
+          "of the instrument; 0 or 1 leaves the data points as measured."
         ),
         help_def(
           "Linear m/z",
@@ -849,7 +854,7 @@ decon_params_page <- function() {
       shiny::p(
         "The saved file is also listed under Settings → Deconvolution Input ",
         "Values → Base configuration. Only one is kept, and Clear, or ",
-        "resetting the section, returns to the UniDec defaults."
+        "resetting the section, returns to the defaults."
       ),
       shiny::p(
         "Lines whose parameter UniDec does not know, and lines naming a file ",

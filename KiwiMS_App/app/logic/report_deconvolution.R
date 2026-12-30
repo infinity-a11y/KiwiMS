@@ -41,7 +41,7 @@ box::use(
       report_tiles,
       report_values
     ],
-  app / logic / unidec_params[conf_values, unidec_values],
+  app / logic / unidec_params[conf_values, recorded_values],
 )
 
 box::use(
@@ -252,8 +252,8 @@ decon_spectrum_json <- function(
 }
 
 # The m/z axis and bin size a sample was deconvoluted with, from the
-# configuration stored with it: left at UniDec's default, decon_param() puts
-# the spectrum on an even axis instead. The same for every sample of a run.
+# configuration stored with it: earlier versions put the spectrum on an even
+# axis without recording it. The same for every sample of a run.
 used_axis <- function(db, done) {
   tables <- query(db, "SELECT name FROM sqlite_master WHERE type = 'table'")$name
   if (!length(done) || !"config" %in% tables) {
@@ -281,7 +281,7 @@ decon_params <- function(params, used = list()) {
   report_params(
     decon_param_rows(params),
     if (!unknown) {
-      unidec_values(
+      recorded_values(
         conf_values(strsplit(recorded %||% "", "\n", fixed = TRUE)[[1]]),
         used
       )

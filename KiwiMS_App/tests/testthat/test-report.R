@@ -276,7 +276,7 @@ test_that("a report states the m/z axis a run really used", {
 
   # A run without stored configurations: what was set
   expect_equal(value("m/z axis"), "Nonlinear")
-  # Settings at their default, deconvoluted on the even axis of decon_param()
+  # An earlier version, which did not record the even axis it used
   store("0", "0.02")
   expect_equal(value("m/z axis"), "Linear m/z")
   expect_equal(value("m/z bin size"), "0.02")

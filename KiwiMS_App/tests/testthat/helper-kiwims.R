@@ -206,6 +206,11 @@ kiwims_run_deconvolution <- function(
   dir.create(temp_dir, showWarnings = FALSE, recursive = TRUE)
   dir.create(result_dir, showWarnings = FALSE, recursive = TRUE)
 
+  # The app always hands over the m/z axis of its form this way
+  if (is.null(params$conf_file)) {
+    box::use(app/logic/unidec_params[run_conf, unidec_values])
+    params$conf_file <- run_conf(NULL, unidec_values(), temp_dir)
+  }
   saveRDS(
     list(params = params, dirs = raw_dirs, selected = "folder"),
     file.path(temp_dir, "config.rds")
