@@ -8,7 +8,7 @@ permissions:
 jobs:
   exit:
     runs-on: windows-11-arm
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,7 +18,7 @@ jobs:
           repository: ProteoWizard/pwiz
           ref: 9a3f86226fbf357c16f62b995f4d41b83efbe5bc
           path: pwiz
-          sparse-checkout: pwiz/data/vendor_readers/Waters/Reader_Waters_Test.data
+          sparse-checkout: pwiz/data/vendor_readers/*/Reader_*_Test.data
           sparse-checkout-cone-mode: false
       - shell: pwsh
         run: |
@@ -30,20 +30,23 @@ jobs:
           options(repos = "https://cloud.r-project.org", pkgType = "binary")
           install.packages(c("testthat", "processx", "withr", "box", "fs", "jsonlite", "BiocManager"))
           BiocManager::install("mzR", ask = FALSE, update = FALSE)
+      - uses: actions/cache/restore@v4
+        with:
+          path: dist
+          key: rawbridge-179864038f3a32ea498fc3e87679ee80f1508ad9-static-1
+          fail-on-cache-miss: true
       - shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"; $PSNativeCommandUseErrorActionPreference = $false
-          $f = "$PWD\pwiz\pwiz\data\vendor_readers\Waters\Reader_Waters_Test.data\ATEHLSTLSEK_profile.mzML" -replace '\\','/'
-          $runs = [ordered]@{
-            empty = "invisible(1)"
-            mzr_load = "suppressWarnings(loadNamespace('mzR'))"
-            mzr_read = "suppressWarnings(library(mzR)); m <- openMSfile('$f'); x <- peaks(m); close(m)"
-            mzr_open = "suppressWarnings(library(mzR)); m <- openMSfile('$f'); x <- peaks(m)"
-            processx = "for (i in 1:5) processx::run('whoami')"
-          }
+          $env:KIWIMS_RAW_FIXTURES = "$PWD\pwiz\pwiz\data\vendor_readers"
+          $env:KIWIMS_CONVERTER = "$PWD\dist\rawbridge.exe"
           Set-Location kiwims\KiwiMS_App
-          foreach ($k in $runs.Keys) {
-            $codes = foreach ($i in 1..15) { & C:\R64\bin\x64\Rscript.exe --vanilla -e $runs[$k] *> $null; $LASTEXITCODE }
-            "$k : $($codes -join ' ')"
+          foreach ($t in "test-raw-converter.R", "test-raw-files.R") {
+            $codes = foreach ($i in 1..12) {
+              & C:\R64\bin\x64\Rscript.exe --vanilla -e "options(box.path = getwd()); testthat::test_file('tests/testthat/$t', reporter = 'summary')" *> log.txt; $LASTEXITCODE
+              if ($LASTEXITCODE) { Get-Content log.txt -Tail 15 }
+            }
+            "$t : $($codes -join ' ')"
           }
+          Get-WinEvent -FilterHashtable @{LogName = "Application"; ProviderName = "Application Error" } -ErrorAction SilentlyContinue | Select-Object -First 5 | Format-List TimeCreated, Message
           exit 0
