@@ -140,6 +140,15 @@ jobs:
             Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
           }
           Get-ItemPropertyValue HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled
+          # A registered ProteoWizard, which the tests must not mistake for one
+          # of theirs. The converter under another name plays it
+          mkdir C:\pw | Out-Null
+          copy kiwims\KiwiMS_App\resources\converter\rawbridge.exe C:\pw\msconvert.exe
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProteoWizard"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key DisplayName "ProteoWizard"
+          Set-ItemProperty $key InstallLocation "C:\pw\"
+          Set-ItemProperty $key Size 1 -Type QWord
       - name: Tests
         shell: bash
         env:
@@ -148,6 +157,8 @@ jobs:
           mkdir "$RUNNER_TEMP/tests"
           cp kiwims/KiwiMS_App/tests/testthat/{*raw-*,test-ms-formats}.R "$RUNNER_TEMP/tests"
           cd kiwims/KiwiMS_App
+          Rscript --vanilla -e 'options(box.path = getwd(), warn = 2); box::use(app/logic/raw_converter[find_msconvert]); stopifnot(tolower(find_msconvert()$exe) == "c:/pw/msconvert.exe"); file.create(file.path(Sys.getenv("RUNNER_TEMP"), "found"))' || true
+          test -f "$RUNNER_TEMP/found"
           Rscript --vanilla -e 'print(l10n_info()); options(box.path = getwd()); testthat::test_dir(file.path(Sys.getenv("RUNNER_TEMP"), "tests"), reporter = "summary"); file.create(file.path(Sys.getenv("RUNNER_TEMP"), "passed"))' || true
           # Not Rscript's exit code: on ARM, x64 R crashes while closing once
           # the package cli is loaded, whatever it did before

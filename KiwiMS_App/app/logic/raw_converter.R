@@ -58,18 +58,27 @@ proteowizard_folders <- function(registered = registered_proteowizard()) {
 }
 
 # registered_proteowizard(): installs listed under Settings > Apps ----
-# Finds an install in a folder of the user's own choice.
+# Finds an install in a folder of the user's own choice. The option
+# kiwims.uninstall_key lets the tests look elsewhere than at the programs of the
+# computer they run on.
 registered_proteowizard <- function() {
   none <- data.frame(path = character(), version = character())
   if (!on_windows()) {
     return(none)
   }
-  key <- "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+  key <- getOption(
+    "kiwims.uninstall_key",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+  )
   found <- list(none)
   for (hive in c("HCU", "HLM")) {
     for (view in c("64-bit", "32-bit")) {
       apps <- tryCatch(
-        utils::readRegistry(key, hive, maxdepth = 2, view = view),
+        # It warns about value types it can't read (REG_QWORD), which other
+        # programs' entries hold
+        suppressWarnings(
+          utils::readRegistry(key, hive, maxdepth = 2, view = view)
+        ),
         error = function(e) list()
       )
       for (app in apps) {
