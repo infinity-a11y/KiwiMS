@@ -1,0 +1,191 @@
+# Finding, checking and running the converter for vendor files, on the
+# computers users have: no ProteoWizard, old and new versions, per user or for
+# everyone, .NET missing, paths with blanks and umlauts. A stand-in plays
+# msconvert (helper-raw-converter.R), so no vendor library is needed.
+
+skip_if_not_installed("processx")
+
+box::use(
+  app/logic/raw_converter[
+    check_converter, convert_raw, find_msconvert, mzml_complete, raw_converters
+  ],
+)
+
+# A computer of its own: empty install folders, nothing on PATH
+fake_computer <- function(env = parent.frame()) {
+  root <- withr::local_tempdir(.local_envir = env)
+  root <- normalizePath(root, winslash = "/")
+  dirs <- file.path(root, c("Local", "PF", "PF86", "Temp"))
+  for (d in dirs) dir.create(d)
+  withr::local_envvar(
+    LOCALAPPDATA = dirs[1], ProgramFiles = dirs[2], ProgramW6432 = dirs[2],
+    `ProgramFiles(x86)` = dirs[3], KIWIMS_MSCONVERT = "", KIWIMS_CONVERTER = "",
+    .local_envir = env
+  )
+  root
+}
+
+same_file <- function(a, b) {
+  expect_identical(
+    normalizePath(a, winslash = "/"), normalizePath(b, winslash = "/")
+  )
+}
+
+one <- function(exe) list(list(id = "proteowizard", exe = exe, args = character()))
+
+error_of <- function(expr) {
+  tryCatch({ expr; NULL }, raw_converter_error = function(e) e)
+}
+
+raw_folder <- function(root, name = "A1.raw") {
+  path <- file.path(root, name)
+  dir.create(path, recursive = TRUE)
+  path
+}
+
+test_that("a computer without ProteoWizard has no converter, and says so", {
+  root <- fake_computer()
+  withr::local_envvar(PATH = file.path(root, "Temp"))
+  expect_identical(find_msconvert(), list(exe = "", problem = ""))
+  expect_length(raw_converters(), 0)
+  e <- error_of(convert_raw(raw_folder(root), file.path(root, "out")))
+  expect_identical(e$code, "none")
+})
+
+test_that("every place ProteoWizard installs to is searched", {
+  places <- c(
+    "Local/Programs/ProteoWizard",
+    "Local/Programs/ProteoWizard 4.0.26337-9a3f862",
+    "Local/Apps/ProteoWizard 3.0.24172.63d00b1 64-bit",
+    "PF/ProteoWizard",
+    "PF/ProteoWizard/ProteoWizard 3.0.24172.63d00b1",
+    "PF86/ProteoWizard/ProteoWizard 3.0.9205"
+  )
+  for (place in places) {
+    local({
+      root <- fake_computer()
+      exe <- put_stub(file.path(root, place))
+      same_file(find_msconvert()$exe, exe)
+    })
+  }
+})
+
+test_that("the newest version is used, by number and not by alphabet", {
+  root <- fake_computer()
+  put_stub(file.path(root, "Local/Apps/ProteoWizard 3.0.9205 64-bit"))
+  newer <- put_stub(file.path(root, "PF/ProteoWizard/ProteoWizard 3.0.24172.63d00b1"))
+  same_file(find_msconvert()$exe, newer)
+  newest <- put_stub(file.path(root, "Local/Programs/ProteoWizard 4.0.26337-9a3f862"))
+  same_file(find_msconvert()$exe, newest)
+})
+
+test_that("a broken install is passed over for one that starts", {
+  root <- fake_computer()
+  put_stub(file.path(root, "Local/Programs/ProteoWizard 4.0.26337-9a3f862"), "dotnet")
+  works <- put_stub(file.path(root, "Local/Apps/ProteoWizard 3.0.24172.63d00b1 64-bit"))
+  same_file(find_msconvert()$exe, works)
+})
+
+test_that("missing .NET is recognised and named", {
+  root <- fake_computer()
+  withr::local_envvar(PATH = file.path(root, "Temp"))
+  put_stub(file.path(root, "Local/Programs/ProteoWizard"), "dotnet")
+  found <- find_msconvert()
+  expect_identical(found$exe, "")
+  expect_match(found$problem, ".NET 10 Desktop Runtime", fixed = TRUE)
+})
+
+test_that("a file that is no program is reported, not a crash", {
+  root <- fake_computer()
+  exe <- file.path(root, "msconvert.exe")
+  writeLines("not a program", exe)
+  expect_false(check_converter(exe)$ok)
+  expect_false(check_converter(file.path(root, "gone.exe"))$ok)
+})
+
+test_that("a converter that hangs is stopped", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "hang"), "hang")
+  check <- check_converter(exe, timeout = 2)
+  expect_identical(check$code, "timeout")
+  e <- error_of(convert_raw(raw_folder(root), file.path(root, "out"), one(exe), timeout = 2))
+  expect_identical(e$code, "timeout")
+})
+
+test_that("blanks, umlauts and brackets in paths reach the converter intact", {
+  for (name in c("My sample (1).raw", "Pr\u00fcfung \u00b5M.raw", "a&b;c'd%TEMP%.raw", "A1.RAW")) {
+    local({
+      root <- fake_computer()
+      exe <- put_stub(file.path(root, "Local", "Programs", "ProteoWizard"))
+      raw <- raw_folder(root, file.path("M\u00fcller data", name))
+      out <- file.path(root, "Temp", "out put")
+      done <- convert_raw(raw, out, one(exe))
+      expect_true(mzml_complete(done$mzml))
+      args <- readLines(file.path(dirname(exe), "args.txt"), encoding = "UTF-8")
+      same_file(args[1], raw)
+    })
+  }
+})
+
+test_that("the m/z range is passed with a decimal point in every locale", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "pw"))
+  withr::local_options(OutDec = ",")
+  convert_raw(raw_folder(root), file.path(root, "out"), one(exe), c(710, NA))
+  args <- readLines(file.path(dirname(exe), "args.txt"))
+  expect_true("mzWindow [709.0000,1000000.0000]" %in% args)
+  expect_true("--ignoreCalibrationScans" %in% args)
+})
+
+test_that("an incomplete, empty or missing mzML is a failure, not a result", {
+  for (mode in c("partial", "zero", "silent", "late", "bytes")) {
+    local({
+      root <- fake_computer()
+      exe <- put_stub(file.path(root, "pw"), mode)
+      e <- error_of(convert_raw(raw_folder(root), file.path(root, "out"), one(exe)))
+      expect_s3_class(e, "raw_converter_error")
+      expect_false(file.exists(file.path(root, "out", "sample.mzML")))
+    })
+  }
+})
+
+test_that("a vendor library that could not be downloaded is named", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "pw"), "vendor")
+  e <- error_of(convert_raw(raw_folder(root), file.path(root, "out"), one(exe)))
+  expect_identical(e$code, "vendor_library")
+  expect_match(conditionMessage(e), "internet once per vendor")
+})
+
+test_that("a second converter takes over when the first cannot read a file", {
+  root <- fake_computer()
+  bad <- put_stub(file.path(root, "a"), "late")
+  good <- put_stub(file.path(root, "b"))
+  converters <- list(
+    list(id = "built_in", exe = bad, args = "convert"),
+    list(id = "proteowizard", exe = good, args = character())
+  )
+  done <- convert_raw(raw_folder(root), file.path(root, "out"), converters)
+  expect_identical(done$converter, "proteowizard")
+  expect_identical(readLines(file.path(dirname(bad), "args.txt"))[1], "convert")
+})
+
+test_that("a raw file that has gone is reported before anything starts", {
+  root <- fake_computer()
+  e <- error_of(convert_raw(file.path(root, "gone.raw"), file.path(root, "out"), list()))
+  expect_identical(e$code, "missing")
+})
+
+test_that("an install in a folder of the user's choice is found in the registry", {
+  skip_on_os(c("linux", "mac"))
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "Temp", "my tools"))
+  key <- "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KiwiMS_test_pw"
+  reg <- function(...) processx::run("reg.exe", c(...))
+  withr::defer(reg("delete", key, "/f"))
+  reg("add", key, "/v", "DisplayName", "/d", "ProteoWizard", "/f")
+  reg("add", key, "/v", "DisplayVersion", "/d", "4.0.26337-9a3f862", "/f")
+  reg("add", key, "/v", "InstallLocation", "/d",
+    paste0(normalizePath(dirname(exe)), "\\."), "/f")
+  same_file(find_msconvert()$exe, exe)
+})

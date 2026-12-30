@@ -1,0 +1,54 @@
+# The vendor-file import (app/logic/raw_converter.R) on clean Windows
+# computers. No vendor library is downloaded or used here: a stand-in plays
+# msconvert. windows-11-arm is Windows 11 itself, running the x64 programs
+# KiwiMS ships in emulation; the other two are Windows Server, which share
+# their system files with Windows 10 (2022) and Windows 11 (2025).
+name: Vendor-file import
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-ymoy7q]
+    paths:
+      - .github/workflows/raw-converter.yaml
+      - KiwiMS_App/app/logic/raw_converter.R
+      - KiwiMS_App/tests/testthat/*raw-converter.R
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.5.2"
+          windows-path-include-rtools: false
+          rtools-version: "none"
+          use-public-rspm: true
+      - name: Packages
+        shell: Rscript {0}
+        run: |
+          install.packages(c("testthat", "processx", "withr", "box"), type = "binary")
+      - name: Computer
+        shell: pwsh
+        run: |
+          Get-ComputerInfo OsName, OsVersion, OsArchitecture | Format-List
+      - name: Tests
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/tests"
+          cp KiwiMS_App/tests/testthat/*raw-converter.R "$RUNNER_TEMP/tests"
+          cd KiwiMS_App
+          Rscript --vanilla -e 'print(l10n_info()); options(box.path = getwd()); testthat::test_dir(file.path(Sys.getenv("RUNNER_TEMP"), "tests"), reporter = "summary")'
