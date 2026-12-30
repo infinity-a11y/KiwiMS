@@ -38,8 +38,10 @@ run <- processx::run(
     file.path(work, "results"), "FALSE", db, "FALSE"),
   error_on_status = FALSE, stderr_to_stdout = TRUE, timeout = 600
 )
-cat(run$stdout)
-stopifnot(run$status == 0)
+cat(run$stdout, "Exit status", run$status, "\n")
+# As the app judges it: on ARM, R can crash while closing
+box::use(app/logic/deconvolution_functions[decon_exit_failed, decon_is_complete])
+stopifnot(!decon_exit_failed(run$status, decon_is_complete(db)))
 
 con <- DBI::dbConnect(RSQLite::SQLite(), db)
 status <- DBI::dbReadTable(con, "status")
