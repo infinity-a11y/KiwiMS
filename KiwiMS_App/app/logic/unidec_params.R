@@ -68,8 +68,8 @@ unidec_param_list <- list(
     "Gaussian smoothing of the m/z spectrum, in data points; 0 = none."
   ),
   number(
-    "mzbins", "scans", "m/z bin size", 0, 0, 1000, 0.1,
-    "Data points merged into one on the nonlinear m/z axis, else the bin width in m/z; 0 on the nonlinear axis = an even axis of 0.02 m/z, which is faster."
+    "mzbins", "scans", "m/z bin size", 0, 0, 1000, 0.01,
+    "Bin width in m/z; on the nonlinear m/z axis the number of data points merged into one. 0 keeps the measured points, which is much slower. Peaks narrower than 0.2 m/z need a smaller width than 0.02."
   ),
   number(
     "mzsig", "resolution", "Peak width [m/z]", 0.85, 0, 100, 0.05,
@@ -119,7 +119,7 @@ unidec_param_list <- list(
       "Linear m/z, interpolated" = 3,
       "Linear resolution, interpolated" = 4
     ),
-    "How the m/z bin size is applied."
+    "How the m/z bin size is applied. Nonlinear with a bin size of 0 is the axis UniDec uses by itself."
   ),
   number(
     "intthresh", "preparation", "Intensity threshold", 0, 0, 1e9, 0.01,
@@ -164,6 +164,18 @@ unidec_params <- unidec_param_list
 #' @export
 unidec_defaults <- lapply(unidec_param_list, `[[`, "default")
 
+# The m/z axis and its bin size, which mean something only together. The form
+# starts with an even axis of 0.02 m/z instead of UniDec's default, the measured
+# points: 42 points across the default peak width of 0.85 m/z, and as fine as a
+# 0.5 Da mass bin asks for at charge 25. The measured points of a time-of-flight
+# file are 3 to 4 times as many, which makes the deconvolution 15 to 20 times
+# slower for the same masses.
+# One difference: a signal whose charge state lies right at an end of the m/z
+# range comes out stronger than on the finer axis, so weak false peaks there can
+# pass the peak threshold. They are weaker with 0.01, and move with the range.
+#' @export
+unidec_axis <- list(linflag = 0, mzbins = 0.02)
+
 # The parameters above that the lines of a conf.dat set, as named list
 #' @export
 conf_values <- function(lines) {
@@ -181,13 +193,28 @@ conf_values <- function(lines) {
     values$subbuff <- abs(values$subbuff)
     values$subtype <- values$subtype %||% 2
   }
+  # A bin size without its axis, or the reverse, is meant for UniDec's default
+  axis <- names(unidec_axis)
+  if (any(axis %in% names(values))) {
+    values[axis] <- utils::modifyList(unidec_defaults[axis], values[axis])
+  }
   values
 }
 
-# The value of every parameter: UniDec's default, unless one of the lists in
-# `...` has it; later lists go first
+# The value of every parameter in the form: what it starts with, unless one of
+# the lists in `...` has it; later lists go first
 #' @export
 unidec_values <- function(...) {
+  axis <- names(unidec_axis)
+  # One of the two alone, see conf_values()
+  start <- if (!any(axis %in% unlist(lapply(list(...), names)))) unidec_axis
+  recorded_values(start, ...)
+}
+
+# The value of every parameter of a run, from its record of those changed from
+# UniDec's default (changed_values()); later lists go first
+#' @export
+recorded_values <- function(...) {
   values <- unidec_defaults
   for (set in list(...)) {
     known <- intersect(names(set), names(values))
@@ -196,6 +223,17 @@ unidec_values <- function(...) {
   values
 }
 
+# The parameters to save as default: of `values`, those that differ from `base`,
+# the m/z axis and its bin size only together
+#' @export
+saved_values <- function(values, base) {
+  keep <- !mapply(identical, values, base[names(values)])
+  axis <- names(values) %in% names(unidec_axis)
+  keep[axis] <- any(keep[axis])
+  values[keep]
+}
+
+# Those that differ from UniDec's default
 #' @export
 changed_values <- function(values) {
   values[!mapply(identical, values, unidec_defaults[names(values)])]
@@ -246,7 +284,7 @@ unidec_problem <- function(values) {
   }
   # UniDec stops with an error otherwise
   if (values$linflag == 2 && values$mzbins != floor(values$mzbins)) {
-    return("m/z bin size must be a whole number for the nonlinear m/z axis ...")
+    return("m/z bin size must be 0 or a whole number for the nonlinear m/z axis ...")
   }
   if (values$nativezlb >= values$nativezub) {
     return("High native charge offset must be greater than the low one ...")

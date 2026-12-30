@@ -247,6 +247,46 @@ test_that("a report collapses the advanced deconvolution parameters", {
   expect_false("Retention Time [min]" %in% conv$rows$Parameter)
 })
 
+test_that("a report states the m/z axis a run really used", {
+  db <- withr::local_tempfile(fileext = ".db")
+  samples <- run_db(db)
+  params <- data.frame(
+    startz = 1, endz = 50, minmz = 700, maxmz = 1100, masslb = 20000,
+    massub = 21000, time_start = NA, time_end = NA, peakwindow = 40,
+    peakthresh = 0.1, peaknorm = 2, massbins = 1, unidec = "zzsig 2"
+  )
+  # The value a report shows for a parameter
+  value <- function(label) {
+    rep <- decon_report(
+      db, samples, plate_layout(samples, NULL), params = params,
+      selected = "params", individual = character(0)
+    )
+    html <- paste(unlist(lapply(rep$steps, function(s) s$run())), collapse = "")
+    html <- sub(paste0(".*<dt>", label, "</dt><dd>"), "", html)
+    gsub("<[^>]*>", "", sub("</dd>.*", "", html))
+  }
+  store <- function(linflag, mzbins) {
+    con <- DBI::dbConnect(RSQLite::SQLite(), db)
+    on.exit(DBI::dbDisconnect(con))
+    DBI::dbWriteTable(con, "config", data.frame(
+      sample = "s <1>", key = c("linflag", "mzbins", "zzsig"),
+      value = c(linflag, mzbins, "2")
+    ), overwrite = TRUE)
+  }
+
+  # A run without stored configurations: what was set
+  expect_equal(value("m/z axis"), "Nonlinear")
+  # An earlier version, which did not record the even axis it used
+  store("0", "0.02")
+  expect_equal(value("m/z axis"), "Linear m/z")
+  expect_equal(value("m/z bin size"), "0.02")
+  expect_equal(value("Charge smoothing"), "2")
+  # A run of Python UniDec, on its own axis
+  store("2", "0")
+  expect_equal(value("m/z axis"), "Nonlinear")
+  expect_equal(value("m/z bin size"), "0")
+})
+
 # The JSON of the figures in some HTML, parsed
 figures <- function(html) {
   html <- paste(unlist(html), collapse = "")

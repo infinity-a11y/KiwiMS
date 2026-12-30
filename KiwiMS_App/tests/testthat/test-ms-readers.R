@@ -89,8 +89,8 @@ test_that("the start form's settings become a UniDecParam, blank m/z bounds open
   expect_identical(p@peakThreshold, 0.03)
   expect_identical(p@peakWindow, 40)
   expect_identical(p@peakNorm, 2L)
-  expect_identical(p@linFlag, 0L)
-  expect_identical(p@mzBinSize, 0.02)
+  expect_identical(p@linFlag, 2L)
+  expect_identical(p@mzBinSize, 0)
 })
 
 test_that("summarySE() gives N, mean, sd, se and ci per group, sorted", {

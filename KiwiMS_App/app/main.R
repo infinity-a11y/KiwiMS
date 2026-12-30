@@ -42,7 +42,13 @@ box::use(
     ],
   app /
     logic /
-    unidec_params[conf_values, unidec_defaults, unidec_params, unidec_values],
+    unidec_params[
+      conf_values,
+      saved_values,
+      unidec_defaults,
+      unidec_params,
+      unidec_values
+    ],
   app /
     logic /
     user_settings[
@@ -2679,10 +2685,10 @@ server <- function(id) {
 
     d <- get_default_user_settings()
     reset_deconv <- function() {
-      fill_deconv(d, unidec_defaults)
+      fill_deconv(d, unidec_values())
       # The base configuration lives in this section too, so resetting it has
       # to drop the uploaded file as well -- otherwise it keeps applying to
-      # every run after the operator has reset back to UniDec's defaults.
+      # every run after the operator has reset.
       clear_unidec_conf()
     }
 
@@ -2963,7 +2969,7 @@ server <- function(id) {
       unidec_conf_changed()
       active <- unidec_conf_file()
       if (!nzchar(active)) {
-        return(status_line("info", "UniDec defaults"))
+        return(status_line("info", "None"))
       }
       shiny$div(
         class = "d-flex align-items-baseline gap-3",
@@ -3206,7 +3212,7 @@ server <- function(id) {
       # follows it
       unidec <- entered_unidec()
       base <- unidec_values(conf_values(stored_unidec_conf()$lines))
-      current$deconv_unidec <- unidec[!mapply(identical, unidec, base)]
+      current$deconv_unidec <- saved_values(unidec, base)
 
       current$peak_tolerance <- input$settings_peak_tol
       current$max_multiples <- input$settings_max_mult

@@ -28,9 +28,9 @@ box::use(
     logic /
     unidec_params[
       conf_values,
+      recorded_values,
       unidec_engine_problem,
-      unidec_labels,
-      unidec_values
+      unidec_labels
     ],
 )
 
@@ -375,16 +375,6 @@ decon_threads <- function() {
   if (is.na(n)) 1L else max(1L, n - 2L)
 }
 
-# decon_mz_bin: spacing of the m/z axis a spectrum is deconvoluted on ----
-# 0.02 is 42 points across the default peak width of 0.85 m/z, and as fine as
-# a 0.5 Da mass bin asks for at charge 25. The axis UniDec builds from a
-# time-of-flight file has 3 to 4 times as many points, which makes the
-# deconvolution 15 to 20 times slower for the same masses.
-# One difference: a signal whose charge state lies right at an end of the m/z
-# range comes out stronger than on the finer axis, so weak false peaks there can
-# pass the peak threshold. They are weaker with 0.01, and move with the range.
-decon_mz_bin <- 0.02
-
 decon_num <- function(x) {
   if (length(x) == 0 || is.na(x) || (is.character(x) && !nzchar(trimws(x)))) {
     NA_real_
@@ -398,11 +388,6 @@ decon_num <- function(x) {
 # does not set keeps UniDec's default. The settings of the start form go over
 # it. A blank one (NA, NULL or "") leaves the imported value alone, and without
 # one the m/z range is open.
-#
-# With the m/z axis left at UniDec's default the spectrum is put on an even
-# axis (decon_mz_bin), which gives the same masses faster. An axis or bin size
-# set by the user is used as it is, and so is the default one for peaks too
-# narrow for the even axis (fewer than 10 points across).
 #' @export
 decon_param <- function(
   startz,
@@ -452,15 +437,6 @@ decon_param <- function(
   args$peakThreshold <- form(peakthresh, base@peakThreshold)
   args$peakWindow <- form(peakwindow, base@peakWindow)
   args$peakNorm <- form(peaknorm, base@peakNorm)
-
-  if (
-    base@linFlag == 2L &&
-      base@mzBinSize == 0 &&
-      base@peakWidth >= 10 * decon_mz_bin
-  ) {
-    args$linFlag <- 0L
-    args$mzBinSize <- decon_mz_bin
-  }
   do.call(unidecr::UniDecParam, args)
 }
 
@@ -3362,7 +3338,7 @@ decon_param_rows <- function(params, advanced = "changed") {
       strsplit(params[["unidec"]] %||% "", "\n", fixed = TRUE)[[1]]
     )
     if (advanced == "all") {
-      unidec_labels(unidec_values(set), all = TRUE)
+      unidec_labels(recorded_values(set), all = TRUE)
     } else {
       unidec_labels(set)
     }

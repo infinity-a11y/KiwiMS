@@ -789,7 +789,7 @@ test_that("an imported configuration counts where the form has no value", {
   expect_equal(p@filterWidth, 30)
 })
 
-test_that("the even m/z axis stands in for UniDec's default one only", {
+test_that("a run uses the m/z axis of the form", {
   axis <- function(...) {
     p <- run_param(...)
     c(p@linFlag, p@mzBinSize)
@@ -799,8 +799,11 @@ test_that("the even m/z axis stands in for UniDec's default one only", {
   expect_equal(axis(values = list(psig = 5)), c(0, 0.02))
   expect_equal(axis(values = list(mzbins = 3)), c(2, 3))
   expect_equal(axis(values = list(linflag = 1, mzbins = 0.1)), c(1, 0.1))
-  # Too narrow a peak for steps of 0.02
-  expect_equal(axis(values = list(mzsig = 0.1)), c(2, 0))
+  expect_equal(axis(values = list(mzsig = 0.1)), c(0, 0.02))
+  # UniDec's own axis, chosen or from a configuration
+  expect_equal(axis(values = list(linflag = 2, mzbins = 0)), c(2, 0))
+  expect_equal(axis(lines = c("linflag 2", "mzbins 0")), c(2, 0))
+  expect_equal(axis(lines = "zzsig 2"), c(0, 0.02))
 })
 
 # KIWI-152: a spectrum over 10 - 60 kDa with signal around 20 kDa only
@@ -1185,6 +1188,28 @@ test_that("Start needs a valid database name, and shows the one it will use", {
       fixed = TRUE
     )
     expect_equal(analysis_name(), "my run")
+  })
+})
+
+test_that("the form starts with the even m/z axis and saves it with its bin size", {
+  box::use(app / logic / unidec_params, app / logic / user_settings)
+  withr::local_envvar(LOCALAPPDATA = withr::local_tempdir())
+  axis <- function(values) unlist(values[c("linflag", "mzbins")])
+  with_decon_server(dir = withr::local_tempdir(), {
+    expect_equal(axis(unidec()), c(linflag = 0, mzbins = 0.02))
+    # UniDec's own axis does not take the bin size of the even one
+    session$setInputs(ud_linflag = "0", ud_mzbins = 0.02, save_ud_linflag_btn = 0)
+    session$setInputs(ud_linflag = "2")
+    expect_match(unidec_params$unidec_problem(unidec()), "0 or a whole number")
+    session$setInputs(ud_mzbins = 0)
+    expect_null(unidec_params$unidec_problem(unidec()))
+    session$setInputs(save_ud_linflag_btn = 1)
+    expect_equal(
+      axis(user_settings$read_user_settings()$deconv_unidec),
+      c(linflag = 2, mzbins = 0)
+    )
+    use_stored_conf()
+    expect_equal(axis(unidec()), c(linflag = 2, mzbins = 0))
   })
 })
 
