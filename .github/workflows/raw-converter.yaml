@@ -173,4 +173,7 @@ jobs:
           mkdir "$RUNNER_TEMP/tests"
           cp kiwims/KiwiMS_App/tests/testthat/{*raw-*,test-ms-formats}.R "$RUNNER_TEMP/tests"
           cd kiwims/KiwiMS_App
-          Rscript --vanilla -e 'print(l10n_info()); options(box.path = getwd()); testthat::test_dir(file.path(Sys.getenv("RUNNER_TEMP"), "tests"), reporter = "summary")'
+          Rscript --vanilla -e 'print(l10n_info()); options(box.path = getwd()); testthat::test_dir(file.path(Sys.getenv("RUNNER_TEMP"), "tests"), reporter = "summary"); file.create(file.path(Sys.getenv("RUNNER_TEMP"), "passed"))' || true
+          # Not Rscript's exit code: on ARM, x64 R crashes while closing once
+          # the package cli is loaded, whatever it did before
+          test -f "$RUNNER_TEMP/passed"
