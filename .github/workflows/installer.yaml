@@ -34,7 +34,8 @@ jobs:
         with:
           r-version: "4.5.2"
           use-public-rspm: true
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: library
         with:
           path: KiwiMS_App/renv/library
           key: installer-4.5.2-${{ hashFiles('KiwiMS_App/renv.lock') }}
@@ -42,6 +43,11 @@ jobs:
         working-directory: KiwiMS_App
         shell: bash
         run: Rscript -e 'renv::restore(prompt = FALSE)' -e 'library(unidecr); library(mzR)'
+      - uses: actions/cache/save@v4
+        if: steps.library.outputs.cache-hit != 'true'
+        with:
+          path: KiwiMS_App/renv/library
+          key: ${{ steps.library.outputs.cache-primary-key }}
       # A plain copy of R that sees no package folder but its own
       - name: R-Portable
         shell: pwsh
@@ -54,10 +60,9 @@ jobs:
         shell: powershell
         run: |
           $start = $PWD
-          KiwiMS_App\dev\build-installer.ps1 | Tee-Object build.log | Where-Object { $_ -notmatch '^\s*(Compressing|Parsing)' }
+          KiwiMS_App\dev\build-installer.ps1 | Where-Object { $_ -notmatch '^\s*(Compressing|Parsing)' }
           Set-Location $start   # the script ends in another folder
           if (-not (Test-Path KiwiMS-Windows-x86_64.exe)) { throw "no installer" }
-          Select-String build.log -Pattern 'resources.converter'
           Get-FileHash KiwiMS-Windows-x86_64.exe
           exit 0
       - uses: actions/upload-artifact@v4
