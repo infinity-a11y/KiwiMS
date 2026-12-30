@@ -251,8 +251,28 @@ decon_spectrum_json <- function(
   )
 }
 
-# The parameters of the run, whose record has the changed UniDec ones
-decon_params <- function(params) {
+# The m/z axis and bin size a sample was deconvoluted with, from the
+# configuration stored with it: left at UniDec's default, decon_param() puts
+# the spectrum on an even axis instead. The same for every sample of a run.
+used_axis <- function(db, done) {
+  tables <- query(db, "SELECT name FROM sqlite_master WHERE type = 'table'")$name
+  if (!length(done) || !"config" %in% tables) {
+    return(list())
+  }
+  config <- query(
+    db,
+    paste(
+      "SELECT key, value FROM config",
+      "WHERE sample IN (%s) AND key IN ('linflag', 'mzbins')"
+    ),
+    done[1]
+  )
+  conf_values(paste(config$key, config$value))
+}
+
+# The parameters of the run, whose record has the changed UniDec ones; `used`
+# are those known from the results (used_axis()), which go first
+decon_params <- function(params, used = list()) {
   recorded <- params$unidec
   # A run from before they were recorded: a base configuration may have set
   # any of them
@@ -261,7 +281,10 @@ decon_params <- function(params) {
   report_params(
     decon_param_rows(params),
     if (!unknown) {
-      unidec_values(conf_values(strsplit(recorded %||% "", "\n", fixed = TRUE)[[1]]))
+      unidec_values(
+        conf_values(strsplit(recorded %||% "", "\n", fixed = TRUE)[[1]]),
+        used
+      )
     }
   )
 }
@@ -328,7 +351,7 @@ decon_report <- function(
   })
   if (has("params")) {
     add("parameters", "Deconvolution parameters", "Parameters", function() {
-      part("params", decon_params(params))
+      part("params", decon_params(params, used_axis(db, done)))
     })
   }
   if (has("results") || has("peaks")) {
