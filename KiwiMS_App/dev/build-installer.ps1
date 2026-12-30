@@ -1,15 +1,13 @@
 <#
     Builds KiwiMS-Windows-x86_64.exe end to end.
 
-        1. dev\build-launcher.ps1   compile KiwiMS.exe (csc.exe, built into Windows)
-        2. ISCC setup_script.iss
+        1. dev\get-converter.ps1    fetch the vendor-file converter, checksum verified
+        2. dev\build-launcher.ps1   compile KiwiMS.exe (csc.exe, built into Windows)
+        3. ISCC setup_script.iss
 
     Prerequisites, none of which this script creates:
         - KiwiMS_App\renv\library\ restored R library
         - KiwiMS_App\R-Portable\   portable R 4.5.2
-        - KiwiMS_App\resources\converter\  the vendor-file converter with its
-          licence texts: the artifact "converter" of the workflow
-          .github\workflows\raw-converter.yaml, unpacked
         - Inno Setup 6 (ISCC.exe)
 
     Usage:
@@ -39,11 +37,6 @@ Write-Host ""
 foreach ($required in @(
         (Join-Path $appRoot 'renv\library'),
         (Join-Path $appRoot 'R-Portable'),
-        # The converter may only be passed on together with these texts
-        (Join-Path $appRoot 'resources\converter\rawbridge.exe'),
-        (Join-Path $appRoot 'resources\converter\LICENSE'),
-        (Join-Path $appRoot 'resources\converter\NOTICE'),
-        (Join-Path $appRoot 'resources\converter\THIRD-PARTY-LICENSES.txt'),
         $issFile
     )) {
     if (-not (Test-Path $required)) {
@@ -81,8 +74,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host ""
 
+# --- Converter -------------------------------------------------------------------
+Write-Host "[1/3] Fetching the vendor-file converter" -ForegroundColor Cyan
+& (Join-Path $PSScriptRoot 'get-converter.ps1')
+Write-Host ""
+
 # --- Launcher --------------------------------------------------------------------
-Write-Host "[1/2] Compiling KiwiMS.exe" -ForegroundColor Cyan
+Write-Host "[2/3] Compiling KiwiMS.exe" -ForegroundColor Cyan
 $global:LASTEXITCODE = 0
 & (Join-Path $appRoot 'dev\build-launcher.ps1') -NoPause
 if ($LASTEXITCODE -ne 0) {
@@ -92,7 +90,7 @@ if ($LASTEXITCODE -ne 0) {
 
 # --- Installer -------------------------------------------------------------------
 Write-Host ""
-Write-Host "[2/2] Compiling the installer (this takes a while)" -ForegroundColor Cyan
+Write-Host "[3/3] Compiling the installer (this takes a while)" -ForegroundColor Cyan
 & $Iscc $issFile
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] ISCC failed." -ForegroundColor Red

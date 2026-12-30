@@ -26,7 +26,7 @@ KiwiMS_App/env_build/
 KiwiMS_App/KiwiMS.exe
 KiwiMS_App/KiwiMS.FolderDialog.exe
 
-# Ignore the vendor-file converter (built by .github/workflows/raw-converter.yaml)
+# Ignore the vendor-file converter (fetched by dev/get-converter.ps1)
 KiwiMS_App/resources/converter/
 
 # Ignore the installer output

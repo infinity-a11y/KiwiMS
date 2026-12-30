@@ -78,12 +78,9 @@ converter_notice <- function(dir = file.path("resources", "converter")) {
     shiny$tags$code(normalizePath(dir, mustWork = FALSE)),
     ", the source code is at ",
     shiny$tags$a(
-      href = paste0(
-        "https://github.com/pgarrett-scripps/rawbridge/tree/",
-        "179864038f3a32ea498fc3e87679ee80f1508ad9"
-      ),
+      href = "https://github.com/infinity-a11y/rawbridge/releases/tag/kiwims-0.1.0-1",
       target = "_blank",
-      "github.com/pgarrett-scripps/rawbridge"
+      "github.com/infinity-a11y/rawbridge"
     ),
     "."
   )
