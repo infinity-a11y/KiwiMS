@@ -33,7 +33,8 @@ box::use(
 ms_merge_scans <- function(scans, bin_size = 0, mz_range = c(NA, NA)) {
   scans <- lapply(scans, function(s) {
     s <- as.matrix(s)
-    s[s[, 1] > 10, , drop = FALSE]
+    # Copying a scan costs as much as interpolating it, so only where needed
+    if (all(s[, 1] > 10)) s else s[s[, 1] > 10, , drop = FALSE]
   })
   scans <- scans[vapply(scans, nrow, 0L) > 0]
   if (length(scans) == 0) {

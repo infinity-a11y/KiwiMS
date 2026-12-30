@@ -247,7 +247,8 @@ explain_failure <- function(output, status, timeout = FALSE) {
 
 # mzml_complete(): was the mzML written to its end, with spectra? ----
 # A converter that is stopped, or a full disk, leaves a file that looks fine
-# until it is read. Reads only the two ends of the file.
+# until it is read. Reads only the two ends of the file, and of the start no
+# more than it takes: the run's header lists every source file, so it can be long.
 #' @export
 mzml_complete <- function(path) {
   size <- file.size(path)
@@ -257,24 +258,42 @@ mzml_complete <- function(path) {
   con <- file(path, "rb")
   on.exit(close(con))
   text <- function(raw) rawToChar(raw[raw != 0])
-  # The run's header lists every source file, so it can be long
-  head <- text(readBin(con, "raw", min(size, 4e6)))
+  for (n in c(1e5, 4e6)) {
+    seek(con, 0)
+    head <- text(readBin(con, "raw", min(size, n)))
+    count <- regmatches(head, regexpr("<spectrumList count=\"[0-9]+\"", head, useBytes = TRUE))
+    if (length(count) == 1) break
+  }
   seek(con, max(0, size - 1000))
   tail <- text(readBin(con, "raw", 1000))
-  count <- regmatches(head, regexpr("<spectrumList count=\"[0-9]+\"", head, useBytes = TRUE))
   grepl("</(indexed)?mzML>\\s*$", tail, useBytes = TRUE) &&
     length(count) == 1 && !grepl("\"0\"", count, fixed = TRUE)
+}
+
+# input_size(): bytes of a raw file, or of all files in a raw folder ----
+input_size <- function(path) {
+  files <- if (dir.exists(path)) {
+    list.files(path, recursive = TRUE, full.names = TRUE, all.files = TRUE)
+  } else {
+    path
+  }
+  sum(file.size(files), na.rm = TRUE)
 }
 
 # start_conversion(): one converter in the background ----
 # MS1 only, without the lock-mass scans of a Waters run, and only `mz_range`
 # (1 m/z wider, for the interpolation at its ends) where it is given.
+# The mzML lives for seconds, so the built-in converter leaves it uncompressed:
+# about twice as fast to write and faster to read, with the same numbers. Large
+# inputs stay compressed, as several of these files wait on the disk at a time.
 start_conversion <- function(path, out_dir, converter, mz_range = c(NA, NA)) {
   dir <- file.path(out_dir, converter$id)
   unlink(dir, recursive = TRUE)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  plain <- converter$id == "built_in" && input_size(path) < 2e8
   args <- c(
-    converter$args, norm_path(path), "--mzML", "--zlib", "--64",
+    converter$args, norm_path(path), "--mzML",
+    if (plain) "--zlib=off" else "--zlib", "--64",
     "--ignoreCalibrationScans", "--filter", "msLevel 1"
   )
   if (!all(is.na(mz_range))) {
