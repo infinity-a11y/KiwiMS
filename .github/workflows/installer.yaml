@@ -1,0 +1,148 @@
+# Builds the Windows installer the way a release does (dev/build-installer.ps1),
+# installs it on clean Windows computers, reads vendor files with the installed
+# app, starts it, and removes it again. The installer stays with the run as the
+# artifact "KiwiMS-installer". No release is made.
+name: Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-ymoy7q]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FIXTURES_COMMIT: 9a3f86226fbf357c16f62b995f4d41b83efbe5bc
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      RENV_CONFIG_PAK_ENABLED: "FALSE"
+      # The library itself holds the packages, not links into a cache
+      RENV_CONFIG_CACHE_ENABLED: "FALSE"
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.5.2"
+          use-public-rspm: true
+      - uses: actions/cache@v4
+        with:
+          path: KiwiMS_App/renv/library
+          key: installer-4.5.2-${{ hashFiles('KiwiMS_App/renv.lock') }}
+      - name: Restore renv.lock
+        working-directory: KiwiMS_App
+        shell: bash
+        run: Rscript -e 'renv::restore(prompt = FALSE)' -e 'library(unidecr); library(mzR)'
+      # A plain copy of R that sees no package folder but its own
+      - name: R-Portable
+        shell: pwsh
+        run: |
+          $r = Rscript --vanilla -e "cat(normalizePath(R.home()))"
+          Copy-Item $r KiwiMS_App\R-Portable -Recurse
+          Add-Content KiwiMS_App\R-Portable\etc\Rprofile.site ".libPaths(.Library)"
+          KiwiMS_App\R-Portable\bin\x64\Rscript.exe --vanilla -e "R.version.string"
+      - name: Build
+        shell: powershell
+        run: |
+          KiwiMS_App\dev\build-installer.ps1 | Tee-Object build.log | Where-Object { $_ -notmatch '^\s*(Compressing|Parsing)' }
+          if (-not (Test-Path KiwiMS-Windows-x86_64.exe)) { throw "no installer" }
+          Select-String build.log -Pattern 'resources.converter'
+          Get-FileHash KiwiMS-Windows-x86_64.exe
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KiwiMS-installer
+          path: KiwiMS-Windows-x86_64.exe
+          compression-level: 0
+          if-no-files-found: error
+
+  install:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, scope: CURRENTUSER }
+          - { os: windows-2025, scope: ALLUSERS }
+          - { os: windows-11-arm, scope: CURRENTUSER }
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: checks
+          sparse-checkout: .github
+      - uses: actions/checkout@v4
+        with:
+          repository: ProteoWizard/pwiz
+          ref: ${{ env.FIXTURES_COMMIT }}
+          path: pwiz
+          sparse-checkout: |
+            pwiz/data/vendor_readers/Waters/Reader_Waters_Test.data
+            pwiz/data/vendor_readers/Thermo/Reader_Thermo_Test.data
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: KiwiMS-installer
+      - name: Install
+        run: |
+          $t = Get-Date
+          $p = Start-Process .\KiwiMS-Windows-x86_64.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /${{ matrix.scope }} /LOG=$env:RUNNER_TEMP\setup.log" -PassThru -Wait
+          "Exit code $($p.ExitCode) after $([int]((Get-Date) - $t).TotalSeconds) s"
+          Get-Content "$env:LOCALAPPDATA\KiwiMS\kiwims_setup.log"
+          $app = if ("${{ matrix.scope }}" -eq "ALLUSERS") { "$env:ProgramFiles\KiwiMS" } else { "$env:LOCALAPPDATA\Programs\KiwiMS" }
+          "KIWIMS=$app" >> $env:GITHUB_ENV
+          Get-ChildItem "$app\resources\converter" | Format-Table Name, Length
+          foreach ($f in "rawbridge.exe", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt") {
+            if (-not (Test-Path "$app\resources\converter\$f")) { throw "$f is missing" }
+          }
+          if ($p.ExitCode) { throw "Setup failed" }
+      # The settings the launcher starts R with; no other R within reach
+      - name: Read vendor files
+        run: |
+          $env:R_HOME = "$env:KIWIMS\R-Portable"
+          $env:RENV_CONFIG_AUTO_SNAPSHOT = "FALSE"
+          $env:RENV_CONFIG_SYNCHRONIZED_CHECK = "FALSE"
+          $env:RENV_CONFIG_SANDBOX_ENABLED = "FALSE"
+          $script = "$PWD\checks\.github\installed-app-check.R"
+          $data = "$PWD\pwiz\pwiz\data\vendor_readers"
+          mkdir "$env:RUNNER_TEMP\work" | Out-Null
+          Set-Location $env:KIWIMS
+          # Judged by its last line: on ARM, x64 R can crash while closing
+          $ErrorActionPreference = "Continue"
+          & R-Portable\bin\x64\Rscript.exe --no-save --no-restore $script $data "$env:RUNNER_TEMP\work" 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable out
+          if ($out -notcontains "Installed app reads vendor files") { throw "failed" }
+          exit 0
+      - name: Start KiwiMS
+        run: |
+          $url = "$env:LOCALAPPDATA\KiwiMS\current_url.txt"
+          $p = Start-Process "$env:KIWIMS\KiwiMS.exe" -PassThru
+          for ($i = 0; $i -lt 180 -and -not (Test-Path $url); $i++) { Start-Sleep 1 }
+          Get-Content "$env:LOCALAPPDATA\KiwiMS\launch.log"
+          $page = Invoke-WebRequest (Get-Content $url)[0] -UseBasicParsing
+          "Page of $($page.Content.Length) characters"
+          taskkill /PID $p.Id /T /F
+          if ($page.Content -notmatch "KiwiMS") { throw "not the app" }
+          Start-Sleep 3
+      - name: Remove
+        run: |
+          $p = Start-Process "$env:KIWIMS\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
+          for ($i = 0; $i -lt 120 -and (Test-Path "$env:KIWIMS\unins000.exe"); $i++) { Start-Sleep 1 }
+          "Left in the user's folder:"
+          Get-ChildItem "$env:LOCALAPPDATA\KiwiMS" -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName
+          if (Test-Path $env:KIWIMS) {
+            Get-ChildItem $env:KIWIMS -Recurse | Select-Object -First 20 FullName
+            throw "the program folder is still there"
+          }
