@@ -1,0 +1,51 @@
+name: Windows check
+on:
+  push:
+    branches: [claude/project-thread-1sbari]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      RENV_CONFIG_PAK_ENABLED: "FALSE"
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: KiwiMS_App
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.5.2"
+          use-public-rspm: true
+      - uses: actions/cache@v4
+        with:
+          path: KiwiMS_App/renv/library
+          key: win-4.5.2-${{ hashFiles('KiwiMS_App/renv.lock') }}
+      - name: Restore renv.lock
+        run: Rscript -e 'renv::restore(prompt = FALSE)' -e 'library(unidecr); packageVersion("unidecr"); library(mzR)'
+      - name: Deconvolute GroEL
+        run: |
+          for m in plain conf bad; do Rscript ../.github/e2e.R $m > "$RUNNER_TEMP/$m.log" 2>&1 & done; wait
+          cat "$RUNNER_TEMP"/{plain,conf,bad}.log
+          test "$(grep -hc '801000 ' "$RUNNER_TEMP/plain.log")" -ge 2
+      - name: Start the app
+        if: always()
+        run: |
+          Rscript -e 'shiny::runApp("app.R", port = 7788, launch.browser = FALSE)' > "$RUNNER_TEMP/app.log" 2>&1 &
+          for i in $(seq 20); do sleep 4; curl -sf http://127.0.0.1:7788 -o "$RUNNER_TEMP/page.html" && break; done
+          cat "$RUNNER_TEMP/app.log"; grep -c KiwiMS "$RUNNER_TEMP/page.html"
+      - name: Tests
+        if: always()
+        run: |
+          cd tests/testthat; export OUT="$RUNNER_TEMP/t"; mkdir -p "$OUT"
+          root="$(cd ../.. && pwd -W)"; export R_LIBS="$root/renv/library/windows/R-4.5/x86_64-w64-mingw32" RENV_CONFIG_AUTOLOADER_ENABLED=FALSE
+          ls "$R_LIBS" | wc -l
+          ls test-*.R | xargs -P 4 -I{} sh -c 'Rscript -e "library(testthat); r <- as.data.frame(test_file(\"{}\", reporter = \"check\", stop_on_failure = FALSE)); cat(sprintf(\"SUM %s pass=%d fail=%d err=%d skip=%d\n\", \"{}\", sum(r\$passed), sum(r\$failed), sum(r\$error), sum(r\$skipped)))" > "$OUT/{}.log" 2>&1 || echo "SUM {} CRASH" >> "$OUT/{}.log"'
+          grep -h "^SUM" "$OUT"/*.log
+          for f in $(grep -lE "^SUM.*(CRASH|fail=[1-9]|err=[1-9])" "$OUT"/*.log); do echo "== $f"; tail -60 "$f"; done
+          ! grep -qE "^SUM.*(CRASH|fail=[1-9]|err=[1-9])" "$OUT"/*.log
