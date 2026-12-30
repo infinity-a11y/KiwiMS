@@ -7,6 +7,9 @@
     Prerequisites, none of which this script creates:
         - KiwiMS_App\renv\library\ restored R library
         - KiwiMS_App\R-Portable\   portable R 4.5.2
+        - KiwiMS_App\resources\converter\  the vendor-file converter with its
+          licence texts: the artifact "converter" of the workflow
+          .github\workflows\raw-converter.yaml, unpacked
         - Inno Setup 6 (ISCC.exe)
 
     Usage:
@@ -36,6 +39,11 @@ Write-Host ""
 foreach ($required in @(
         (Join-Path $appRoot 'renv\library'),
         (Join-Path $appRoot 'R-Portable'),
+        # The converter may only be passed on together with these texts
+        (Join-Path $appRoot 'resources\converter\rawbridge.exe'),
+        (Join-Path $appRoot 'resources\converter\LICENSE'),
+        (Join-Path $appRoot 'resources\converter\NOTICE'),
+        (Join-Path $appRoot 'resources\converter\THIRD-PARTY-LICENSES.txt'),
         $issFile
     )) {
     if (-not (Test-Path $required)) {

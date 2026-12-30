@@ -25,6 +25,9 @@ KiwiMS_App/env_build/
 # Ignore the compiled launcher (built by dev/build-launcher.ps1)
 KiwiMS_App/KiwiMS.exe
 
+# Ignore the vendor-file converter (built by .github/workflows/raw-converter.yaml)
+KiwiMS_App/resources/converter/
+
 # Ignore the installer output
 KiwiMS-Windows-x86_64.exe
 Output/

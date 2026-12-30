@@ -55,7 +55,37 @@ licence_modal_body <- function() {
       if (Sys.getenv("KIWIMS_DEV_MODE") != "TRUE") {
         license_text()
       }
-    )
+    ),
+    converter_notice()
+  )
+}
+
+# converter_notice(): the program that reads vendor files, and its licences ----
+# It ships in its own folder with its licence texts. Parts of it are under
+# licences that ask for a pointer to the source, hence the link. "" when this
+# KiwiMS has no converter of its own.
+#' @export
+converter_notice <- function(dir = file.path("resources", "converter")) {
+  if (!file.exists(file.path(dir, "NOTICE"))) {
+    return("")
+  }
+  shiny$tags$p(
+    style = "margin: 1rem 0 0;",
+    "Vendor files are read by the separate program ",
+    shiny$tags$b("rawbridge"),
+    " (Apache License 2.0), which includes parts under other open-source",
+    " licenses. The license texts are in ",
+    shiny$tags$code(normalizePath(dir, mustWork = FALSE)),
+    ", the source code is at ",
+    shiny$tags$a(
+      href = paste0(
+        "https://github.com/pgarrett-scripps/rawbridge/tree/",
+        "179864038f3a32ea498fc3e87679ee80f1508ad9"
+      ),
+      target = "_blank",
+      "github.com/pgarrett-scripps/rawbridge"
+    ),
+    "."
   )
 }
 
