@@ -160,6 +160,10 @@ jobs:
         shell: pwsh
         run: |
           Get-ComputerInfo OsName, OsVersion, OsArchitecture | Format-List
+          # Off is what Windows is delivered with; the runners have it on
+          if ("${{ matrix.os }}" -ne "windows-2025") {
+            Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          }
           Get-ItemPropertyValue HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled
       - name: Tests
         shell: bash

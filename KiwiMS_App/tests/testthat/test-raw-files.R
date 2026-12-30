@@ -143,6 +143,21 @@ test_that("odd paths make no difference", {
   }
 })
 
+test_that("a folder whose files lie beyond 260 characters is read", {
+  # As Windows is set by default, R sees such a folder but not its files
+  skip_on_os(c("linux", "mac"))
+  converters <- built_in()
+  raw <- fixture("ATEHLSTLSEK_profile.raw")
+  root <- normalizePath(withr::local_tempdir())
+  copy <- file.path(root, strrep("x", 100), strrep("y", 144 - nchar(root)), "a.raw", fsep = "\\")
+  expect_equal(nchar(copy), 252)
+  processx::run("robocopy", c(normalizePath(raw), copy, "/E"), error_on_status = FALSE)
+  withr::defer(processx::run("cmd", c("/c", "rd", "/s", "/q", paste0("\\\\?\\", root))))
+  message("R sees a file in it: ", file.exists(file.path(copy, "_FUNC001.DAT")))
+  done <- convert_raw(copy, withr::local_tempdir(), converters)
+  expect_as_msconvert(done$mzml, sub("\\.raw$", ".mzML", raw))
+})
+
 test_that("a network share and write-protected files can be read", {
   skip_on_os(c("linux", "mac"))
   converters <- built_in()
