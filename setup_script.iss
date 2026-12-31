@@ -23,11 +23,25 @@
   #error Could not parse a version from KiwiMS_App\resources\version.txt
 #endif
 
+#ifdef Sign
+  #define SignFlag "signonce"
+#else
+  #define SignFlag ""
+#endif
+
 [Setup]
+#ifdef Sign
+; Signs Setup and, because SignedUninstaller defaults to yes with it, unins000.exe.
+SignTool=kiwims
+#endif
 AppName=KiwiMS
 AppId=KiwiMS
 AppVersion={#AppVer}
-AppPublisher=Marian Freisleben
+AppPublisher=Liora Bioinformatics UG
+; File properties of the installer itself. The file version must be numeric, so it
+; drops the pre-release suffix, as KiwiMS.exe does.
+VersionInfoVersion={#Copy(AppVer, 1, Pos("-", AppVer + "-") - 1)}
+VersionInfoProductTextVersion={#AppVer}
 DefaultDirName={code:GetDefaultDir}
 DefaultGroupName=KiwiMS
 Compression=lzma2
@@ -94,8 +108,8 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 ; ignoreversion: without it Setup keeps an installed exe whose version is not
 ; older. The folder dialog carries no version (0.0.0.0), so it never would be,
 ; and KiwiMS.exe has the same one for a rebuild or a pre-release (0.8.2-1).
-Source: "KiwiMS_App\KiwiMS.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "KiwiMS_App\KiwiMS.FolderDialog.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "KiwiMS_App\KiwiMS.exe"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}
+Source: "KiwiMS_App\KiwiMS.FolderDialog.exe"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}
 Source: "KiwiMS_App\.Renviron"; DestDir: "{app}";
 Source: "KiwiMS_App\.Rprofile"; DestDir: "{app}";
 Source: "KiwiMS_App\.renvignore"; DestDir: "{app}";
@@ -118,7 +132,9 @@ Source: "KiwiMS_App\R-Portable\*"; DestDir: "{app}\R-Portable"; Excludes: "\doc,
 ; a temp file and goes wherever the user saves it, so nothing here has to live
 ; somewhere writable.
 Source: "KiwiMS_App\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs;
-Source: "KiwiMS_App\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs createallsubdirs;
+; The converter has a line of its own so that a signed build signs it
+Source: "KiwiMS_App\resources\*"; DestDir: "{app}\resources"; Excludes: "\converter\rawbridge.exe"; Flags: ignoreversion recursesubdirs createallsubdirs;
+Source: "KiwiMS_App\resources\converter\rawbridge.exe"; DestDir: "{app}\resources\converter"; Flags: ignoreversion {#SignFlag}
 Source: "setup\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "setup\config.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 ; Into {app} rather than {tmp}: it runs as the original user, who cannot read an
@@ -127,6 +143,9 @@ Source: "setup\warmup.ps1"; DestDir: "{app}"; Flags: deleteafterinstall
 Source: "LICENSE"; DestDir: "{app}";
 
 [InstallDelete]
+; Setup keeps an existing uninstaller built by a newer Inno Setup than its own, which
+; left the unsigned one of 0.8.1 in place on an upgrade.
+Type: files;          Name: "{app}\unins000.exe"
 Type: filesandordirs; Name: "{app}\env_kiwims"
 Type: filesandordirs; Name: "{app}\renv"
 Type: filesandordirs; Name: "{app}\R-Portable"
