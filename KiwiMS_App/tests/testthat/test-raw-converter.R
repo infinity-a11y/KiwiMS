@@ -261,6 +261,63 @@ test_that("files are converted ahead of the run, each one once", {
   p$stop()
 })
 
+shipped <- function(exe) list(list(id = "built_in", exe = exe, args = "convert"))
+starts <- function(exe) length(readLines(file.path(dirname(exe), "starts.txt")))
+
+test_that("the built-in converter takes several files per start", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "Temp", "conv"))
+  names <- c("s1", "\u00fc [x] 2", "odd", "s4", "s5", "s6")
+  raw <- vapply(paste0(names, ".raw"), function(n) raw_folder(root, n), "")
+  p <- convert_ahead(raw, file.path(root, "out"), shipped(exe), batch = 4L, ahead = 6L)
+  got <- lapply(raw, function(r) {
+    done <- p$get(r)
+    expect_true(mzml_complete(done$mzml))
+    unlink(done$mzml)
+    done
+  })
+  expect_identical(starts(exe), 2L)
+  expect_identical(enc2utf8(basename(got[[2]]$mzml)), enc2utf8(paste0(names[2], ".mzML")))
+  # A warning belongs to its own file only
+  expect_identical(unname(lengths(lapply(got, `[[`, "warnings"))), c(0L, 0L, 1L, 0L, 0L, 0L))
+})
+
+test_that("a batch loses only the files it could not convert", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "conv"))
+  other <- put_stub(file.path(root, "pw"))
+  raw <- vapply(paste0(c("s1", "bad", "s3", "crash", "s5"), ".raw"), function(n) {
+    raw_folder(root, n)
+  }, "")
+  p <- convert_ahead(raw, file.path(root, "out"), c(shipped(exe), one(other)))
+  for (r in raw) expect_true(mzml_complete(p$get(r)$mzml))
+  # The batch, then "bad", "crash" and what came after the crash, each alone
+  expect_identical(starts(exe), 4L)
+})
+
+test_that("files that cannot share a folder are converted one by one", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "conv"))
+  out <- file.path(normalizePath(root, winslash = "/"), "out")
+  # Too long once it stands in a batch's folder, not as an input
+  long <- strrep("n", 235 - nchar(out))
+  raw <- c(
+    raw_folder(file.path(root, "a"), "S1.raw"), raw_folder(file.path(root, "b"), "s1.d"),
+    raw_folder(root, paste0(long, ".raw")), raw_folder(root, "s2.raw")
+  )
+  p <- convert_ahead(raw, out, shipped(exe))
+  for (r in raw) expect_true(mzml_complete(p$get(r)$mzml))
+  expect_identical(starts(exe), 4L)
+})
+
+test_that("files that are never asked for do not hold up the run", {
+  root <- fake_computer()
+  exe <- put_stub(file.path(root, "conv"))
+  raw <- vapply(paste0("s", 1:6, ".raw"), function(n) raw_folder(root, n), "")
+  p <- convert_ahead(raw, file.path(root, "out"), shipped(exe), batch = 2L, ahead = 2L)
+  expect_true(mzml_complete(p$get(raw[6])$mzml))
+})
+
 test_that("a file the first converter cannot read ahead goes to the second", {
   root <- fake_computer()
   converters <- list(

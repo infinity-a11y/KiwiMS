@@ -287,12 +287,40 @@ input_size <- function(path) {
 # about twice as fast to write and faster to read, with the same numbers. Large
 # inputs stay compressed, as several of these files wait on the disk at a time.
 start_conversion <- function(path, out_dir, converter, mz_range = c(NA, NA)) {
-  dir <- file.path(out_dir, converter$id)
+  dir <- empty_dir(file.path(out_dir, converter$id))
+  # A .wiff can hold several samples. Under one fixed name each would replace
+  # the one before, so there the converter names the files, to be counted.
+  name <- if (!is_wiff(path)) c("--outfile", "sample.mzML")
+  launch(converter, dir, c(norm_path(path), name), path, mz_range)
+}
+
+empty_dir <- function(dir) {
   unlink(dir, recursive = TRUE)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
-  plain <- converter$id == "built_in" && input_size(path) < 2e8
+  dir
+}
+
+is_wiff <- function(path) grepl("\\.wiff2?$", path, ignore.case = TRUE)
+
+# start_batch(): one converter start for several files, one after another ----
+# Each file gets the name of its input. The converter goes on after one that
+# it cannot read.
+start_batch <- function(paths, dir, converter, mz_range = c(NA, NA)) {
+  empty_dir(dir)
+  list_file <- file.path(dir, "files.txt")
+  writeBin(charToRaw(paste0(enc2utf8(norm_path(paths)), "\n", collapse = "")), list_file)
+  job <- launch(converter, dir, c("--filelist", norm_path(list_file)), paths, mz_range)
+  job$mzml <- file.path(dir, paste0(output_base(paths), ".mzML"))
+  job
+}
+
+output_base <- function(paths) sub("\\.[^.]*$", "", basename(paths))
+
+# launch(): the converter's command line, started in the background ----
+launch <- function(converter, dir, files, paths, mz_range) {
+  plain <- converter$id == "built_in" && all(vapply(paths, input_size, 0) < 2e8)
   args <- c(
-    converter$args, norm_path(path), "--mzML",
+    converter$args, files, "--mzML",
     if (plain) "--zlib=off" else "--zlib", "--64",
     "--ignoreCalibrationScans", "--filter", "msLevel 1"
   )
@@ -303,11 +331,6 @@ start_conversion <- function(path, out_dir, converter, mz_range = c(NA, NA)) {
     args <- c(args, "--filter", sprintf("mzWindow [%.4f,%.4f]", lo, hi))
   }
   args <- c(args, "-o", norm_path(dir))
-  # A .wiff can hold several samples. Under one fixed name each would replace
-  # the one before, so there the converter names the files, to be counted.
-  if (!grepl("\\.wiff2?$", path, ignore.case = TRUE)) {
-    args <- c(args, "--outfile", "sample.mzML")
-  }
   log <- file.path(dir, "converter.log")
   process <- tryCatch(
     processx::process$new(
@@ -363,8 +386,15 @@ finish_conversion <- function(job, timeout) {
       message = "The converter found no MS1 spectra in the file."
     ))
   }
+  list(ok = TRUE, mzml = mzml, warnings = warnings_in(output))
+}
+
+warnings_in <- function(output) {
+  if (is.na(output)) {
+    return(character())
+  }
   lines <- trimws(strsplit(output, "\n")[[1]])
-  list(ok = TRUE, mzml = mzml, warnings = unique(grep("warn", lines, ignore.case = TRUE, value = TRUE)))
+  unique(grep("warn", lines, ignore.case = TRUE, value = TRUE))
 }
 
 read_log <- function(path) {
@@ -424,48 +454,95 @@ converter_error <- function(code, message) {
 }
 
 # convert_ahead(): convert the vendor files of a run ahead of time ----
-# Up to `n_jobs` conversions run in the background and stay at most `ahead`
-# samples in front of the run, which bounds the disk space of the temporary
-# mzML files. Returns get(path), convert_raw()'s result for one sample, and
-# stop(), which ends what still runs.
+# Up to `n_jobs` converters run in the background, each on `batch` files, and
+# at most `ahead` converted files wait for the run, which bounds the disk space
+# of the temporary mzML files. A file that a batch did not convert is converted
+# by itself when its turn comes (convert_raw()), for the reason or with the next
+# converter. Only the built-in converter gets several files per start. Returns
+# get(path), convert_raw()'s result for one sample, and stop(), which ends what
+# still runs. The caller deletes each mzML after reading it.
 #' @export
 convert_ahead <- function(paths, work_dir, converters = raw_converters(),
-                          mz_range = c(NA, NA), n_jobs = 4L, ahead = 8L,
-                          timeout = 1800) {
+                          mz_range = c(NA, NA), n_jobs = 1L, batch = 8L,
+                          ahead = 12L, timeout = 1800) {
   paths <- norm_path(paths)
-  jobs <- vector("list", length(paths))
+  jobs <- list()
+  job_of <- rep(NA_integer_, length(paths))
   taken <- rep(FALSE, length(paths))
   out_dir <- function(i) file.path(work_dir, paste0("raw", i))
+  # In a batch the files share a folder and are named after their inputs, so
+  # each needs a name of its own that keeps the path within Windows' limit
+  base <- tolower(output_base(paths))
+  alone <- is_wiff(paths) | base %in% base[duplicated(base)] |
+    nchar(norm_path(work_dir)) + nchar(base) > 230
+  if (length(converters) == 0 || converters[[1]]$id != "built_in") batch <- 1L
 
   pump <- function() {
-    running <- sum(vapply(jobs, is_running, logical(1)))
-    for (i in which(vapply(jobs, is.null, logical(1)))) {
-      waiting <- sum(!vapply(jobs, is.null, logical(1)) & !taken)
-      if (length(converters) == 0 || running >= n_jobs || waiting >= ahead) {
+    while (length(converters) > 0 && anyNA(job_of)) {
+      i <- which(is.na(job_of))[1]
+      if (batch > 1 && !alone[i]) {
+        i <- utils::head(which(is.na(job_of) & !alone), batch)
+      }
+      running <- sum(vapply(jobs, is_running, logical(1)))
+      waiting <- sum(!is.na(job_of) & !taken)
+      if (running >= n_jobs || waiting + length(i) > max(ahead, length(i))) {
         break
       }
-      jobs[[i]] <<- start_conversion(paths[i], out_dir(i), converters[[1]], mz_range)
-      running <- running + 1L
+      jobs[[length(jobs) + 1L]] <<- if (batch > 1 && !alone[i[1]]) {
+        start_batch(paths[i], out_dir(i[1]), converters[[1]], mz_range)
+      } else {
+        start_conversion(paths[i], out_dir(i), converters[[1]], mz_range)
+      }
+      job_of[i] <<- length(jobs)
     }
+  }
+
+  # The file of a batch, once it is there to its end
+  of_batch <- function(i) {
+    mzml <- jobs[[job_of[i]]]$mzml[match(i, which(job_of == job_of[i]))]
+    if (length(mzml) == 1 && file.exists(mzml) && mzml_complete(mzml)) mzml
   }
 
   get <- function(path) {
     i <- match(norm_path(path), paths)
-    if (is.na(i) || taken[i]) {
+    if (is.na(i) || taken[i] || length(converters) == 0) {
       # Not planned, or a second attempt at a sample
       return(convert_raw(path, tempfile("raw", work_dir), converters, mz_range, timeout))
     }
     # Keep the others going while this one is waited for
-    while (length(converters) > 0 && (is.null(jobs[[i]]) || is_running(jobs[[i]]))) {
+    repeat {
       pump()
-      if (is_running(jobs[[i]])) {
-        if (age(jobs[[i]]) > timeout) break
-        jobs[[i]]$process$wait(timeout = 50)
+      if (is.na(job_of[i])) {
+        if (any(vapply(jobs, is_running, logical(1)))) {
+          Sys.sleep(0.05)
+          next
+        }
+        # Files that were never asked for hold all the places
+        taken[i] <<- TRUE
+        return(convert_raw(path, tempfile("raw", work_dir), converters, mz_range, timeout))
       }
+      job <- jobs[[job_of[i]]]
+      if (!is_running(job) || age(job) > timeout || !is.null(of_batch(i))) break
+      job$process$wait(timeout = 50)
     }
     taken[i] <<- TRUE
+    if (is.null(job$mzml)) {
+      pump()
+      return(convert_raw(path, out_dir(i), converters, mz_range, timeout, started = job))
+    }
+    mzml <- of_batch(i)
+    if (is.null(mzml) && is_running(job)) job$process$kill_tree()
     pump()
-    convert_raw(path, out_dir(i), converters, mz_range, timeout, started = jobs[[i]])
+    if (!is.null(mzml)) {
+      # The log's part on this file
+      log <- strsplit(clean_text(read_log(job$log)), "processing file: ", fixed = TRUE)[[1]]
+      log <- log[match(mzml, job$mzml) + 1]
+      if (!grepl("Error processing file", log, fixed = TRUE)) {
+        return(list(mzml = mzml, converter = job$converter, warnings = warnings_in(log)))
+      }
+      unlink(mzml)
+    }
+    convert_raw(path, tempfile("raw", work_dir), converters, mz_range, timeout)
   }
 
   stop <- function() {

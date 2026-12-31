@@ -16,11 +16,24 @@ class Stub {
     if (Array.IndexOf(a, "--help") >= 0) { Console.WriteLine("Usage: msconvert"); return 0; }
     // Several at a time write this one, only the tests of one read it
     try { File.WriteAllLines(Path.Combine(dir, "args.txt"), a); } catch (IOException) { }
-    int named = Array.IndexOf(a, "--outfile");
+    File.AppendAllText(Path.Combine(dir, "starts.txt"), "x\\n");
+    int named = Array.IndexOf(a, "--outfile"), listed = Array.IndexOf(a, "--filelist");
     string o = a[Array.IndexOf(a, "-o") + 1], f = named < 0 ? "run 1.mzML" : a[named + 1];
     string head = "<?xml version=\\"1.0\\"?><mzML><!--" + new string((char)120, 200) + "-->";
     string body = "<run><spectrumList count=\\"" + (mode == "zero" ? "0" : "2") + "\\">";
     string end = mode == "partial" ? "" : "</spectrumList></run></mzML>\\n";
+    if (listed >= 0) {
+      int failed = 0;
+      foreach (string p in File.ReadAllLines(a[listed + 1])) {
+        Console.WriteLine("processing file: " + p);
+        string name = Path.GetFileNameWithoutExtension(p);
+        if (name == "crash") return 9;
+        if (name == "bad" || mode == "late") { failed++; continue; }
+        if (name == "odd") Console.Error.WriteLine("warning: odd");
+        File.WriteAllText(Path.Combine(o, name + ".mzML"), head + body + end);
+      }
+      return failed;
+    }
     if (mode == "vendor") {
       Console.Error.WriteLine("[VendorSdkLoader] could not supply \'MassLynxRaw\' from the Waters vendor SDK: x");
       return 1;
@@ -44,8 +57,23 @@ stub_sh <- c(
   "if [ $mode = hang ]; then sleep 600; fi",
   "for x in \"$@\"; do [ \"$x\" = --help ] && { echo 'Usage: msconvert'; exit 0; }; done",
   "printf '%s\\n' \"$@\" > \"$dir/args.txt\"",
-  "f='run 1.mzML'",
-  "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && o=$2; [ \"$1\" = --outfile ] && f=$2; shift; done",
+  "echo x >> \"$dir/starts.txt\"",
+  "write() { printf '<?xml version=\"1.0\"?><mzML><!--%0200d--><run><spectrumList count=\"%s\">%s\\n' 0 $n \"$end\" > \"$1\"; }",
+  "n=2; [ $mode = zero ] && n=0",
+  "end='</spectrumList></run></mzML>'; [ $mode = partial ] && end=",
+  "f='run 1.mzML'; l=",
+  "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && o=$2; [ \"$1\" = --outfile ] && f=$2; [ \"$1\" = --filelist ] && l=$2; shift; done",
+  "if [ -n \"$l\" ]; then",
+  "  failed=0",
+  "  while read -r p; do",
+  "    echo \"processing file: $p\"; b=${p##*/}; b=${b%.*}",
+  "    [ \"$b\" = crash ] && exit 9",
+  "    [ \"$b\" = bad -o $mode = late ] && { failed=$((failed+1)); continue; }",
+  "    [ \"$b\" = odd ] && echo 'warning: odd' >&2",
+  "    write \"$o/$b.mzML\"",
+  "  done < \"$l\"",
+  "  exit $failed",
+  "fi",
   "case $mode in",
   "vendor) echo \"[VendorSdkLoader] could not supply 'MassLynxRaw' from the Waters vendor SDK: x\" >&2; exit 1;;",
   "bytes) printf '\\374 \\344\\n' >&2; exit 3;;",
@@ -53,9 +81,7 @@ stub_sh <- c(
   "warns) echo 'warning: unverified writer version' >&2;;",
   "several) cp \"$0\" \"$o/run 2.mzML\";;",
   "esac",
-  "n=2; [ $mode = zero ] && n=0",
-  "end='</spectrumList></run></mzML>'; [ $mode = partial ] && end=",
-  "printf '<?xml version=\"1.0\"?><mzML><!--%0200d--><run><spectrumList count=\"%s\">%s\\n' 0 $n \"$end\" > \"$o/$f\"",
+  "write \"$o/$f\"",
   "[ $mode = late ] && exit 1; exit 0"
 )
 

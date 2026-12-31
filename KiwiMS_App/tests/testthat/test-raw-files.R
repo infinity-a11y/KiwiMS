@@ -82,9 +82,25 @@ test_that("all at once gives the same files as one after another", {
   converters <- built_in()
   raw <- vapply(same_as_msconvert, fixture, "")
   dir <- withr::local_tempdir()
-  ahead <- convert_ahead(raw, dir, converters, n_jobs = 15L, ahead = 15L)
+  ahead <- convert_ahead(raw, dir, converters, n_jobs = 15L, batch = 1L, ahead = 15L)
   for (r in raw) {
     expect_as_msconvert(ahead$get(r)$mzml, sub("\\.[^.]+$", ".mzML", r))
+  }
+  ahead$stop()
+})
+
+test_that("several files in one start give the same files", {
+  converters <- built_in()
+  raw <- vapply(same_as_msconvert, fixture, "")
+  # One that it cannot read among them
+  raw <- append(raw, fixture("BSA-FT-HCD.raw"), 3)
+  ahead <- convert_ahead(raw, withr::local_tempdir(), converters)
+  for (r in raw) {
+    if (basename(r) == "BSA-FT-HCD.raw") {
+      expect_error(ahead$get(r), class = "raw_converter_error")
+    } else {
+      expect_as_msconvert(ahead$get(r)$mzml, sub("\\.[^.]+$", ".mzML", r))
+    }
   }
   ahead$stop()
 })

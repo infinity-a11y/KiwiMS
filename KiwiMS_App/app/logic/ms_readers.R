@@ -239,7 +239,8 @@ read_vendor_raw <- function(path, time_start = NA, time_end = NA,
   } else {
     ahead$get(path)
   }
-  on.exit(unlink(dirname(done$mzml), recursive = TRUE), add = TRUE)
+  # Only the file: others of the run can lie in the same folder
+  on.exit(unlink(done$mzml), add = TRUE)
   if (done$converter != "built_in" || length(done$warnings) > 0) {
     message(paste(c(
       sprintf("%s: converted with %s.", basename(path), done$converter),
